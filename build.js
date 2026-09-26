@@ -76,7 +76,7 @@ function scanForLeaks(rootDir, sourceMode = false) {
   const leaks = [];
   const skippedSourceDirs = new Set([
     '.git', '.venv', 'venv', 'node_modules', 'dist', 'artifacts', '.claude', '.codex',
-    'whisper_models'
+    'whisper_models', '.pytest_cache', '__pycache__'
   ]);
   const allowedLocalFiles = new Set([
     '.env', '.env.example', 'speaker_profiles.json', 'transcriptions.txt', 'buyedektir.log'

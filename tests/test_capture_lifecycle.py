@@ -657,8 +657,10 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
                 lambda: self.t._capture_stalled, timeout=5),
                 "watchdog bloke read'i stalled olarak isaretlemedi")
             self.assertFalse(self.t.is_running)
+            self.assertTrue(_wait_for(
+                lambda: bool(_by_name(events, 'capture_stopped')), timeout=5),
+                'stalled oturum icin capture_stopped yok')
             stopped = _by_name(events, 'capture_stopped')
-            self.assertTrue(stopped, 'stalled oturum icin capture_stopped yok')
             self.assertEqual(stopped[-1].get('reason'), 'stalled')
             self.assertTrue(_by_name(events, 'error'),
                             'stalled durumu kullaniciya hata olarak gitmedi')
