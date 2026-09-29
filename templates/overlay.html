@@ -201,10 +201,22 @@
             document.getElementById('hudMode').textContent = 'Oyun üstünde kullanmak için masaüstü uygulamasından aç';
         }
 
+        let socketConnected = false;
+        let captureActive = false;
+
+        function updateHudLabel() {
+            // Baglanti ve yakalama ayri durumlar: socket kopup yeniden baglanirken
+            // 'Canli ceviri' yazmak, yakalama kapaliyken yalan soylemekti.
+            document.getElementById('hudConnection').textContent =
+                !socketConnected ? 'Bağlantı kesildi'
+                : captureActive ? 'Canlı çeviri' : 'Dinleme durdu';
+        }
+
         function setConnected(connected) {
+            socketConnected = connected;
             const dot = document.getElementById('statusDot');
             if (dot) dot.classList.toggle('connected', connected);
-            document.getElementById('hudConnection').textContent = connected ? 'Canlı çeviri' : 'Bağlantı kesildi';
+            updateHudLabel();
         }
 
         function renderBody(html) {
@@ -370,6 +382,18 @@
                 }
                 if (records.length) renderTranscript(records[records.length - 1]);
                 else if (lastTranscriptId === idAtStart) clearTranscript();
+                // Yakalama durumu ayri endpoint'ten hydrate edilir: reconnect
+                // sonrasi etiket 'Canli ceviri' demeden once gercek duruma esitlenir.
+                try {
+                    const statusResponse = await fetch('/api/status');
+                    if (statusResponse.ok) {
+                        const status = await statusResponse.json();
+                        if (generation === overlayHydrationGeneration) {
+                            captureActive = Boolean(status.capturing);
+                            updateHudLabel();
+                        }
+                    }
+                } catch (_) { /* durum okunamazsa son bilinen etiket korunur */ }
             } catch (error) {
                 console.error('Overlay transkript geri yükleme hatası:', error);
             }
@@ -394,8 +418,8 @@
                 if (data && String(data.id) === String(lastTranscriptId) && (data.revision || 0) === lastTranscriptRevision) updateTranslationState(data.status);
             });
             socket.on('transcriptions_cleared', () => { overlayHydrationGeneration++; clearTranscript(); });
-            socket.on('capture_stopped', () => { document.getElementById('hudConnection').textContent = 'Dinleme durdu'; });
-            socket.on('capture_started', () => { document.getElementById('hudConnection').textContent = 'Canlı çeviri'; });
+            socket.on('capture_stopped', () => { captureActive = false; updateHudLabel(); });
+            socket.on('capture_started', () => { captureActive = true; updateHudLabel(); });
             socket.on('transcription_translation', (data) => {
                 if (!data || String(data.id) !== String(lastTranscriptId) || (data.revision || 0) !== lastTranscriptRevision) return;
                 updateTranslation(data.translation);

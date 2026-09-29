@@ -148,6 +148,7 @@ jobs:
           # pencere davranislari (DPI/DRM) burada dogrulanamaz, isaretlidir.
           for f in test_capture_lifecycle.js test_cockpit_browser.js \
               test_game_overlay_native.js test_overlay_stale.js \
+              test_overlay_capture_sync.js \
               test_reading_mode.js test_ui_language.js; do
             echo "== $f"
             xvfb-run -a ./node_modules/.bin/electron "$f"
