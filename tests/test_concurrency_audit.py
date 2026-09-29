@@ -881,5 +881,91 @@ class MicRecorderFaultTests(unittest.TestCase):
         self.assertTrue(stale, f'bayat mic sonucu icin stale emit yok: {events}')
 
 
+class TranscriptRotationTests(unittest.TestCase):
+    """W7: transcriptions.txt 5MB rotation sozlesmesi — eszamanli yazma sirasinda
+    satir kaybi/parcalanma olmamasi, sinir-dogru yerlestirme, fallback butunlugu."""
+
+    def _files(self):
+        d = tempfile.mkdtemp(prefix='wlt-rot-')
+        return os.path.join(d, 'transcriptions.txt')
+
+    def test_rotation_boundary_line_goes_to_new_file(self):
+        path = self._files()
+        with patch.object(b, 'TRANSCRIPT_FILE', path), \
+                patch.object(b, 'TRANSCRIPT_MAX_BYTES', 100):
+            b._append_transcript('a' * 60 + '\n')
+            b._append_transcript('b' * 30 + '\n')  # toplam 91 < 100: donmez
+            self.assertFalse(os.path.exists(path + '.1'))
+            b._append_transcript('c' * 20 + '\n')  # 91+21 > 100: rotate
+            self.assertTrue(os.path.exists(path + '.1'))
+            backup = open(path + '.1', 'r', encoding='utf-8').read()
+            main = open(path, 'r', encoding='utf-8').read()
+            self.assertEqual(backup, 'a' * 60 + '\n' + 'b' * 30 + '\n')
+            self.assertEqual(main, 'c' * 20 + '\n')
+
+    def test_utf8_byte_accounting(self):
+        # 's' degil 'ş' (2 bayt): sinir karakter degil BAYT uzerinden uygulanmali
+        path = self._files()
+        with patch.object(b, 'TRANSCRIPT_FILE', path), \
+                patch.object(b, 'TRANSCRIPT_MAX_BYTES', 40):
+            b._append_transcript('ş' * 15 + '\n')  # 31 bayt
+            self.assertFalse(os.path.exists(path + '.1'))
+            b._append_transcript('ş\n')             # +3 bayt -> 34 < 40
+            self.assertFalse(os.path.exists(path + '.1'))
+            b._append_transcript('ş' * 5 + '\n')    # +11 bayt -> 45 > 40: rotate
+            self.assertTrue(os.path.exists(path + '.1'))
+
+    def test_concurrent_writers_no_loss_no_interleave(self):
+        path = self._files()
+        cap = 4096
+        per_thread = 10
+        thread_count = 4
+        line_len = 200  # toplam ~8KB -> 1 rotation; hic satir kaybolamaz
+        with patch.object(b, 'TRANSCRIPT_FILE', path), \
+                patch.object(b, 'TRANSCRIPT_MAX_BYTES', cap):
+            barrier = threading.Barrier(thread_count)
+            expected = set()
+            def worker(tid):
+                barrier.wait()
+                for i in range(per_thread):
+                    text = f'w{tid}-line{i}-' + 'x' * (line_len - 20) + '\n'
+                    expected.add(text)
+                    b._append_transcript(text)
+            threads = [threading.Thread(target=worker, args=(t,)) for t in range(thread_count)]
+            for t in threads: t.start()
+            for t in threads: t.join(timeout=30)
+            self.assertTrue(all(not t.is_alive() for t in threads))
+            seen = set()
+            total = 0
+            for f in (path, path + '.1'):
+                if not os.path.exists(f):
+                    continue
+                data = open(f, 'rb').read()
+                # parcali bayt/satir kalmis mi: her satir \n ile bitmeli
+                self.assertTrue(data.endswith(b'\n'), f'{f} parcali satirla bitiyor')
+                for raw in data.split(b'\n')[:-1]:
+                    total += 1
+                    line = raw.decode('utf-8') + '\n'
+                    self.assertIn(line, expected, f'bilinmeyen/parcali satir: {line[:40]}')
+                    seen.add(line)
+            self.assertEqual(total, len(expected),
+                             'duplikasyon veya kayip satir var')
+            self.assertEqual(seen, expected)
+
+    def test_fallback_copy_truncate_preserves_all_bytes(self):
+        path = self._files()
+        with patch.object(b, 'TRANSCRIPT_FILE', path), \
+                patch.object(b, 'TRANSCRIPT_MAX_BYTES', 50), \
+                patch.object(b.os, 'replace', side_effect=PermissionError):
+            old = 'önceki ' * 10 + '\n'
+            b._append_transcript(old)
+            b._append_transcript('yeni satir\n')
+            backup = open(path + '.1', 'rb').read().decode('utf-8')
+            main = open(path, 'rb').read().decode('utf-8')
+            self.assertEqual(backup, old)
+            self.assertEqual(main, 'yeni satir\n')
+
+
 if __name__ == '__main__':
+
     unittest.main(verbosity=2)
