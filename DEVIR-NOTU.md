@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-30 01:51 — Y3: satir silme/duzeltme sahiplik senkronu](docs/devir/2026-09-30-0151.md)
+Güncel devir notu: [2026-09-30 02:01 — Y4: cevap dock dedup re-anchor birikimi](docs/devir/2026-09-30-0201.md)
+
+Önceki devir notu: [2026-09-30 01:51 — Y3: satir silme/duzeltme sahiplik senkronu](docs/devir/2026-09-30-0151.md)
 
 Önceki devir notu: [2026-09-30 01:38 — Y2: ayni satirda iki ceviri istegi sahiplik kilitlendi](docs/devir/2026-09-30-0138.md)
 
