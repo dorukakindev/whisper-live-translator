@@ -655,7 +655,12 @@
 
     function translateTextNode(node) {
         if (!node || node.nodeType !== Node.TEXT_NODE || contentNode(node)) return;
-        if (node.__whisperI18nValue === node.data) return;
+        if (node.__whisperI18nValue === node.data) {
+            // Ayrilmis iken izlemesi silinip sonra geri eklenen dugum: sahiplik
+            // hala bizdeyse kaydi tazele ki TR'ye donuste orijinal yazilabilsin.
+            if (node.__whisperI18nOriginal != null) translatedNodes.add(node);
+            return;
+        }
         const next = translateString(node.data);
         if (next === node.data) return;
         node.__whisperI18nOriginal = node.data;
@@ -669,11 +674,21 @@
         const current = element.getAttribute(name);
         const record = translatedAttributes.get(element)?.[name];
         if (record?.translated === current) return;
+        const stash = element.__whisperI18nAttrRec?.[name];
+        if (stash?.translated === current) {
+            // Geri eklenen dugum: kayit haritadan silinmisti, eleman uzerindeki
+            // saklamadan yeniden kur (orijinal deger korunur).
+            const values = translatedAttributes.get(element) || {};
+            values[name] = stash;
+            translatedAttributes.set(element, values);
+            return;
+        }
         const next = translateString(current);
         if (next === current) return;
         const values = translatedAttributes.get(element) || {};
         values[name] = {original: current, translated: next};
         translatedAttributes.set(element, values);
+        element.__whisperI18nAttrRec = values;
         element.setAttribute(name, next);
     }
 
@@ -748,6 +763,8 @@
     function untrackRemoved(node) {
         // DOM'dan dusen dugumleri izlemeyi birak: budanan transkript satirlari
         // ve gecici kutular set/map'te birikerek uzun oturumda sizinti yaratirdi.
+        // Ayrilan kokun tum alt agaci da ayrilmistir; kontrol cagri yerinde kokte
+        // bir kez yapilir, burada kosulsuz supurulur.
         if (node.nodeType === Node.TEXT_NODE) translatedNodes.delete(node);
         else if (node.nodeType === Node.ELEMENT_NODE) translatedAttributes.delete(node);
         for (const child of node.childNodes || []) untrackRemoved(child);
@@ -755,7 +772,11 @@
 
     const observer = new MutationObserver(mutations => {
         for (const mutation of mutations) {
-            for (const node of mutation.removedNodes || []) untrackRemoved(node);
+            // Tasinma (appendChild) mutation'i da removal uretir; callback
+            // aninda tasinan kok zaten baglidir — izleme kaydi korunur.
+            for (const node of mutation.removedNodes || []) {
+                if (!node.isConnected) untrackRemoved(node);
+            }
         }
         if (currentLanguage !== 'en') return;
         for (const mutation of mutations) {

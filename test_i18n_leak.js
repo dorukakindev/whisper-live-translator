@@ -132,11 +132,63 @@ function test_removal_then_readd_is_clean() {
     if (n.data !== 'Kapat') throw new Error(`yeniden eklenen dugum restore edilmedi: ${n.data}`);
 }
 
+// --- Tasinan (appendChild) dugum izleme kaydini korumali ---
+// Gercek DOM'da move senkron tamamlanir; mutation callback'i calistiginda
+// dugum zaten baglidir — untrackRemoved onu budanmis sanip silmemeli.
+function test_moved_subtree_keeps_tracking() {
+    const w = makeWorld('tr');
+    const p = element('DIV', w.body, { title: 'Kapat' });
+    w.body.childNodes.push(p);
+    const n = textNode('Kapat', p); p.childNodes.push(n);
+    w.i18n.setLanguage('en');
+    if (n.data !== 'Close' || p.getAttribute('title') !== 'Close') throw new Error('ilk ceviri yok');
+    // Move: dugum hala bagli (appendChild baska kaba tasidi)
+    w.fire([{ type: 'childList', addedNodes: [p], removedNodes: [p] }]);
+    const stats = w.i18n.debugStats();
+    if (stats.translatedNodes !== 1 || stats.translatedAttributes !== 1) {
+        throw new Error(`tasinan dugum izleme kaydini yitirdi: ${JSON.stringify(stats)}`);
+    }
+    w.i18n.setLanguage('tr');
+    if (n.data !== 'Kapat') throw new Error(`tasinan metin Ingilizce kaldi: ${n.data}`);
+    if (p.getAttribute('title') !== 'Kapat') {
+        throw new Error(`tasinan attr Ingilizce kaldi: ${p.getAttribute('title')}`);
+    }
+}
+
+// --- Ayristirilip sonra geri eklenen dugum sahipligi geri kazanmali ---
+// Budanma aninda izleme silinir ama dugum uzerindeki ceviri durur; geri
+// eklendiginde kayit tazelenmeli ki TR'ye donuste orijinal yazilabilsin.
+function test_detached_readd_retracks() {
+    const w = makeWorld('tr');
+    const p = element('DIV', w.body, { title: 'Kapat' });
+    w.body.childNodes.push(p);
+    const n = textNode('Kapat', p); p.childNodes.push(n);
+    w.i18n.setLanguage('en');
+    // Gercek budanma: callback aninda baglanti yok → izleme silinir
+    p.isConnected = false; n.isConnected = false;
+    w.fire([{ type: 'childList', addedNodes: [], removedNodes: [p] }]);
+    if (w.i18n.debugStats().translatedNodes !== 0) throw new Error('ayrilan silinmedi');
+    // Gecikmeli geri ekleme: metin hala cevrili degeri tasir ('Close')
+    p.isConnected = true; n.isConnected = true;
+    w.fire([{ type: 'childList', addedNodes: [p], removedNodes: [] }]);
+    const stats = w.i18n.debugStats();
+    if (stats.translatedNodes !== 1 || stats.translatedAttributes !== 1) {
+        throw new Error(`geri eklenen dugum izlenemedi: ${JSON.stringify(stats)}`);
+    }
+    w.i18n.setLanguage('tr');
+    if (n.data !== 'Kapat') throw new Error(`geri eklenen metin Ingilizce kaldi: ${n.data}`);
+    if (p.getAttribute('title') !== 'Kapat') {
+        throw new Error(`geri eklenen attr Ingilizce kaldi: ${p.getAttribute('title')}`);
+    }
+}
+
 const tests = [
     test_removed_text_node_untracked,
     test_removed_element_attr_untracked,
     test_connected_nodes_still_restore,
     test_removal_then_readd_is_clean,
+    test_moved_subtree_keeps_tracking,
+    test_detached_readd_retracks,
 ];
 let failed = 0;
 for (const t of tests) {
