@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [docs/devir/2026-09-29-2100.md](docs/devir/2026-09-29-2100.md)
+Güncel devir notu: [docs/devir/2026-09-29-2115.md](docs/devir/2026-09-29-2115.md)
+
+Önceki devir notu: [docs/devir/2026-09-29-2100.md](docs/devir/2026-09-29-2100.md)
 
 Önceki devir notu: [docs/devir/2026-09-29-1555.md](docs/devir/2026-09-29-1555.md)
 
