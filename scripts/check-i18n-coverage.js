@@ -1,0 +1,167 @@
+'use strict';
+
+// i18n statik kapsama denetimi (W15).
+//
+// templates/*.html + static/*.js icindeki Turkce karakterli kullanici-string
+// literal'lerini cikarip GERCEK ceviri hattindan gecirir (EN sozlugu +
+// translatePattern + emoji-onek kurallari, static/i18n.js'in calisan kodu).
+// Cikti siniflari:
+//   covered  — translateString degistiriyor (sozluk veya desenle kapaniyor)
+//   content  — urun icerigi (QUICK_PHRASES tr/t/o alanlari; bilincli cevrilmez)
+//   log      — ': ' ile biten hata/log onekleri (console.* metinleri)
+//   LEAK     — hicbir kuralin karsilamadigi aday: ya sozluge/desen eklenmeli
+//              ya da scripts/i18n-allowlist.txt'e nedenle birlikte yazilmali.
+//
+// Kapi: allowlist disinda LEAK varsa cikis 1. Boylece YENI Turkce sizinti
+// metinler eklenemez; bilinen bosluklar allowlist'te sayilmis durumda.
+//
+// Kullanim: node scripts/check-i18n-coverage.js
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const TR = /[çğıöşüÇĞİÖŞÜ]/;
+const TEMPLATES = ['templates/index.html', 'templates/overlay.html'];
+const STATIC_JS = fs.readdirSync(path.join(ROOT, 'static'))
+    .filter(f => f.endsWith('.js') && !f.includes('socket.io.min'));
+const ATTR_RE = /(?:placeholder|title|aria-label|alt|value)=["']([^"']+)["']/gi;
+const LIT_RE = /`([^`]*)`|'([^'\n]{2,220})'|"([^"\n]{2,220})"/g;
+const SCRIPT_RE = /<script(?![^>]*\bsrc\b)[^>]*>([\s\S]*?)<\/script>/gi;
+
+// --- i18n.js'i EN modunda yukle, gercek translateString'i al ---
+function loadTranslator() {
+    const store = {whisperUiLanguage: 'en'};
+    const noop = () => {};
+    const ctx = {
+        window: {
+            whisperStorage: {getItem: k => store[k] ?? null, setItem: noop, removeItem: noop},
+            addEventListener: noop,
+            dispatchEvent: noop,
+        },
+        document: {
+            documentElement: {dataset: {}, lang: ''},
+            addEventListener: noop,
+            dispatchEvent: noop,
+            title: '',
+            createTreeWalker() { return {nextNode() { return null; }}; },
+            body: {},
+        },
+        MutationObserver: class { observe() {} },
+        NodeFilter: {SHOW_ELEMENT: 4, SHOW_TEXT: 128},
+        Node: {TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9},
+        CustomEvent: class { constructor(t, o) { this.type = t; Object.assign(this, o); } },
+        console,
+    };
+    ctx.window.localStorage = ctx.window.whisperStorage;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'static', 'i18n.js'), 'utf8'), ctx);
+    return ctx.window.whisperI18n.t;
+}
+
+// --- quick-phrases veri seti: kalip {tr,t,o} urun icerigidir ---
+function loadPhraseValues() {
+    const src = fs.readFileSync(path.join(ROOT, 'static', 'quick-phrases.js'), 'utf8');
+    const m = src.match(/const QUICK_PHRASES = (\{[\s\S]*?\n\});/);
+    const data = vm.runInContext('(' + m[1] + ')', vm.createContext({}));
+    const values = new Set();
+    for (const arr of Object.values(data)) {
+        for (const p of arr) { values.add(p.tr); values.add(p.t); values.add(p.o); }
+    }
+    return values;
+}
+
+function stripComments(src) {
+    // Blok yorumlari, sonra tam-satir // yorumlari (girinti dahil).
+    // Satir-ici 'https://' iceren literal'ler korunur cunku yalniz satir
+    // BASLANGICLI //'ler silinir.
+    return src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^[ \t]*\/\/[^\n]*$/gm, '');
+}
+
+// '${expr}' sablon parcalarini '1' yap: desen eslesmesi deterministik kalir
+// ('${n} kayit' -> '1 kayit' -> /^(\d+) kayıt$/ desenini test eder).
+const norm = s => s.replace(/\$\{[^}]*\}/g, '1');
+
+const isLogPrefix = s => /(hatası|hatasi|hata|uyarı|warn):\s*$/i.test(s.trim());
+// Literal degil JS kodu parcasi (inline handler'dan kalan): UI metni degil.
+const isCodeFragment = s => /\b(function|const|let|var|return|innerHTML|getElementById)\b/.test(s);
+
+function collectCandidates(phraseVals) {
+    const candidates = new Set();
+    // HTML parcali literal'ler: etiketleri ayirip gorunen metin parcalarini
+    // tek tek aday yap (innerHTML markup'i DOM'da metin dugumu olur).
+    const add = s => {
+        for (const piece of s.split(/<[^>]*>/)) {
+            const txt = piece.replace(/\s+/g, ' ').trim();
+            if (txt.length > 1 && TR.test(txt)) candidates.add(txt);
+        }
+    };
+    for (const f of STATIC_JS) {
+        scanLiteral(fs.readFileSync(path.join(ROOT, 'static', f), 'utf8'), add);
+    }
+    for (const rel of TEMPLATES) {
+        const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+        for (const m of html.matchAll(SCRIPT_RE)) scanLiteral(m[1], add);
+        for (const m of html.matchAll(ATTR_RE)) add(m[1]);
+        // Govde metin dugumleri: script/style temizlendikten sonra >text<
+        const noScript = html
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<style[\s\S]*?<\/style>/gi, '');
+        for (const m of noScript.matchAll(/>([^<>{}]+)</g)) {
+            const txt = m[1].replace(/\s+/g, ' ').trim();
+            if (txt.length > 1) add(txt);
+        }
+    }
+    return [...candidates].filter(s => !phraseVals.has(s));
+}
+function scanLiteral(src, add) {
+    const clean = stripComments(src);
+    for (const m of clean.matchAll(LIT_RE)) add(m[1] || m[2] || m[3]);
+}
+
+function loadAllowlist() {
+    const file = path.join(ROOT, 'scripts', 'i18n-allowlist.txt');
+    if (!fs.existsSync(file)) return new Map();
+    const map = new Map();
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        const t = line.trim();
+        if (!t || t.startsWith('#')) continue;
+        // '=>' ayraci: aday metinler '|' icerebildigi icin '|' kullanilmaz.
+        const idx = t.indexOf('=>');
+        if (idx < 0) continue;
+        map.set(t.slice(0, idx).trim(), t.slice(idx + 2).trim());
+    }
+    return map;
+}
+
+function main() {
+    const t = loadTranslator();
+    const phraseVals = loadPhraseValues();
+    const allowlist = loadAllowlist();
+    const candidates = collectCandidates(phraseVals);
+    const covered = [], logs = [], leaks = [], known = [];
+    for (const s of candidates) {
+        const probe = norm(s);
+        // ${...} icinde kalan Turkce, ayri literal olarak taranir; norm
+        // sonrasi Turkce karakter kalmadiysa gorunur metin Ingilizce'dir
+        // (or. 'Model · ${name}' -> 'Model · 1').
+        if (!TR.test(probe)) { covered.push(s); continue; }
+        if (t(probe) !== probe) { covered.push(s); continue; }
+        if (isCodeFragment(s)) { logs.push(s); continue; }
+        if (isLogPrefix(s)) { logs.push(s); continue; }
+        if (allowlist.has(s)) { known.push(s); continue; }
+        leaks.push(s);
+    }
+    console.log(`i18n kapsama: ${candidates.length} aday — covered ${covered.length}, log-onek ${logs.length}, allowlist ${known.length}, LEAK ${leaks.length}`);
+    if (leaks.length) {
+        console.error('LEAK (EN modda Turkce gorunur) — sozluge/desen ekle ya da i18n-allowlist.txt\'ye nedenle yaz:');
+        for (const s of leaks.sort()) console.error('  ' + s.slice(0, 120));
+        process.exit(1);
+    }
+    console.log('I18N KAPSAMA KONTROLU GECTI');
+}
+
+main();

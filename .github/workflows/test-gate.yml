@@ -118,6 +118,11 @@ jobs:
           node scripts/check-inline-scripts.js
           node scripts/check-bat-files.js
 
+      - name: i18n coverage audit
+        # EN modda Turkce gorunecek metin kalmamali: statik literal/attr/govde
+        # adaylari gercek translateString ile denenir; LEAK varsa job duser.
+        run: node scripts/check-i18n-coverage.js
+
       - name: Plain Node test files
         run: |
           for f in test_chat_lifecycle.js test_cockpit_behavior.js \
