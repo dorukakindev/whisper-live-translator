@@ -6152,7 +6152,18 @@
                 const activeId = window._activeAnswerRequests[id];
                 const activePending = (window._pendingAiRequests || {})[activeId];
                 const currentGeneration = typeof _replyGeneration === 'undefined' ? 0 : _replyGeneration;
-                if (activePending) activePending.replyGeneration = currentGeneration;
+                if (activePending) {
+                    activePending.replyGeneration = currentGeneration;
+                    // Dock'a yeniden baglanirken bu istegin simdiye kadar gelen
+                    // kismi secenekleri birikimde durur; 'hazirlaniyor' beklemesi
+                    // yerine eldeki secenekleri hemen geri ciz (yeni emit'e dek
+                    // dock bos kalmasin).
+                    if (Array.isArray(activePending.accumulated) && activePending.accumulated.length
+                            && typeof renderReplyCockpit === 'function') {
+                        renderReplyCockpit(id, activePending.accumulated,
+                            activePending.targetLang, activePending.targetLangLabel, true);
+                    }
+                }
                 return;
             }
             if (mode !== 'translate' && typeof selectReplyTarget === 'function') {
