@@ -2663,7 +2663,11 @@ class WhisperWebTranscriber:
         self.current_model_name = None
         self.is_running = False
         self.is_paused = False  # Beklet: giris sesini al/durdur (oturum canli kalir)
-        self.ptt_active = False  # Push-to-talk: tus basili tutuldukca sesi biriktir, birakinca transkribe et
+        # Push-to-talk: tus basili tutuldukca sesi biriktir, birakinca transkribe
+        # et. Bayrak KAYNAK BASINA tutulur ('renderer' hold ile 'global' toggle
+        # bagimsizdir): bir kaynagin birakmasi diger kaynagin oturumunu
+        # dusuremez; ptt_active = herhangi bir kaynak acik.
+        self._ptt_active_sources = set()
         self._ptt_sequences = {}
         self._ptt_retired_clients = {}
         # Yakalama modu: 'system' = karsi tarafi dinle (sistem sesi, varsayilan),
@@ -2972,6 +2976,24 @@ class WhisperWebTranscriber:
         'az': "Bu, Azərbaycan dilində bir söhbətdir. Zəhmət olmasa yalnız Azərbaycan dilində yazıya köçürün.",
         'fi': "Tämä on suomenkielinen keskustelu. Litteroi vain suomeksi.",
     }
+
+    @property
+    def ptt_active(self):
+        """Herhangi bir PTT kaynagi (renderer hold / global toggle) acik mi."""
+        return bool(self._ptt_active_sources)
+
+    @ptt_active.setter
+    def ptt_active(self, value):
+        # Dogrudan bayrak yazan eski cagiricilar (oturum kapanisi, testler):
+        # True = sentetik bir kaynak ac; False = tum kaynaklari kapat.
+        if value:
+            self._ptt_active_sources.add('__direct__')
+        else:
+            self._ptt_active_sources.clear()
+
+    @ptt_active.deleter
+    def ptt_active(self):
+        self._ptt_active_sources.clear()
 
     def set_glossary(self, entries):
         clean_entries = _sanitize_glossary_entries(entries)
@@ -5323,8 +5345,12 @@ def push_to_talk():
             return jsonify({'success': True, 'ptt': transcriber.ptt_active,
                             'stale': True})
         # Sirasiz STOP her zaman uygulanir: telafi durdurmalari (keepalive/
-        # timeout) hicbir zaman dusurulmez.
-        transcriber.ptt_active = active
+        # timeout) hicbir zaman dusurulmez. Bayrak kaynak basina tutulur:
+        # bir kaynagin birakmasi digerini (orn. global toggle) dusuremez.
+        if active:
+            transcriber._ptt_active_sources.add(source)
+        else:
+            transcriber._ptt_active_sources.discard(source)
         return jsonify({'success': True, 'ptt': transcriber.ptt_active})
 
 

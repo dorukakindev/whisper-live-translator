@@ -406,11 +406,45 @@ class PttOwnershipTests(unittest.TestCase):
     # Kaynaklarin seq defterleri karismaz; ortak flag dogru uygulanir.
     def test_cross_source_commands(self):
         self._ptt(active=True, client='r1', sequence=1, source='renderer')
+        # 'global' kaynaginin stop'u kendi kaynagindan baskasini kapatamaz:
+        # renderer'in basili-tut oturumu global toggle'dan bagimsiz.
         code, d = self._ptt(active=False, client=None, sequence=1, source='global')
         self.assertTrue(d['success'])
-        self.assertFalse(self.t.ptt_active)
+        self.assertTrue(self.t.ptt_active)
         code, d = self._ptt(active=True, client='r1', sequence=2, source='renderer')
         self.assertFalse(d.get('stale'))
+
+    # W3: global toggle acikken in-app hold bas-birak — renderer'in release'i
+    # global oturumu sessizce oldurmemeli (tekil ptt_active bayragi son-yazan-
+    # kazanir davranisiydi; tray 'PTT AKTİF' gosterirken kayit cokuyordu).
+    def test_renderer_release_keeps_global_session(self):
+        self._reset_ptt()
+        code, d = self._ptt(active=True, client='tray', sequence=1, source='global')
+        self.assertTrue(d['success'])
+        self.assertTrue(self.t.ptt_active)
+        code, d = self._ptt(active=True, client='ui1', sequence=1, source='renderer')
+        self.assertTrue(self.t.ptt_active)
+        code, d = self._ptt(active=False, client='ui1', sequence=2, source='renderer')
+        self.assertTrue(d['success'])
+        self.assertTrue(self.t.ptt_active,
+                        'renderer release global oturumu oldurmemeli')
+        # Yanit da global'in hala acik oldugunu bildirmeli.
+        self.assertTrue(d['ptt'])
+        code, d = self._ptt(active=False, client='tray', sequence=2, source='global')
+        self.assertFalse(self.t.ptt_active,
+                         'son acik kaynak kapaninca ptt_active kapanir')
+
+    # W3: sirasiz/telafi stop yalniz kendi kaynagini kapatir — baska kaynagin
+    # oturumunu dusuremez.
+    def test_unsequenced_stop_clears_only_own_source(self):
+        self._reset_ptt()
+        self._ptt(active=True, client='tray', sequence=1, source='global')
+        self._ptt(active=True, client='ui1', sequence=1, source='renderer')
+        code, d = self._ptt(active=False, source='renderer')
+        self.assertTrue(d['success'])
+        self.assertTrue(self.t.ptt_active, 'sirasiz renderer stop globali dusurmemeli')
+        self._ptt(active=False, source='global')
+        self.assertFalse(self.t.ptt_active)
 
     # Client kimlikleri: eksik/bos/devasa/tekrar-eden degerler guvenli islenir.
     def test_client_id_edge_shapes(self):

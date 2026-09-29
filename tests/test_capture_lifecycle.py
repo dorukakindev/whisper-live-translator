@@ -279,18 +279,22 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
             r = self.client.post('/api/start', json={'device_id': 0})
             data = r.get_json()
-        # El sikismasi: API, capture thread'in acilis hatasini bekleyip
-        # basarisiz dondurmeli; eski davranis stream acilmadan success donuyordu.
-        self.assertFalse(data['success'],
-                         'cihaz acma hatasi basari gibi raporlandi')
-        self.assertTrue(data.get('error'), 'hata mesaji bos')
-        # Capture thread'in finally temizligi (is_running=False,
-        # _capture_phase='idle') el sikismasi yanitindan SONRA tamamlanir;
-        # dogrudan okumak yarisa girer, kisa poll ile beklenir.
-        self.assertTrue(_wait_for(
-            lambda: not self.t.is_running and self.t._capture_phase == 'idle',
-            timeout=3),
-            'basarisiz start sonrasi thread temizligi tamamlanmadi')
+            # El sikismasi: API, capture thread'in acilis hatasini bekleyip
+            # basarisiz dondurmeli; eski davranis stream acilmadan success donuyordu.
+            self.assertFalse(data['success'],
+                             'cihaz acma hatasi basari gibi raporlandi')
+            self.assertTrue(data.get('error'), 'hata mesaji bos')
+            # Capture thread'in finally temizligi (is_running=False,
+            # _capture_phase='idle' + capture_stopped emit'i) el sikismasi
+            # yanitindan SONRA tamamlanir; emit kaydi patch penceresi acikken
+            # beklenmeli — blok kapaninca gec gelen olay kayda dusmez.
+            self.assertTrue(_wait_for(
+                lambda: not self.t.is_running and self.t._capture_phase == 'idle',
+                timeout=3),
+                'basarisiz start sonrasi thread temizligi tamamlanmadi')
+            self.assertTrue(_wait_for(
+                lambda: len(_by_name(events, 'capture_stopped')) == 1, timeout=3),
+                'capture_stopped emit edilmedi')
         stopped = _by_name(events, 'capture_stopped')
         self.assertEqual(len(stopped), 1)
         self.assertEqual(stopped[0].get('reason'), 'error')
