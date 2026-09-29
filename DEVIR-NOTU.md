@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 12:48 — W2: toast sel'i showAlert coalesce ile önlendi](docs/devir/2026-09-29-1248.md).
+Güncel devir notu: [2026-09-29 12:58 — W3: PTT bayrağı kaynak başına (renderer↔global bağımsız)](docs/devir/2026-09-29-1258.md).
+
+Önceki devir notu: [2026-09-29 12:48 — W2: toast sel'i showAlert coalesce ile önlendi](docs/devir/2026-09-29-1248.md).
 
 Önceki devir notu: [2026-09-29 12:33 — W1: emoji-only buton title tooltip i18n düzeltmesi](docs/devir/2026-09-29-1233.md).
 
