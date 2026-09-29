@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 12:58 — W3: PTT bayrağı kaynak başına (renderer↔global bağımsız)](docs/devir/2026-09-29-1258.md).
+Güncel devir notu: [2026-09-29 13:20 — W4: .bat akışları CRLF/UTF-8/py sertleştirmesi + bat-lint](docs/devir/2026-09-29-1320.md).
+
+Önceki devir notu: [2026-09-29 12:58 — W3: PTT bayrağı kaynak başına (renderer↔global bağımsız)](docs/devir/2026-09-29-1258.md).
 
 Önceki devir notu: [2026-09-29 12:48 — W2: toast sel'i showAlert coalesce ile önlendi](docs/devir/2026-09-29-1248.md).
 
