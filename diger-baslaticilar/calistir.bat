@@ -13,6 +13,11 @@ if exist ".venv\Scripts\python.exe" (
 ) else (
     echo UYARI: .venv bulunamadi, PATH'teki python kullaniliyor.
     echo Eksik modul hatasi alirsaniz: .venv\Scripts\python.exe -m pip install -r requirements.txt
-    python buyedektir.py
+    where python >nul 2>nul
+    if not errorlevel 1 (
+        python buyedektir.py
+    ) else (
+        py -3 buyedektir.py
+    )
 )
 pause

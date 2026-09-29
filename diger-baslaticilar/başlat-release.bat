@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 REM Whisper Pro - Release Executable
 REM dist klasöründen doğrudan portable app'i çalıştırır
 REM Bu dosyayı dist/Whisper-Pro-win32-x64 klasörüne taşıdığında da çalışır
