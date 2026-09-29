@@ -2201,7 +2201,27 @@ class SpeakerDiarizer:
         self.pipeline = None
         self.hf_token = None
         self.is_ready = False
+        # save_profiles'in tmp+os.replace'i atomiktir ama surec yazim ortasinda
+        # oldurulurse .{ad}.{tid}.tmp artigi kalir; nesne henuz paylasilmadan
+        # (kayit isi baslamadan once) yetim dosyalar temizlenir. Calisan bir
+        # save'in tmp'sine dokunulmaz: bu kod yalnizca kurulus aninda isler.
+        self._sweep_orphan_profile_tmps()
         self.load_profiles()
+
+    def _sweep_orphan_profile_tmps(self):
+        """Onceki calismadan kalan .{profil-adi}.{tid}.tmp artiklarini sil."""
+        profile_dir = os.path.dirname(os.path.abspath(self.profile_file))
+        prefix = f".{os.path.basename(self.profile_file)}."
+        try:
+            names = os.listdir(profile_dir)
+        except OSError:
+            return
+        for name in names:
+            if name.startswith(prefix) and name.endswith('.tmp'):
+                try:
+                    os.remove(os.path.join(profile_dir, name))
+                except OSError:
+                    pass
         
     def setup_pyannote(self, hf_token):
         with self._setup_lock:
