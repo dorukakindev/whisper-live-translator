@@ -150,3 +150,48 @@ jobs:
             echo "== $f"
             xvfb-run -a ./node_modules/.bin/electron "$f"
           done
+
+  windows:
+    # Asil kullanim ortami Windows (`D:\Whisper Local`): .bat dosyalari ve
+    # Node betikleri Windows runner'da da dogrulanir. Electron GUI testleri
+    # kasitli olarak burada yok — headless oturumda pencere davranisi
+    # kanitlanamaz (DPI/DRM gercek masaustunde ayrica bakilmali).
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: JavaScript syntax checks (Windows)
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts\*.js, static\*.js, test_*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node scripts\check-inline-scripts.js
+          node scripts\check-bat-files.js
+
+      - name: i18n coverage audit (Windows)
+        run: node scripts\check-i18n-coverage.js
+
+      - name: Plain Node test files (Windows)
+        shell: pwsh
+        run: |
+          # Platformdan bagimsiz node testleri; test_main_helpers icinde
+          # Windows komut-satiri sahiplik kurallari da var.
+          foreach ($f in @('test_main_helpers.js','test_game_overlay.js',
+              'test_frontend_regressions.js','test_chat_lifecycle.js')) {
+            Write-Host "== $f"
+            node $f
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
