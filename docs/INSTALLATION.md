@@ -6,6 +6,8 @@ Install Git, Node.js/npm, and a compatible 64-bit Python on Windows. Python 3.12
 
 ## Install
 
+On Windows, `kur.bat` in the project root automates the first-time setup below (checks `npm`, picks `py -3.12` → `py -3` → `python`, creates `.venv`, installs requirements, copies `.env.example` to `.env`). Run it by double-click or from `cmd`. For a manual install, or on any platform:
+
 ```powershell
 git clone https://github.com/dorukakindev/whisper-live-translator.git
 Set-Location whisper-live-translator
@@ -35,7 +37,7 @@ For DLL failures, confirm that Python and native packages are 64-bit and compati
 
 ## Start
 
-Run npm start for the full desktop application and the project Python executable for backend-only work.
+On Windows, `başlat.bat` in the project root is the normal double-click launcher (checks that the environment exists, then runs the app); it is equivalent to `npm start`, which starts Electron plus the Python backend. Use the project Python executable (`python buyedektir.py`) for backend-only work.
 
 Speaker diarization is optional and lazy-loaded. It requires an appropriate Hugging Face token and acceptance of model-specific access terms.
 
