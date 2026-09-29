@@ -66,7 +66,9 @@ Expand **Write or say your own reply** (`Kendi cevabını yaz veya söyle`) when
 - Use the microphone push-to-talk path to capture your own short response and prepare its translated/read-aloud form.
 - Use **Send now** (`Şimdi Gönder`) during incoming capture to finalize the audio collected so far without waiting for the normal silence boundary.
 
-The application's global push-to-talk behavior is opt-in. Check the visible settings and shortcut status before relying on it in another application.
+### Global push-to-talk (opt-in, off by default)
+
+The in-app hold-to-talk keys only work while an app window has focus. For system-wide push-to-talk, enable the tray-menu checkbox **Yakalama PTT — seçili ses kaynağı (`Ctrl+Shift+Space`)**. It is a *toggle*, not a hold: press `Ctrl+Shift+Space` once to start capturing the selected audio source and again to stop — global shortcuts have no system-wide key-release event, so hold semantics cannot apply. The tray tooltip shows `Yakalama PTT AKTİF` while it is on. If another application already owns the shortcut, the checkbox reverts and an error dialog explains the conflict.
 
 ## 6. Use quick phrases and saved replies
 
