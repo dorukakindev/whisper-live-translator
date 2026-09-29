@@ -6,11 +6,11 @@ Install Git, Node.js/npm, and a compatible 64-bit Python on Windows. Python 3.12
 
 ## Install
 
-On Windows, `kur.bat` in the project root automates the first-time setup below (checks `npm`, picks `py -3.12` → `py -3` → `python`, creates `.venv`, installs requirements, copies `.env.example` to `.env`). Run it by double-click or from `cmd`. For a manual install, or on any platform:
+On Windows, `kur.bat` in the project root automates the first-time setup below (checks `npm`, picks `py -3.12` → `py -3` → `python`, creates `.venv`, installs requirements, copies `.env.example` to `.env`). Run it by double-click or from `cmd`. For a manual install — clone, then:
+
+Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/dorukakindev/whisper-live-translator.git
-Set-Location whisper-live-translator
 npm ci --no-audit --no-fund
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
@@ -18,6 +18,18 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install pyflakes
 Copy-Item .env.example .env
 notepad .env
+```
+
+Linux/macOS:
+
+```bash
+npm ci --no-audit --no-fund
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install pyflakes
+cp .env.example .env
+$EDITOR .env
 ```
 
 If Python 3.12 is unavailable, use another compatible interpreter. Recreate the virtual environment after moving to a new Windows installation; do not copy an old `.venv`.
