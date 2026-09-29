@@ -6455,9 +6455,31 @@
             // message sunucudan gelebilir (orn. socket 'error' olayindaki data.message
             // dogrudan Python istisna metni); escapeHtml olmadan innerHTML'e ham
             // basmak XSS riski tasiyordu.
-            alertDiv.innerHTML = `<span class="alert-marker" aria-hidden="true"></span><span>${escapeHtml(cleanMessage)}</span>`;
-
             const container = document.getElementById('alerts');
+            // Ayni mesaj+tur kisa aralikla sel yapiyorsa (orn. cihaz koptugunde
+            // ardi ardina 'veri okunamadi' hatalari) yeni alert acma: var olani
+            // tekrar sayaciyla guncelle ve yasam suresini uzat.
+            const sig = `${type}:${cleanMessage}`;
+            const now = Date.now();
+            for (const existing of container.children) {
+                if (existing.dataset.alertSig === sig &&
+                        now - Number(existing.dataset.alertAt) < 2000) {
+                    const count = Number(existing.dataset.alertCount || 1) + 1;
+                    existing.dataset.alertCount = String(count);
+                    existing.dataset.alertAt = String(now);
+                    existing.innerHTML = `<span class="alert-marker" aria-hidden="true"></span><span>${escapeHtml(cleanMessage)} <span class="alert-repeat">×${count}</span></span>`;
+                    clearTimeout(existing._removeTimer);
+                    existing._removeTimer = setTimeout(() => {
+                        existing.remove();
+                    }, 5000);
+                    return;
+                }
+            }
+
+            alertDiv.innerHTML = `<span class="alert-marker" aria-hidden="true"></span><span>${escapeHtml(cleanMessage)}</span>`;
+            alertDiv.dataset.alertSig = sig;
+            alertDiv.dataset.alertAt = String(now);
+            alertDiv.dataset.alertCount = '1';
             // Eskiden her yeni alert oncekini(leri) SILIYORDU (innerHTML = ''); art
             // arda gelen olaylarda (orn. bir PTT durum mesaji + hemen ardindan bir
             // 'transcription_lagging' uyarisi) kullanici yalniz sonuncusunu
@@ -6467,7 +6489,7 @@
                 container.firstChild.remove();
             }
 
-            setTimeout(() => {
+            alertDiv._removeTimer = setTimeout(() => {
                 alertDiv.remove();
             }, 5000);
         }

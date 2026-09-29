@@ -119,3 +119,37 @@ async function pttTest() {
     await vm.runInContext('altPttCommandChain', ctx);
 }
 pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(error => {console.error(error); process.exitCode = 1;});
+
+// W2: ayni mesaj+tur kisa aralikla sel yaparsa showAlert coalesce etmeli
+{
+    const alerts = {children: [],
+        appendChild(c) {this.children.push(c);},
+        get firstChild() {return this.children[0];}};
+    const fakeDoc = {createElement() {const el = {dataset: {},
+        remove() {const i = alerts.children.indexOf(el); if (i >= 0) alerts.children.splice(i, 1);}};
+        return el;},
+        getElementById(id) {return id === 'alerts' ? alerts : null;}};
+    const scheduled = [];
+    let nowMs = 1_000_000;
+    const alertCtx = vm.createContext({document: fakeDoc,
+        escapeHtml: htmlUtilsContext.escapeHtml,
+        setTimeout: (fn, ms) => {const h = {fn, ms}; scheduled.push(h); return h;},
+        clearTimeout(h) {const i = scheduled.indexOf(h); if (i >= 0) scheduled.splice(i, 1);},
+        Date: {now: () => nowMs}});
+    vm.runInContext(between('        function showAlert(', '    </script>'), alertCtx);
+    const MSG = 'Ses cihazından veri okunamadı; yeniden deneniyor.';
+    for (let i = 0; i < 25; i++) alertCtx.showAlert(MSG, 'error');
+    assert.strictEqual(alerts.children.length, 1,
+        `25 ayni hata 2s icinde tek alert'e coalesce edilmeli, simdi: ${alerts.children.length}`);
+    nowMs += 2100;
+    alertCtx.showAlert(MSG, 'error');
+    assert.strictEqual(alerts.children.length, 2,
+        '2s penceresi disinda gelen ayni mesaj yeni alert acmali');
+    alertCtx.showAlert('Baska bir uyari', 'warning');
+    assert.strictEqual(alerts.children.length, 3,
+        'farkli mesaj/tur ayni pencerede bile ayri alert kalmali');
+    nowMs += 2100;
+    for (let i = 0; i < 5; i++) alertCtx.showAlert('Sel mesaji', 'info');
+    assert.strictEqual(alerts.children.length, 3,
+        'yeni sel eski alertleri cap altinda tutmali');
+}
