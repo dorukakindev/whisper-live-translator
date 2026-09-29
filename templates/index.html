@@ -6177,6 +6177,12 @@
                 // istek hala ucuyorsa sonuclari (kismi + nihai) sessizce yok sayilir.
                 window._activeAnswerRequests = window._activeAnswerRequests || {};
                 window._activeAnswerRequests[id] = requestId;
+            } else {
+                // Ceviri modunda da ayni satir icin tek sahip: 'tekrar cevir'
+                // yeni istegi devreder — son-GELEN degil son-ISTENEN kazanir;
+                // eski istegin gec yantinin render'i sessizce dusurulur.
+                window._activeTranslateRequests = window._activeTranslateRequests || {};
+                window._activeTranslateRequests[id] = requestId;
             }
 
             const controller = new AbortController();
@@ -6208,7 +6214,9 @@
                 // basti ya da otomatik oneri yenisini baslatti) bayat sonucu cizme;
                 // butonu da yeni istek yonetiyor.
                 const stillOwner = transcriptRevision === ((window._transcriptRevisions || {})[id] || 0)
-                    && ((mode === 'translate') || ((window._activeAnswerRequests || {})[id] === requestId));
+                    && ((mode === 'translate')
+                        ? (window._activeTranslateRequests || {})[id] === requestId
+                        : (window._activeAnswerRequests || {})[id] === requestId);
 
                 if (data.success && stillOwner) {
                     if (mode !== 'translate') {
@@ -6247,7 +6255,9 @@
                 }
             } catch (error) {
                 const stillOwner = transcriptRevision === ((window._transcriptRevisions || {})[id] || 0)
-                    && (mode === 'translate' || (window._activeAnswerRequests || {})[id] === requestId);
+                    && ((mode === 'translate')
+                        ? (window._activeTranslateRequests || {})[id] === requestId
+                        : (window._activeAnswerRequests || {})[id] === requestId);
                 if (stillOwner) {
                     const errText = error.name === 'AbortError' ? 'AI isteği zaman aşımına uğradı; tekrar deneyebilirsiniz.' : '❌ Bağlantı hatası';
                     showAlert(errText, 'error');
@@ -6266,6 +6276,10 @@
                 if (mode !== 'translate'
                         && (window._activeAnswerRequests || {})[id] === requestId) {
                     delete window._activeAnswerRequests[id];
+                }
+                if (mode === 'translate'
+                        && (window._activeTranslateRequests || {})[id] === requestId) {
+                    delete window._activeTranslateRequests[id];
                 }
             }
         }
