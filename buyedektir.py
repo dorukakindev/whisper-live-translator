@@ -2925,6 +2925,9 @@ class WhisperWebTranscriber:
         self.CHUNK_SIZE = int(self.RATE * self.CHUNK_DURATION_MS / 1000)
         
         # Ayarlar
+        # Ayar alanlarinin (vad cifti dahil) tek seferde yazilip tek seferde
+        # okunmasini saglar; eszamanli POST'lar yirtik cift birakmasin.
+        self._settings_lock = threading.RLock()
         self.silence_duration = DEFAULTS['silence_duration']
         self.game_mode = False
         self.adaptive_silence = True
@@ -3561,44 +3564,47 @@ class WhisperWebTranscriber:
     def update_settings(self, settings):
         """Ayarları güncelle (degerler guvenli araliga sigdirilir; gecersiz girdi
         500/tutarsiz state uretmesin)."""
-        for flag in ('adaptive_silence', 'translation_context'):
-            if flag in settings and isinstance(settings[flag], bool):
-                setattr(self, flag, settings[flag])
-        sd = settings.get('silence_duration', self.silence_duration)
-        # 0 < sd <= 60 araligi: inf/nan ve absurt degerleri ele (inf gecseydi
-        # max_silence = int(inf/chunk) -> OverflowError, segment hic gonderilmezdi).
-        if type(sd) in (int, float) and 0 < sd <= 60:
-            self.silence_duration = float(sd)
+        with self._settings_lock:
+            for flag in ('adaptive_silence', 'translation_context'):
+                if flag in settings and isinstance(settings[flag], bool):
+                    setattr(self, flag, settings[flag])
+            sd = settings.get('silence_duration', self.silence_duration)
+            # 0 < sd <= 60 araligi: inf/nan ve absurt degerleri ele (inf gecseydi
+            # max_silence = int(inf/chunk) -> OverflowError, segment hic gonderilmezdi).
+            if type(sd) in (int, float) and 0 < sd <= 60:
+                self.silence_duration = float(sd)
 
-        level = settings.get('vad_level', self.vad_level)
-        if not (type(level) is int and 0 <= level <= 3):
-            level = self.vad_level
-        try:
-            # Once yeni Vad'i kur, basariliysa state'i guncelle (tutarli kalsin)
-            self.vad = webrtcvad.Vad(level)
-            self.vad_level = level
-        except Exception as e:
-            logger.warning(f"Gecersiz vad_level={level}, eski deger korunuyor: {e}")
+            level = settings.get('vad_level', self.vad_level)
+            if not (type(level) is int and 0 <= level <= 3):
+                level = self.vad_level
+            try:
+                # Once yeni Vad'i kur, basariliysa state'i guncelle (tutarli kalsin)
+                self.vad = webrtcvad.Vad(level)
+                self.vad_level = level
+            except Exception as e:
+                logger.warning(f"Gecersiz vad_level={level}, eski deger korunuyor: {e}")
 
     def get_settings_snapshot(self):
         """Birden fazla pencerenin ayni backend ayarlarini okumasini sagla."""
-        return {
+        with self._settings_lock:
+            return {
             'game_mode': self.game_mode,
             'silence_duration': self.silence_duration,
             'adaptive_silence': self.adaptive_silence,
             'translation_context': self.translation_context,
             'vad_level': self.vad_level,
             'partial_enabled': self.partial_enabled,
-        }
+            }
 
     def get_capture_profile(self):
         """Oyun profili normal ayarları değiştirmez; mikrofonu etkilemez."""
-        gaming = self.game_mode and self.capture_mode == 'system'
-        return {
-            'silence': 0.9 if gaming else self.silence_duration,
-            'adaptive': True if gaming else self.adaptive_silence,
-            'max_utterance': min(self.MAX_UTTERANCE_S, 10.0) if gaming else self.MAX_UTTERANCE_S,
-        }
+        with self._settings_lock:
+            gaming = self.game_mode and self.capture_mode == 'system'
+            return {
+                'silence': 0.9 if gaming else self.silence_duration,
+                'adaptive': True if gaming else self.adaptive_silence,
+                'max_utterance': min(self.MAX_UTTERANCE_S, 10.0) if gaming else self.MAX_UTTERANCE_S,
+            }
     
     def get_audio_devices(self):
         """Mevcut ses cihazlarını listele"""
@@ -5142,7 +5148,7 @@ def game_mode():
     enabled = (request.get_json(silent=True) or {}).get('enabled')
     if not isinstance(enabled, bool):
         return jsonify({'success': False, 'error': 'Oyun modu açık/kapalı değeri gerekli.'}), 400
-    with transcriber._lifecycle_lock:
+    with transcriber._lifecycle_lock, transcriber._settings_lock:
         transcriber.game_mode = enabled
         snapshot = transcriber.get_settings_snapshot()
     socketio.emit('settings_updated', snapshot)
@@ -6107,8 +6113,10 @@ def partial_toggle():
     """Canli kismi transkripsiyon (onizleme) aç/kapat. Yavas donanimda final'i
     bekletmesin diye kullanici kapatabilir."""
     data = request.json or {}
-    transcriber.partial_enabled = bool(data.get('enabled', True))
-    socketio.emit('settings_updated', transcriber.get_settings_snapshot())
+    with transcriber._settings_lock:
+        transcriber.partial_enabled = bool(data.get('enabled', True))
+        snapshot = transcriber.get_settings_snapshot()
+    socketio.emit('settings_updated', snapshot)
     return jsonify({'success': True, 'enabled': transcriber.partial_enabled})
 
 @app.route('/api/cheap_mode', methods=['POST'])
