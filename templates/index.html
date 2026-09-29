@@ -5700,6 +5700,11 @@
             }
             const cleaned = String(text || '').trim();
             if (!cleaned) return;
+            // Ses listesini her cagride tazele: onvoiceschanged'in atlanmasi ya da
+            // kullanicinin oturum acikken dil paketi kurmasi durumunda bayat
+            // liste eslesen sesi hic kullanamaz (hata uyari yerine sessizce
+            // varsayilan sesle okunurdu).
+            refreshTtsVoices();
             const langCode = String(lang || '').trim().toLowerCase();
             const bcp = ttsLangMap[langCode] || langCode || 'tr-TR';
             const voice = ttsVoices.find(v => v.lang === bcp)
