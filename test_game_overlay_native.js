@@ -24,6 +24,7 @@ app.whenReady().then(async () => {
     const environment = {BrowserWindow, screen, globalShortcut, ipcMain, path,
         __dirname, store: null, mainWindow: null, overlayWindow: null, overlayLocked: false,
         overlayLockShortcut: false, serverReady: true, PORT: server.address().port,
+        APP_TOKEN: 'fixture-token',
         restrictWindowNavigation() {}, dialog: {showErrorBox() {throw Error('not ready');}}};
     const source = fs.readFileSync('main.js', 'utf8');
     const factory = new Function(...Object.keys(environment),
