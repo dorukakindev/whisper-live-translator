@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 14:10 — W9: glossary edge-case sözleşme testleri](docs/devir/2026-09-29-1410.md).
+Güncel devir notu: [2026-09-29 14:25 — W10: diarization sınırları (speaker_settings sapma fix)](docs/devir/2026-09-29-1425.md).
+
+Önceki devir notu: [2026-09-29 14:10 — W9: glossary edge-case sözleşme testleri](docs/devir/2026-09-29-1410.md).
 
 Önceki devir notu: [2026-09-29 13:58 — W8: clear sonrası stale sahiplik sıfırlama (dirilme fix)](docs/devir/2026-09-29-1358.md).
 

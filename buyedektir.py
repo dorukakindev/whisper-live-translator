@@ -5100,6 +5100,9 @@ def speaker_settings():
     ready = transcriber.diarizer.ensure_ready() if enabled else True
     if enabled and not ready:
         transcriber.diarizer.enabled = False
+        # persistRuntimeSettings yalniz success alanina bakar; success:False
+        # son onayli degeri geri yukleyip kullaniciya hata gosterir.
+        return jsonify({'success': False, 'ready': False})
     return jsonify({'success': True, 'ready': ready})
 
 @app.route('/api/update_speaker_name', methods=['POST'])
