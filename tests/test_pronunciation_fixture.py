@@ -142,6 +142,57 @@ class PronunciationFixtureTests(unittest.TestCase):
                     N(inp, lang)          # patlamamasi yeterli
                     F(inp)
 
+    # W12: cross-language kenar durumlari
+    def test_combining_dot_dotless_i_cleaned_in_default_langs(self):
+        # Model kendi ciktisinda ayrik 'i\u0307' (i + birlestirme nokta) yazarsa
+        # ozel dallar .replace ile temizliyordu ama varsayilan/rehbersiz diller
+        # (en, nl, pl, uk...) noktayi okunus ciktisinda tasiyordu.
+        inp = 'si\u0307ze i\u0307yi gu\u0308nler'
+        for lang in ('en', 'nl', 'pl', 'uk', 'th', 'hi', 'az', 'xx', ''):
+            with self.subTest(lang=lang):
+                out = N(inp, lang)
+                self.assertNotIn('\u0307', out,
+                                 f'{lang}: birlestirme nokta kacakti -> {out!r}')
+        # Ozel dallar zaten temizdi; regresyon olarak sabitlendi
+        for lang in ('ja', 'de', 'ar', 'es'):
+            with self.subTest(lang=lang):
+                self.assertNotIn('\u0307', N(inp, lang))
+
+    def test_long_text_bounded_and_linear(self):
+        # Normalize hatti uzun girdide patlamamali ve orantisiz uzun cikti
+        # uretmemeli (token-sinirli model ciktisi ustune kesilebilir).
+        inp = 'konnichiha ' * 6000      # ~66k karakter
+        for lang in ('ja', 'en', 'ru'):
+            with self.subTest(lang=lang):
+                out = N(inp, lang)
+                self.assertIsInstance(out, str)
+                self.assertLessEqual(len(out), len(inp) + 100,
+                                     f'{lang}: cikti girdiyi orantisiz asti')
+
+    def test_mixed_alphabet_threshold(self):
+        # finalize: harflerin >%30'u okunamazsa alan bosaltilir; <=%30 ise
+        # latin kisim korunur.
+        self.assertEqual(F('nihao\u4f60'), 'nihao')      # %20 okunamaz -> koru
+        self.assertEqual(F('nih\u4f60\u597d'), '')      # %40 okunamaz -> bos
+
+    def test_japanese_hyphen_edges(self):
+        # Egzotik tire cesitleri JA'da duz tireye iner, baska dilde bosluga.
+        self.assertIn('-', N('kore\u2013va suki\u2012des', 'ja'))
+        self.assertNotIn('-', N('kore\u2013va suki\u2012des', 'en'))
+        # ou uzun-unlu kurali ou->oo (tesadufi JA girdi de normalize olur)
+        self.assertEqual(N('arigatou', 'ja'), 'arigatoo')
+
+    def test_phonetic_guard_skips_respelling(self):
+        # phonetic=True: Turkce yazilmis okunusu tekrar cozumleme
+        self.assertEqual(N('corno', 'it', phonetic=True), 'corno')
+        # phonetic=False (Latin sizinti): Italyanca gio -> co
+        self.assertEqual(N('giorno', 'it'), 'corno')
+
+    def test_tr_and_empty_targets(self):
+        self.assertEqual(N('merhaba', 'tr'), '')
+        self.assertEqual(N('', 'ja'), '')
+        self.assertEqual(N('   ', 'en'), '')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
