@@ -14,6 +14,9 @@ archive/youtube_cookies.txt
 *.log
 transcriptions.txt
 transcriptions.txt.*
+# Bellek-ici transkript listesinin dayanikli kopyasi (konusma icerigi barindirir)
+transcriptions.state.jsonl
+transcriptions.state.jsonl.*
 
 # Python
 __pycache__/

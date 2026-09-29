@@ -245,39 +245,103 @@ _mic_job_slots = threading.BoundedSemaphore(2)
 # transcriptions.txt sinirsiz buyumesin: 5MB'i asarsa bir yedek (.1) alinip sifirlanir
 TRANSCRIPT_FILE = "transcriptions.txt"
 TRANSCRIPT_MAX_BYTES = 5 * 1024 * 1024
+# Bellek-ici transkript listesinin dayanikli yan dosyasi (JSONL). Backend
+# yeniden baslarsa liste buradan geri kurulur; insan-okunur .txt degismez.
+TRANSCRIPT_STATE_FILE = "transcriptions.state.jsonl"
 _transcript_file_lock = threading.Lock()
+
+def _append_line_locked(path, line):
+    """_transcript_file_lock tutulurken cagrilir: boyut kontrolu + rotation +
+    append tek kritik bolge olarak path'e satir ekler."""
+    if (os.path.exists(path)
+            and os.path.getsize(path) + len(line.encode('utf-8')) > TRANSCRIPT_MAX_BYTES):
+        try:
+            os.replace(path, path + ".1")
+        except OSError:
+            # Windows okuyucusu silme/yeniden adlandirmayi engelleyebilir.
+            # Once dayanıklı kopya al; ancak sonra asıl dosyayı kisalt.
+            for suffix in ('.1', '.2', '.3'):
+                try:
+                    with open(path, 'rb') as source, open(path + suffix, 'wb') as backup:
+                        shutil.copyfileobj(source, backup)
+                        backup.flush()
+                        os.fsync(backup.fileno())
+                    with open(path, 'r+b') as current:
+                        current.truncate(0)
+                    break
+                except OSError:
+                    continue
+            else:
+                # Tum hedefler kilitliyse yeni konusmayi sessizce atma.
+                logger.warning('Transkript rotasyonu engellendi; metin korunuyor ancak boyut siniri uygulanamadi')
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line)
 
 def _append_transcript(line):
     """transcriptions.txt'e satir ekle; dosya 5MB'i asarsa .1 yedegi alip sifirla."""
     try:
         # Ana transkripsiyon, async ceviri ve PTT worker'i ayni dosyaya yazabilir.
-        # Boyut kontrolu + rotation + append tek kritik bolge olmali.
         with _transcript_file_lock:
-            if (os.path.exists(TRANSCRIPT_FILE)
-                    and os.path.getsize(TRANSCRIPT_FILE) + len(line.encode('utf-8')) > TRANSCRIPT_MAX_BYTES):
-                try:
-                    os.replace(TRANSCRIPT_FILE, TRANSCRIPT_FILE + ".1")
-                except OSError:
-                    # Windows okuyucusu silme/yeniden adlandirmayi engelleyebilir.
-                    # Once dayanıklı kopya al; ancak sonra asıl dosyayı kisalt.
-                    for suffix in ('.1', '.2', '.3'):
-                        try:
-                            with open(TRANSCRIPT_FILE, 'rb') as source, open(TRANSCRIPT_FILE + suffix, 'wb') as backup:
-                                shutil.copyfileobj(source, backup)
-                                backup.flush()
-                                os.fsync(backup.fileno())
-                            with open(TRANSCRIPT_FILE, 'r+b') as current:
-                                current.truncate(0)
-                            break
-                        except OSError:
-                            continue
-                    else:
-                        # Tum hedefler kilitliyse yeni konusmayi sessizce atma.
-                        logger.warning('Transkript rotasyonu engellendi; metin korunuyor ancak boyut siniri uygulanamadi')
-            with open(TRANSCRIPT_FILE, "a", encoding="utf-8") as f:
-                f.write(line)
+            _append_line_locked(TRANSCRIPT_FILE, line)
     except Exception as e:
         logger.warning(f"Transkript yazilamadi: {e}")
+
+def _append_transcript_state(record):
+    """Kayit sozlugunu transcriptions.state.jsonl'e ekle (id ile katlanir).
+    Gecici alanlar diske dusmez: 'pending'/'translating' gibi bekleyen ceviri
+    durumlari restart'ta sonsuza dek takili gorunmesin; yalniz terminal
+    durumlar (done/failed/skipped) saklanir. Yaşam-dongusu kilidi icinden
+    cagrildigi icin clear isaretine gore konumu bellek icergiyle birebir
+    siralanir."""
+    try:
+        snapshot = {k: v for k, v in record.items()
+                    if k != 'correction_translating'}
+        if snapshot.get('translation_status') not in ('done', 'failed', 'skipped'):
+            snapshot.pop('translation_status', None)
+        line = json.dumps(snapshot, ensure_ascii=False, default=str) + "\n"
+        with _transcript_file_lock:
+            _append_line_locked(TRANSCRIPT_STATE_FILE, line)
+    except Exception as e:
+        logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
+
+def _mark_transcript_state_cleared():
+    """Clear: son isaret satirindan onceki kayitlar geri yuklenmez. Isaret de
+    ayni kilit sirasindan gectigi icin bellekteki clear ile dosya icergi
+    cakismaz."""
+    try:
+        with _transcript_file_lock:
+            _append_line_locked(TRANSCRIPT_STATE_FILE, '{"clear": true}\n')
+    except Exception as e:
+        logger.warning(f"Transkript durum isareti yazilamadi: {e}")
+
+def _load_transcript_state():
+    """transcriptions.state.jsonl kuyrugundan transkript listesini geri kur.
+    Bozuk satirlar atlanir; ayni id icin en son yazim gecerlidir; en son
+    clear isaretinden onceki her sey dusurulur. Dosya yoksa bos liste."""
+    if not os.path.exists(TRANSCRIPT_STATE_FILE):
+        return []
+    try:
+        with open(TRANSCRIPT_STATE_FILE, 'r', encoding='utf-8') as f:
+            lines = f.readlines()[-8000:]
+    except OSError:
+        return []
+    cut = 0
+    for idx, line in enumerate(lines):
+        if line.strip() == '{"clear": true}':
+            cut = idx + 1
+    by_id = {}
+    for line in lines[cut:]:
+        line = line.strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        rid = record.get('id')
+        if isinstance(rid, int) and not isinstance(rid, bool) and rid > 0:
+            by_id[rid] = record
+    return [by_id[rid] for rid in sorted(by_id)[-1000:]]
 
 @lru_cache(maxsize=8)
 def _resample_filter(up, down):
@@ -2786,6 +2850,37 @@ class WhisperWebTranscriber:
         # cevabi sectigini bilmiyordu; ayni oneriler tekrar tekrar cikiyordu.
         self.conversation_turns = deque(maxlen=20)
 
+        # Backend crash/yeniden baslatma: bellek-ici liste sifirlanir ama
+        # dayanikli kopya transcriptions.state.jsonl'de durur. Son kayitlari
+        # geri kur; id sayaci ustten devam eder ki yeni kayitlar eski
+        # id'lerle carpmasin (async ceviri id bazli eslestirir).
+        try:
+            restored_records = _load_transcript_state()
+        except Exception:
+            restored_records = []
+        if restored_records:
+            for rec in restored_records:
+                # Kayitlar artik bu surece ait: duzeltme/durum guard'lari eski
+                # instance kimligiyle yeni backend'i eslestirip reddetmesin.
+                rec['instance_id'] = INSTANCE_ID
+                self.transcriptions.append(rec)
+            self._next_transcription_id = max(
+                (rec.get('id') or 0) for rec in restored_records)
+            self.stats['total_transcriptions'] = len(restored_records)
+            for rec in restored_records:
+                role = 'me' if rec.get('source') in ('mic', 'ptt') else 'other'
+                turn = {
+                    'transcript_id': rec.get('id'), 'role': role,
+                    'text': rec.get('translation') or rec.get('text') or '',
+                    'turkish': rec.get('text') if (
+                        rec.get('source') == 'ptt' and rec.get('translation')) else None,
+                }
+                if turn['text']:
+                    self.conversation_turns.append(turn)
+            self.context_buffer.extend(
+                rec['text'] for rec in restored_records[-10:]
+                if rec.get('source') == 'system' and rec.get('text'))
+
         # DeepL Translator
         self.translator = DeepLTranslator()
 
@@ -4721,6 +4816,9 @@ class WhisperWebTranscriber:
                     # bekletmez. Sonuc 'transcription_translation' olayiyla iletilir.
 
                     self.transcriptions.append(transcription)
+                    # Dayanikli kopya: kilit icinde yazilir ki clear isaretine
+                    # gore konumu bellek icergiyle birebir siralanasin.
+                    _append_transcript_state(transcription)
                     
                     # WebSocket ile gönder
                     socketio.emit('new_transcription', transcription)
@@ -5074,6 +5172,7 @@ class WhisperWebTranscriber:
                     tr['translation'] = translation
                     tr['translation_status'] = 'done'
                     tr.pop('correction_translating', None)
+                    _append_transcript_state(tr)
                     break
             result_saved = True
             socketio.emit('transcription_translation', {
@@ -5252,6 +5351,7 @@ def update_speaker_name():
             for record in transcriber.transcriptions:
                 if str(record.get('speaker_id')) == speaker_id:
                     record['speaker_name'] = name
+                    _append_transcript_state(record)
             socketio.emit('speaker_updated', {'speaker_id': speaker_id, 'speaker_name': name})
         return jsonify({'success': True})
 
@@ -5802,6 +5902,7 @@ def process_mic_audio(
             result['source'] = 'ptt'
             result['model_language'] = 'TR'
             transcriber.transcriptions.append(dict(result))
+            _append_transcript_state(result)
             transcriber.stats['total_transcriptions'] += 1
             transcriber.stats['last_transcription'] = datetime.now().isoformat()
             # Kayit kalici depoya girdi: artik tek terminal budur. Emit patlarsa
@@ -6013,6 +6114,7 @@ def correct_transcription(transcript_id):
                       translation_status='pending', correction_translating=True)
         record.pop('translation', None)
         record.pop('romanized', None)
+        _append_transcript_state(record)
         for turn in transcriber.conversation_turns:
             if turn.get('transcript_id') == transcript_id:
                 turn['text'] = text
@@ -6091,6 +6193,8 @@ def clear_transcriptions():
         transcriber._utterance_seq += 1
         transcriber.flush_now = False
         transcriber.transcriptions.clear()  # deque'u maxlen ozelligi koruyarak temizle
+        # Dayanikli kopyaya da isaret birak: restart'ta temizlenmis kayitlar dirilmesin.
+        _mark_transcript_state_cleared()
         transcriber.stats['total_transcriptions'] = 0
         transcriber.context_buffer.clear()  # Context buffer'ı da temizle
         transcriber.conversation_turns.clear()  # AI cevap-baglami hafizasi da sifirlanir
