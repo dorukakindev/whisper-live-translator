@@ -737,13 +737,26 @@
         t: value => translateString(String(value == null ? '' : value)),
         getLanguage: () => currentLanguage,
         setLanguage,
-        refresh: () => currentLanguage === 'en' && localizeTree(document.body || document.documentElement)
+        refresh: () => currentLanguage === 'en' && localizeTree(document.body || document.documentElement),
+        // Uzun oturum sizinti teshisi: budanan dugumler set/map'te kalmamali.
+        debugStats: () => ({ translatedNodes: translatedNodes.size, translatedAttributes: translatedAttributes.size })
     });
 
     try { currentLanguage = normalizeLanguage(storage().getItem(STORAGE_KEY)); }
     catch (_) { currentLanguage = DEFAULT_LANGUAGE; }
 
+    function untrackRemoved(node) {
+        // DOM'dan dusen dugumleri izlemeyi birak: budanan transkript satirlari
+        // ve gecici kutular set/map'te birikerek uzun oturumda sizinti yaratirdi.
+        if (node.nodeType === Node.TEXT_NODE) translatedNodes.delete(node);
+        else if (node.nodeType === Node.ELEMENT_NODE) translatedAttributes.delete(node);
+        for (const child of node.childNodes || []) untrackRemoved(child);
+    }
+
     const observer = new MutationObserver(mutations => {
+        for (const mutation of mutations) {
+            for (const node of mutation.removedNodes || []) untrackRemoved(node);
+        }
         if (currentLanguage !== 'en') return;
         for (const mutation of mutations) {
             if (mutation.type === 'characterData') translateTextNode(mutation.target);
