@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 13:36 — W6: game_mode/main_helpers/game_overlay_native CI'a eklendi](docs/devir/2026-09-29-1336.md).
+Güncel devir notu: [2026-09-29 13:45 — W7: transcriptions.txt rotation sözleşme testleri](docs/devir/2026-09-29-1345.md).
+
+Önceki devir notu: [2026-09-29 13:36 — W6: game_mode/main_helpers/game_overlay_native CI'a eklendi](docs/devir/2026-09-29-1336.md).
 
 Önceki devir notu: [2026-09-29 13:40 — W5: kur.bat kanonik Windows ilk-kurulum akışı](docs/devir/2026-09-29-1340.md).
 
