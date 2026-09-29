@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 22:34 — main eşitlemesi, X4/X5 entegrasyonu ve hedefli düzeltmeler](docs/devir/2026-09-29-2234.md)
+Güncel devir notu: [docs/devir/2026-09-29-2258.md](docs/devir/2026-09-29-2258.md)
+
+Önceki devir notu: [2026-09-29 22:34 — main eşitlemesi, X4/X5 entegrasyonu ve hedefli düzeltmeler](docs/devir/2026-09-29-2234.md)
 
 Önceki devir notu: [docs/devir/2026-09-29-2137.md](docs/devir/2026-09-29-2137.md)
 
