@@ -2,6 +2,8 @@
 
 Güncel devir notu: [docs/devir/2026-09-29-2303.md](docs/devir/2026-09-29-2303.md)
 
+Önceki devir notu: [docs/devir/2026-09-29-2254.md](docs/devir/2026-09-29-2254.md)
+
 Önceki devir notu: [docs/devir/2026-09-29-2249.md](docs/devir/2026-09-29-2249.md)
 
 Önceki devir notu: [docs/devir/2026-09-29-2247.md](docs/devir/2026-09-29-2247.md)
