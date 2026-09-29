@@ -9,9 +9,12 @@ function normalizeCommandLine(value) {
 function isOwnedWhisperBackend(commandLine, appDir) {
     const normalized = normalizeCommandLine(commandLine);
     const expectedScript = normalizeCommandLine(path.resolve(appDir, 'buyedektir.py'));
-    const hasScriptName = /(?:^|[\s"'])[^\s"']*buyedektir\.py(?:[\s"']|$)/.test(normalized);
-    return normalized.includes('--whisper-electron-child')
-        && (normalized.includes(expectedScript) || hasScriptName);
+    // Baska kurulumdaki ayni adli backend'i bu uygulamanin yetimi sanma.
+    // ps ciktisi bosluklu yolu tirnaksiz gosterebilir; arguman sinirlarini
+    // denetleyerek tam yolu eslestir, dosya adi benzerligini yeterli sayma.
+    const escapedScript = expectedScript.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const scriptArg = new RegExp(`(?:^|[\\s"'])${escapedScript}(?=$|[\\s"'])`);
+    return normalized.includes('--whisper-electron-child') && scriptArg.test(normalized);
 }
 
 function isExpectedBackendResponse(statusCode, payload, expectedNonce) {
