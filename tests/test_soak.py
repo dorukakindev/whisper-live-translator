@@ -42,6 +42,7 @@ SOAK_SECONDS = int(os.environ.get('SOAK_SECONDS', '180'))
 SAMPLE_EVERY = 5.0
 STOP_CYCLE_EVERY = 45
 PTT_CYCLE_EVERY = 7
+AI_CYCLE_EVERY = 11
 
 
 def _rss_mb():
@@ -129,19 +130,40 @@ def _client():
     return c
 
 
+class _FakeResponder:
+    """answer_question stub'i: gercek saglayici yok, JSON sozlesmesi korunur.
+    80ms gecikme _ai_executor cekismesi + ai_options_partial yayilmasini
+    gercekci bicimde uretir."""
+
+    def __init__(self):
+        self.calls = 0
+        # start_capture gercek responder'in _token_lock'unu kullanir.
+        self._token_lock = threading.Lock()
+
+    def answer_question(self, _prompt, json_mode=False, max_tokens=0):
+        self.calls += 1
+        time.sleep(0.08)
+        return {'response': '{"options":[{"translation":"konnitiwa tesuto",'
+                            '"turkish":"merhaba test","romanized":"kon niçi va tesuto"}],'
+                            '"detected_lang":"ja"}'}
+
+
 def run_soak(duration):
     t = b.transcriber
     client = _client()
     stream = _FeederStream()
     host = _FakeHost(stream)
     fake_model = _FakeModel()
+    fake_responder = _FakeResponder()
     saved_model = t.current_model
     saved_name = t.current_model_name
+    saved_responder = t.openai_responder
     t.current_model = fake_model
     t.current_model_name = 'soak-stub'
+    t.openai_responder = fake_responder
 
     emitted = {'news': 0, 'partials': 0, 'lagging': 0, 'stopped': 0,
-               'started': 0, 'errors': 0, 'ptt': 0}
+               'started': 0, 'errors': 0, 'ptt': 0, 'ai_partial': 0}
 
     def _emit(name, data=None, **kw):
         if name == 'new_transcription':
@@ -156,6 +178,8 @@ def run_soak(duration):
             emitted['started'] += 1
         elif name == 'ptt_mic_result':
             emitted['ptt'] += 1
+        elif name == 'ai_options_partial':
+            emitted['ai_partial'] += 1
         elif name in ('error', 'transcription_error'):
             emitted['errors'] += 1
 
@@ -222,6 +246,22 @@ def run_soak(duration):
             except Exception as exc:               # noqa: BLE001
                 errors.append(f'cycle:{exc}')
 
+    def _ai_driver():
+        """Cevap-onerisi yolu: paralel _ai_executor cagrilari + ai_options_
+        partial yayilmasi + dedup, PTT/capture yuku altinda kilitlenmesin."""
+        seq = 0
+        while not stop_flag.wait(AI_CYCLE_EVERY):
+            try:
+                seq += 1
+                r = client.post('/api/generate_ai_response', json={
+                    'text': f'Bugun hava cok guzel, disari cikmak ister misin {seq}',
+                    'mode': 'answer', 'target_lang': 'ja',
+                    'request_id': f'soak-ai-{seq}',
+                    'transcript_id': f'soak-t{seq}'})
+                _record_http('ai', r)
+            except Exception as exc:               # noqa: BLE001
+                errors.append(f'ai:{exc}')
+
     def _sampler():
         while not stop_flag.is_set():
             samples.append({
@@ -245,7 +285,8 @@ def run_soak(duration):
             r = client.post('/api/start', json={'device_id': 0,
                                                 'whisper_language': 'tr'})
             _record_http('start', r)
-            for fn in (_load_driver, _ptt_driver, _cycle_driver, _sampler):
+            for fn in (_load_driver, _ptt_driver, _cycle_driver,
+                       _ai_driver, _sampler):
                 threading.Thread(target=fn, daemon=True).start()
             stop_flag.wait(duration)
             stop_flag.set()
@@ -257,6 +298,7 @@ def run_soak(duration):
     finally:
         t.current_model = saved_model
         t.current_model_name = saved_name
+        t.openai_responder = saved_responder
 
     gc.collect()
     backlog = getattr(t.translate_executor, '_work_queue', None)
@@ -277,6 +319,7 @@ def run_soak(duration):
         'transcript_bytes': os.path.getsize(
             os.path.join(_TMP, 'transcriptions.txt'))
             if os.path.exists(os.path.join(_TMP, 'transcriptions.txt')) else 0,
+        'ai_responder_calls': fake_responder.calls,
     }
     q = [s['queue'] for s in samples] or [0]
     rss = [s['rss'] for s in samples] or [0]
@@ -306,6 +349,10 @@ class SoakTests(unittest.TestCase):
                              'ceviri executor birikimi sinirsiz buyudu')
         self.assertGreaterEqual(report['emitted']['news'], 3,
                                 'hic transkript uretilmedi — soak veri uretmedi')
+        ai_posts = sum(1 for p, _s in report['http_status_tail'] if p == 'ai')
+        self.assertGreaterEqual(
+            report['ai_responder_calls'], 1,
+            'AI surucusu hic cagri uretmedi — yanit yolu soak kapsami disinda kaldi')
 
 
 if __name__ == '__main__':
