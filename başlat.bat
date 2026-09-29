@@ -11,6 +11,22 @@ echo  Whisper Pro Başlatılıyor...
 echo ========================================
 echo.
 
+REM Ilk kurulum yapilmadiysa kur.bat'a yonlendir
+if not exist "node_modules" (
+    echo UYARI: node_modules bulunamadi - once kurulum gerekli.
+    echo Baslatmak icin: kur.bat
+    echo.
+    pause
+    exit /b 1
+)
+if not exist ".venv\Scripts\python.exe" (
+    echo UYARI: .venv bulunamadi - once kurulum gerekli.
+    echo Baslatmak icin: kur.bat
+    echo.
+    pause
+    exit /b 1
+)
+
 REM npm start komutunu çalıştır
 call npm.cmd start
 

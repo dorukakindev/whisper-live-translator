@@ -1,7 +1,8 @@
 # Yardımcı araçlar
 
 Whisper Live'ın güncel kaynak sürümünü açmak için proje kökündeki
-`başlat.bat` dosyasını kullan.
+`başlat.bat` dosyasını kullan. İlk kurulum için kökteki `kur.bat`
+dosyasını bir kez çalıştır.
 
 Bu klasördeki dosyalar normal kullanım için gerekli değildir:
 

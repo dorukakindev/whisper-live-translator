@@ -14,8 +14,8 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 Projenin asıl kullanım ortamı Windows'tur (`D:\Whisper Local`). Ubuntu'da geliştirme ve Electron testi serbest; fakat:
 
-- **Her PR'da Windows etkisi ayrıca değerlendirilir:** `install.bat` / `start.bat` akışı (repo tarafındaki karşılığı kök `başlat.bat` + `diger-baslaticilar/`), Windows yolları, PowerShell/cmd davranışı, dosya seçici (file picker), UTF-8/Türkçe karakterler ve varsa GPU/CUDA bağımlılıkları kontrol edilir.
-- Normal Windows açılışı `start.bat` (repo'da `başlat.bat`) üzerindendir; yalnız `npm start` testi bunu doğrulamaz.
+- **Her PR'da Windows etkisi ayrıca değerlendirilir:** `install.bat` / `start.bat` akışı (repo tarafındaki karşılığı kök `kur.bat` + `başlat.bat`; diğer araçlar `diger-baslaticilar/`), Windows yolları, PowerShell/cmd davranışı, dosya seçici (file picker), UTF-8/Türkçe karakterler ve varsa GPU/CUDA bağımlılıkları kontrol edilir.
+- Normal Windows açılışı `start.bat` (repo'da `başlat.bat`) üzerindendir; yalnız `npm start` testi bunu doğrulamaz. İlk kurulum `install.bat` karşılığı kök `kur.bat` üzerindendir.
 - Yalnızca değişen alanlara yönelik testler çalıştırılır; görev başına gereksiz yere tam test paketi koşulmaz. Windows CI sonucu beklenir.
 - Ubuntu Electron testi; gerçek Windows arayüzü, DPI, GPU, DRM veya kullanıcı-hesabı doğrulaması yerine geçmez. Doğrulanamayan sınırlar PR açıklamasında açıkça yazılır.
 - Güncel `master` (bu repo'da `main`) üzerinden ayrı dal + PR açılır; kendi PR'ı merge edilmez — kullanıcı inceleyip Windows makineye taşır.
@@ -31,7 +31,7 @@ The codebase and all code comments are in **Turkish**. Match that when editing; 
 ## Running & building
 
 - **Dev (full app):** `npm start` — Electron (`main.js`) spawns the Flask backend (`buyedektir.py`) on port 5000 and loads the UI. `başlat.bat` is a double-click wrapper for this.
-- Kullanıcının normal başlatıcısı proje kökündeki `başlat.bat` dosyasıdır. Diğer BAT araçları `diger-baslaticilar/` altında tutulur; köke ek alternatif başlatıcı koyma.
+- Kullanıcının normal başlatıcısı proje kökündeki `başlat.bat` dosyasıdır; ilk kurulum kök `kur.bat` üzerindendir. Diğer BAT araçları `diger-baslaticilar/` altında tutulur; köke ek alternatif başlatıcı koyma.
 - **Backend only (no Electron):** `python buyedektir.py` (or `diger-baslaticilar\calistir.bat`) → serves http://localhost:5000. Override with `HOST` / `PORT` env vars (defaults `127.0.0.1:5000`, local-only). This is the fastest way to iterate on backend/frontend.
 - **Build portable exe:** `npm run build` → `dist/Whisper-Pro-win32-x64/Whisper-Pro.exe`. The `dist/` tree is a full copy of the app — rebuild after backend/frontend changes; it does NOT auto-update.
 - `main.js` prefers a project-local venv (`.venv/`/`venv/`) python, then `python`/`python3`/`py` on PATH; it kills orphaned python holding port 5000 and restarts the backend on crash (capped).
