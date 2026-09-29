@@ -4556,6 +4556,12 @@
                     transcriptionTexts = {};
                     seenTranscriptionIds.clear();
                     prunedTranscriptionId = -1;
+                    // Clear oncesi baslamis kayit/istek sahiplikleri sifirlanir:
+                    // soket sirasizligiyla gec gelen basarili sonuc temizlenmis
+                    // listeyi diriltemesin (ptt_mic_result, ai_options_partial).
+                    ownMicPendingIds.clear();
+                    _ownMicGeneration = null;
+                    window._transcriptRevisions = {};
                     resetSpeakerSummary();
                     document.getElementById('totalCount').textContent = '0';
                     contextBufferSize = 0;
@@ -4594,6 +4600,12 @@
                     transcriptionTexts = {};
                     seenTranscriptionIds.clear();
                     prunedTranscriptionId = -1;
+                    // Clear oncesi baslamis kayit/istek sahiplikleri sifirlanir:
+                    // soket sirasizligiyla gec gelen basarili sonuc temizlenmis
+                    // listeyi diriltemesin (ptt_mic_result, ai_options_partial).
+                    ownMicPendingIds.clear();
+                    _ownMicGeneration = null;
+                    window._transcriptRevisions = {};
                     resetSpeakerSummary();
                     document.getElementById('totalCount').textContent = '0';
                     contextBufferSize = 0;
