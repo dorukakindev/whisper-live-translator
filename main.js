@@ -6,6 +6,7 @@ const {
     isOwnedWhisperBackend,
     isExpectedBackendResponse,
     listeningPidFromNetstat,
+    portListenCheckCommand,
     restrictWindowNavigation,
 } = require('./main_helpers');
 
@@ -123,9 +124,7 @@ function killOrphanedPythonProcesses() {
     const { execSync } = require('child_process');
     let safeToStart = true;
     try {
-        const cmd = process.platform === 'win32' 
-            ? `netstat -ano | findstr :${PORT}`
-            : `lsof -i :${PORT} -t`;
+        const cmd = portListenCheckCommand(process.platform, PORT);
         
         const output = execSync(cmd).toString().trim();
         if (output) {

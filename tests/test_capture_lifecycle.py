@@ -61,12 +61,16 @@ class _FakeStream:
     """read(): gate set olana dek bekler, sonra sessiz kare dondurur;
     fail_reads=True ise her okuma OSError verir (cihaz koptu);
     fail_first=N ise ilk N okuma OSError verir, sonrakiler sessiz kare
-    dondurur (gecici kopma + geri takilma)."""
+    dondurur (gecici kopma + geri takilma);
+    fail_cycle=(F, O) ise F hata + O basarili okuma dongusu — sayac
+    sifirlanmiyorsa birikim hatasi MAX_CONSECUTIVE_ERRORS'i asar."""
 
-    def __init__(self, fail_reads=False, read_gate=None, fail_first=0):
+    def __init__(self, fail_reads=False, read_gate=None, fail_first=0,
+                 fail_cycle=None):
         self.fail_reads = fail_reads
         self.read_gate = read_gate
         self.fail_first = fail_first
+        self.fail_cycle = fail_cycle
         self.reads = 0
         self.closed = False
 
@@ -76,6 +80,10 @@ class _FakeStream:
             self.read_gate.wait(10)
         if self.fail_reads or self.reads <= self.fail_first:
             raise OSError('device lost')
+        if self.fail_cycle:
+            f, o = self.fail_cycle
+            if (self.reads - 1) % (f + o) < f:
+                raise OSError('device lost')
         return b'\x00' * (n * 2)
 
     def stop_stream(self):
@@ -373,7 +381,7 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
                             f'/api/start reddetti: {r.get_json()}')
             # 5 hata sonrasi kurtarma: okuma dongusu devam etmeli.
             self.assertTrue(_wait_for(lambda: stream.reads > 15, timeout=5),
-                            'hata sayaci sifirlanmadi; okuma durdu')
+                            'gecici hatada okuma durdu')
             self.assertTrue(self.t.is_running,
                             'gecici hata yakalamayi durdurdu')
             self.assertEqual(_by_name(events, 'capture_stopped'), [],
@@ -390,6 +398,28 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         self.assertEqual(len(stopped), 1)
         self.assertEqual(stopped[-1].get('reason'), 'stopped',
                          'kurtarma sonrasi kapanis error sebebiyle kayitlandi')
+
+    # ── 4b+) hata sayaci gercekten sifirlaniyor: ardisik 49 hata + 1 basarili
+    #        okuma dongusu sonsuza dek surebilmeli — sayac hic sifirlanmasaydi
+    #        ikinci turda birikim 50'yi asip yakalamayi durdururdu ───────────
+    def test_error_counter_resets_on_each_successful_read(self):
+        stream = _FakeStream(fail_cycle=(49, 1))
+        host = _fake_host(stream=stream)
+        events, emit_patch = _collect_emits()
+        with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
+            r = self.client.post('/api/start', json={'device_id': 0})
+            self.assertTrue(r.get_json()['success'],
+                            f'/api/start reddetti: {r.get_json()}')
+            # Sayac sifirlanmasaydi ikinci 49'luk turda toplam 98 > 50
+            # esigini asardi; 3 tam tur (~150 okuma) gecilmeli.
+            self.assertTrue(_wait_for(lambda: stream.reads > 150, timeout=15),
+                            'hata sayaci sifirlanmadi; birikim yakalamayi durdurdu')
+            self.assertTrue(self.t.is_running,
+                            'tekrarli gecici hata yakalamayi durdurdu')
+            self.assertEqual(_by_name(events, 'capture_stopped'), [],
+                             'dongusel gecici hatada capture_stopped emit edildi')
+            self.client.post('/api/stop')
+        self.assertFalse(self.t.is_running)
 
     # ── 4c) oturumlar arasi kopma: secili cihaz yeniden takilmadan once
     #        kayitli device_id bayat kalirsa varsayilan loopback'e dusulmeli ──
