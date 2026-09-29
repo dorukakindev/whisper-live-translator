@@ -2991,6 +2991,10 @@ class WhisperWebTranscriber:
         else:
             self._ptt_active_sources.clear()
 
+    @ptt_active.deleter
+    def ptt_active(self):
+        self._ptt_active_sources.clear()
+
     def set_glossary(self, entries):
         clean_entries = _sanitize_glossary_entries(entries)
         with self._glossary_lock:
