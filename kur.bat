@@ -23,15 +23,23 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM --- 2. Python bulucu: py -3.12 -> py -3 -> python ---
+REM --- 2. Python bulucu: 3.12 -> 3.11 -> varsayilan 3 -> python ---
 set "PY_CMD="
 where py.exe >nul 2>nul
 if not errorlevel 1 (
     py -3.12 -c "import sys" >nul 2>nul
-    if not errorlevel 1 ( set "PY_CMD=py -3.12" ) else ( set "PY_CMD=py -3" )
+    if not errorlevel 1 set "PY_CMD=py -3.12"
+    if not defined PY_CMD (
+        py -3.11 -c "import sys" >nul 2>nul
+        if not errorlevel 1 set "PY_CMD=py -3.11"
+    )
+    if not defined PY_CMD (
+        py -3 -c "import sys" >nul 2>nul
+        if not errorlevel 1 set "PY_CMD=py -3"
+    )
 )
 if not defined PY_CMD (
-    where python >nul 2>nul
+    python -c "import sys" >nul 2>nul
     if not errorlevel 1 set "PY_CMD=python"
 )
 if not defined PY_CMD (

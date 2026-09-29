@@ -28,6 +28,16 @@ assert.strictEqual(
     false,
     'Sahiplik isareti olmayan eski/yabanci Python sureci oldurulebilir',
 );
+assert.strictEqual(
+    isOwnedWhisperBackend(`python.exe "${path.join(path.dirname(appDir), 'other-whisper', 'buyedektir.py')}" --whisper-electron-child`, appDir),
+    false,
+    'Baska kurulumdaki Whisper backend yanlislikla oldurulebilir',
+);
+assert.strictEqual(
+    isOwnedWhisperBackend(`python.exe "${script}.backup" --whisper-electron-child`, appDir),
+    false,
+    'Script yolu onek eslesmesiyle sahiplenilmemeli',
+);
 
 assert.strictEqual(isExpectedBackendResponse(200, { backend_nonce: 'a' }, 'a'), true);
 assert.strictEqual(isExpectedBackendResponse(200, { backend_nonce: 'old' }, 'new'), false);
