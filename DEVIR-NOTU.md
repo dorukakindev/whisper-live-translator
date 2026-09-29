@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 13:40 — W5: kur.bat kanonik Windows ilk-kurulum akışı](docs/devir/2026-09-29-1340.md).
+Güncel devir notu: [2026-09-29 13:36 — W6: game_mode/main_helpers/game_overlay_native CI'a eklendi](docs/devir/2026-09-29-1336.md).
+
+Önceki devir notu: [2026-09-29 13:40 — W5: kur.bat kanonik Windows ilk-kurulum akışı](docs/devir/2026-09-29-1340.md).
 
 Önceki devir notu: [2026-09-29 13:20 — W4: .bat akışları CRLF/UTF-8/py sertleştirmesi + bat-lint](docs/devir/2026-09-29-1320.md).
 

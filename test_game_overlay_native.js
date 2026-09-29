@@ -7,7 +7,18 @@ const http = require('http');
 const assert = require('assert');
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
-    const html = fs.readFileSync('artifacts/cockpit-v2/overlay.html');
+    // overlay.html fixture'ı bu test icin yerinde uretilir — baska bir testin
+    // artifacts ciktisina bagimli degil (test_cockpit_browser ile ayni donusum)
+    const artifactDir = path.join('artifacts', 'cockpit-v2');
+    fs.mkdirSync(artifactDir, {recursive: true});
+    let html = fs.readFileSync(path.join('templates', 'overlay.html'), 'utf8');
+    html = html.replace('<script src="/static/socket.io.min.js"></script>', '<script>window.overlayEvents={};function io(){return {on(name,fn){overlayEvents[name]=fn;}};}</script>');
+    for (const name of ['runtime-safety.js', 'html-utils.js', 'i18n.js']) {
+        html = html.replace(`<script src="/static/${name}"></script>`, `<script>${fs.readFileSync(path.join('static', name), 'utf8')}</script>`);
+    }
+    html = html.replace('<link rel="stylesheet" href="/static/whisper-pro-theme.css">', `<style>${fs.readFileSync('static/whisper-pro-theme.css', 'utf8')}</style>`)
+        .replace('{{ app_token|tojson }}', '"fixture-token"');
+    fs.writeFileSync(path.join(artifactDir, 'overlay.html'), html);
     const server = http.createServer((_req, res) => {res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html);});
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const environment = {BrowserWindow, screen, globalShortcut, ipcMain, path,
