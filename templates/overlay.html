@@ -258,12 +258,17 @@
                 <button id="aiBtn" onclick="requestAnswer()">Cevap Önerisi</button>
                 <div id="answerArea"></div>
             `);
-            updateTranslationState(data.translation_status);
+            // status alani yoksa render'daki 'Ceviri bekleniyor' etiketi kalsin —
+            // takip eden status olaylari zaten bu el uzerinden gunceller.
+            if (data.translation_status) updateTranslationState(data.translation_status);
         }
 
         function updateTranslationState(status) {
             const el = document.querySelector('.translation-pending');
             if (!el) return;
+            // 'done' pending etiketin isi degildir: ceviri olayi kacirilmissa
+            // 'ana pencerede ac' diye yaniltici metin birakmak yerine etiketi kaldir.
+            if (status === 'done') { el.remove(); return; }
             const labels = {failed: 'Çeviri alınamadı · ana pencerede tekrar dene', skipped: 'Çeviri atlandı', pending: 'Çeviri sırada…', translating: 'Çevriliyor…'};
             el.textContent = labels[status] || 'Çeviri için ana pencerede çeviriyi aç';
         }
@@ -324,8 +329,10 @@
                             || requestInstanceId !== backendInstanceId) return;
                     if (btn) { btn.disabled = false; btn.textContent = 'Cevap Önerisi'; }
                     const area = document.getElementById('answerArea');
-                    if (area && err.name === 'AbortError') {
-                        area.textContent = 'Öneri isteği zaman aşımına uğradı.';
+                    if (area) {
+                        area.textContent = err.name === 'AbortError'
+                            ? 'Öneri isteği zaman aşımına uğradı.'
+                            : 'Öneri isteği başarısız oldu; tekrar dene.';
                     }
                 });
         }
@@ -346,6 +353,13 @@
                 const records = Array.isArray(payload.transcriptions)
                     ? payload.transcriptions.filter(item => item && !['mic', 'ptt'].includes(item.source))
                     : [];
+                // Son kayit ekrandakinden kucukse liste geri alinmistir (kaçirilan
+                // clear/restart sonrasi id'ler yeniden baslar): bayat satir
+                // 'id < son' kuralina takilip ekranda kalmasin diye once temizle.
+                if (records.length && lastTranscriptId !== null
+                        && Number(records[records.length - 1].id) < Number(lastTranscriptId)) {
+                    clearTranscript();
+                }
                 if (records.length) renderTranscript(records[records.length - 1]);
                 else if (lastTranscriptId === idAtStart) clearTranscript();
             } catch (error) {

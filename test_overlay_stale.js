@@ -117,6 +117,55 @@ app.whenReady().then(async () => {
     step('instance-B shown, instance-C correction dropped',
         s.bShown === true && s.bKept === true && s.cDropped === true, s);
 
+    // 9) KACIRILAN clear + yeni kucuk id'ler: hydrate bayat satiri birakamaz.
+    //    Senaryo: overlay id=20 gosterirken /api/clear yapilmis, 'transcriptions_cleared'
+    //    olayi baglanti koptugu icin alinmamis; reconnect hydrate'de ayni instance'da
+    //    son kayit id=2 doner. Eski #20 ekranda KALMAMALI.
+    s = await run(`(async()=>{
+        window.fetch = async () => ({ok:true, json:async()=>({
+            instance_id:'inst-B',
+            transcriptions:[{id:2,text:'yeni donem satiri',source:'system',
+                revision:0,instance_id:'inst-B'}]})});
+        await hydrateLatestTranscript();
+        return {fresh: document.body.textContent.includes('yeni donem satiri'),
+            stale: document.body.textContent.includes('inst-B satir')};
+    })()`);
+    step('hydrate id-rollback clears stale row',
+        s.fresh === true && s.stale === false, s);
+
+    // 10) 'done' durumu pending etiketini yanlis metne cevirmemeli:
+    //     ceviri olayi kacirildiysa 'done' gelmesi 'ceviriyi ana pencerede ac'
+    //     degil — pending etiket kaldirilmali.
+    s = await run(`(()=>{
+        socket._events.new_transcription({id:6, text:'alti satir', source:'system',
+            revision:0, instance_id:'inst-B'});
+        const before = document.querySelector('.translation-pending')?.textContent;
+        socket._events.transcription_translation_status({id:6, status:'done', revision:0});
+        const after = document.querySelector('.translation-pending')?.textContent;
+        // Not: metin script kaynaginda da gecer — yalniz render edilmis elemana bak.
+        const wrong = [...document.querySelectorAll('div,span,p')]
+            .some(e => e.childElementCount === 0
+                && e.textContent === 'Çeviri için ana pencerede çeviriyi aç');
+        return {before, after, wrong};
+    })()`);
+    step('done status does not leave wrong pending label',
+        s.after === undefined && s.wrong === false, s);
+
+    // 11) cevap istegi ag hatasiyla duserse kullanici SIFIR geri bildirim
+    //     almamali: buton geri acilir ama hata metni de yazilmali.
+    s = await run(`(async()=>{
+        socket._events.new_transcription({id:8, text:'sekiz satir', source:'system',
+            revision:0, instance_id:'inst-B'});
+        window.fetch = async () => { throw new Error('network down'); };
+        requestAnswer();
+        await new Promise(r=>setTimeout(r,80));
+        const area = document.getElementById('answerArea');
+        return {areaText: area ? area.textContent.trim() : null,
+            btnEnabled: !document.getElementById('aiBtn').disabled};
+    })()`);
+    step('answer fetch error leaves visible feedback',
+        s.btnEnabled === true && !!s.areaText && s.areaText.length > 4, s);
+
     await win.webContents.executeJavaScript('void 0');
     if (failures.length) {
         console.error('BASARISIZ:', failures.join(' | '));
