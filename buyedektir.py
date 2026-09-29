@@ -3895,6 +3895,17 @@ class WhisperWebTranscriber:
                 self._capture_phase = 'idle'
                 self._signal_snapshot = {'status': 'disconnected',
                                          'device_id': device_id}
+                # Stop yoluyla ayni supurme: stall'da _result_generation
+                # korunur (Alt-PTT mic yolu bagimsiz) ama bekleyen ceviriler
+                # yeni oturumda worker guard'ina dusup sessizce 'pending'
+                # kalmasin diye terminal duruma cekilir; gec donecek eski
+                # sonuclar yine de 'done' yazabilir (teslim edilmis sayilir).
+                for record in self.transcriptions:
+                    if record.get('translation_status') in ('pending', 'translating'):
+                        record['translation_status'] = 'skipped'
+                        socketio.emit('transcription_translation_status', {
+                            'id': record['id'], 'status': 'skipped',
+                            'revision': record.get('revision', 0)})
             _record_health_error('capture_stalled')
             logger.error(
                 f"Ses cihazi {self.CAPTURE_STALL_S} saniyedir okuma dondurmedi; "

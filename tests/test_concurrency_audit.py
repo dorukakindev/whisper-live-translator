@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from collections import deque
 from types import SimpleNamespace
@@ -1166,7 +1167,91 @@ class DiarizationBoundaryTests(unittest.TestCase):
             d.hf_token, d.enabled, d.is_ready, d.pipeline = saved
 
 
+class CaptureWatchdogTests(unittest.TestCase):
+    """W11: capture watchdog artik uclari — stall tespiti, pending-ceviri
+    temizligi (stop ile simetrik), restart sozlesmesi, mic-yolu izolasyonu."""
+
+    def _watchdog_t(self):
+        t = b.WhisperWebTranscriber.__new__(b.WhisperWebTranscriber)
+        t._lifecycle_lock = threading.Lock()
+        t._session_id = 1
+        t._result_generation = 7
+        t.is_running = True
+        t._capture_stalled = False
+        t._stop_in_progress = False
+        t.CAPTURE_STALL_S = 8.0
+        t._capture_phase = 'listening'
+        t._signal_snapshot = {}
+        t._last_capture_read = time.monotonic()
+        t.transcriptions = deque()
+        return t
+
+    def test_stall_sweeps_pending_translations(self):
+        # Stall oturum-sonudur ama stop yolundaki 'skipped' supurmesi eksikti:
+        # sonraki oturumda eski worker'lar session guard'a dusup ciktiginda
+        # satirlar sonsuza 'pending'/'translating' kaliyordu.
+        t = self._watchdog_t()
+        t.transcriptions.append({'id': 1, 'revision': 0,
+                                 'translation_status': 'pending'})
+        t.transcriptions.append({'id': 2, 'revision': 0,
+                                 'translation_status': 'translating'})
+        t.transcriptions.append({'id': 3, 'revision': 0,
+                                 'translation_status': 'done'})
+        t._last_capture_read = time.monotonic() - 60
+        th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
+        th.start(); th.join(timeout=5)
+        self.assertTrue(t._capture_stalled)
+        self.assertFalse(t.is_running)
+        self.assertEqual(t._capture_phase, 'idle')
+        self.assertEqual(t._signal_snapshot['status'], 'disconnected')
+        for r in t.transcriptions:
+            self.assertNotIn(r['translation_status'], ('pending', 'translating'),
+                             'bekleyen ceviri stall sonrasi terminalsiz kaldi')
+        self.assertEqual(t.transcriptions[2]['translation_status'], 'done')
+
+    def test_stall_preserves_generation_for_mic_path(self):
+        # Alt-PTT mic diktesi sistem-capture'dan bagimsiz: _result_generation
+        # bump'i ucan mic sonucu 'Oturum sifirlandi' diye dusururdu.
+        t = self._watchdog_t()
+        t._last_capture_read = time.monotonic() - 60
+        th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
+        th.start(); th.join(timeout=5)
+        self.assertTrue(t._capture_stalled)
+        self.assertEqual(t._result_generation, 7,
+                         'stall generation bump yapmamali — mic yolu bagimsiz')
+        self.assertEqual(t._session_id, 1)
+
+    def test_watchdog_exits_on_session_change(self):
+        t = self._watchdog_t()
+        t._session_id = 2  # baska oturum basladi
+        th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
+        th.start(); th.join(timeout=3)
+        self.assertFalse(th.is_alive())
+        self.assertFalse(t._capture_stalled)
+
+    def test_watchdog_silent_while_reads_flow(self):
+        t = self._watchdog_t()
+        t.CAPTURE_STALL_S = 60.0  # uzun esik: okuma akarken stall olmaz
+        th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
+        th.start()
+        time.sleep(1.2)
+        t.is_running = False
+        th.join(timeout=3)
+        self.assertFalse(th.is_alive())
+        self.assertFalse(t._capture_stalled)
+
+    def test_stop_in_progress_suppresses_stall(self):
+        t = self._watchdog_t()
+        t._stop_in_progress = True
+        t._last_capture_read = time.monotonic() - 60
+        th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
+        th.start(); th.join(timeout=3)
+        self.assertFalse(th.is_alive())
+        self.assertFalse(t._capture_stalled)
+
+
 if __name__ == '__main__':
+
 
 
 
