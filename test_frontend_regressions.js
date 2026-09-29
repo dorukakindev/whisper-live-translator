@@ -56,7 +56,8 @@ const count = {textContent: '50'};
 const renderedItems = [];
 const hydrationList = {querySelector: () => null};
 const hydration = vm.createContext({
-    prunedTranscriptionId: -1, seenTranscriptionIds: new Set(), transcriptionTexts: {},
+    prunedTranscriptionId: -1, _clearedThroughId: -1,
+    seenTranscriptionIds: new Set(), transcriptionTexts: {},
     escapeHtml: String, escapeJsString: String, speakerDiarizationEnabled: false,
     showAlert() {}, clearPartialPreview() {}, filterVisibleTranscriptions() {},
     updateStats() {throw new Error('Gecmis yuklenirken sayac degismemeli');},
@@ -181,4 +182,163 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
     editor.value = 'son\\';
     assert.strictEqual(gloss.parseGlossaryEditor()[0].source, 'son\\');
     console.log('W9 glossary roundtrip regresyonlari gecti');
+}
+
+// R1) inceleme turu sozlesme kilitleri
+{
+    // cleared_through: /api/clear sonrasi gec gelen kayitlar dirilmemeli —
+    // socket handler'i var, her iki ekleme yolu da esigi kontrol eder,
+    // backend restart'inda esik sifirlanir.
+    assert(html.includes("socket.on('transcriptions_cleared'"),
+        'transcriptions_cleared socket handler eksik');
+    assert(html.includes('cleared_through'),
+        'cleared_through alani islenmiyor');
+    assert((html.match(/Number\(data\.id\) <= _clearedThroughId/g) || []).length >= 2,
+        'canli ve hydrate ekleme yollarinin ikisi de cleared_through denetlemeli');
+    assert(html.includes('_clearedThroughId = -1'),
+        'backend restart esik sifirlamasi eksik');
+
+    // overlay: ceviri kapali/bilinmiyorken sonsuz 'bekleniyor' etiketi basilmasin
+    const oStart = overlay.indexOf('const translationHtml = data.translation');
+    const oEnd = overlay.indexOf('renderBody(`', oStart);
+    assert(oStart >= 0 && oEnd > oStart, 'overlay translationHtml siniri yok');
+    const pendingSnippet = overlay.slice(oStart, oEnd);
+    assert(pendingSnippet.includes('data.translation_status'),
+        'overlay bekleme etiketi translation_status kosuluna bagli degil');
+
+    // showOwnMicResult: reconnect nesil degisiminde hydrate geri yuklemesi
+    // yeni nesli sahiplenir (restore=true); canli emit bayat nesli reddeder.
+    const cockpitSrc = fs.readFileSync(
+        path.join(__dirname, 'static/cockpit.js'), 'utf8');
+    const fnStart = cockpitSrc.indexOf('function showOwnMicResult');
+    const fnEnd = cockpitSrc.indexOf('\nfunction ', fnStart + 10);
+    assert(fnStart >= 0 && fnEnd > fnStart, 'showOwnMicResult siniri yok');
+    const fnCode = cockpitSrc.slice(fnStart, fnEnd);
+    const calls = [];
+    const mkCtx = (over) => vm.createContext(Object.assign({
+        altPttRecordingId: 'rid-1',
+        _ownMicGeneration: 3,
+        _replyGeneration: 7,   // reconnect invalidateReplyCockpit'i simule eder
+        _replyTargetId: null,
+        setCockpitValue: (k, v) => calls.push(['status', k, v]),
+        selectReplyTarget: (...a) => calls.push(['target', ...a]),
+        renderReplyCockpit: (...a) => calls.push(['cockpit', ...a]),
+        getSelectedTargetLanguageLabel: () => 'Japonca',
+        document: {getElementById: id => ({value: 'ja', open: true})}
+    }, over));
+    const data = {recording_id: 'rid-1', success: true, id: 55,
+                  original: 'merhaba', translation: 'konnichiwa',
+                  romanized: 'kon-ni-çi-va', target_lang: 'ja'};
+
+    // restore=false + nesil uyusmazligi -> hic cagri yok (bayat emit reddi korunur)
+    calls.length = 0;
+    const ctxLive = mkCtx({});
+    vm.runInContext(fnCode, ctxLive);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', false)', ctxLive);
+    assert.strictEqual(calls.filter(c => c[0] === 'cockpit').length, 0,
+        'bayat nesil canli emit cockpit\'i ezdi');
+
+    // restore=true + ayni uyusmazlik -> nesil sahiplenir, panel kurulur
+    calls.length = 0;
+    const ctxRestore = mkCtx({});
+    vm.runInContext(fnCode, ctxRestore);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', true)', ctxRestore);
+    assert.strictEqual(calls.filter(c => c[0] === 'cockpit').length, 1,
+        'hydrate geri yuklemesi reply panelini kuramadi');
+    assert.strictEqual(ctxRestore._ownMicGeneration, null,
+        'sahiplenilen nesil kapatilmadi');
+    assert.strictEqual(calls.filter(c => c[0] === 'target').length, 1,
+        'reply hedefi secilemedi');
+
+    // restore=true ama kullanici kopma sirasinda BASKA bir hedef secti:
+    // mic sonucu kullanicinin secimini ezemez (PR #37 bulgusu).
+    calls.length = 0;
+    const ctxBusy = mkCtx({_replyTargetId: '9'});
+    vm.runInContext(fnCode, ctxBusy);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', true)', ctxBusy);
+    assert.strictEqual(calls.filter(c => c[0] === 'target').length, 0,
+        'mic restore kullanicinin sectigi hedefi ezdi');
+    assert.strictEqual(ctxBusy._ownMicGeneration, 3,
+        'reddedilen restore nesli sahiplenmis gorunuyor');
+
+    // restore=true + hedef zaten bu mic sonucuysa -> idempotent, kurulum calisir
+    calls.length = 0;
+    const ctxSame = mkCtx({_replyTargetId: 'mic-55'});
+    vm.runInContext(fnCode, ctxSame);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', true)', ctxSame);
+    assert.strictEqual(calls.filter(c => c[0] === 'target').length, 1,
+        'ayni mic hedefinin restore\'u engellendi');
+    console.log('R1 frontend sozlesme kilitleri gecti');
+}
+
+// PR #37 bulgusu: baska istemcinin clear'i bu sayfadaki gorunur satirlari da
+// siler — esik yalniz yeni eklemeleri degil render edilmis gecmisi de budar.
+{
+    const clearedHandlers = {};
+    const children = ['1', '2', '5'].map(id => ({
+        dataset: {transcriptionId: id},
+        remove() {const i = children.indexOf(this); if (i >= 0) children.splice(i, 1);}
+    }));
+    const list = {
+        innerHTML: '',
+        querySelectorAll: sel => sel === '[data-transcription-id]' ? children.slice() : [],
+        querySelector: () => children[0] || null
+    };
+    const totalEl = {textContent: '3'};
+    const sideFx = {stats: 0, speaker: 0, cockpit: []};
+    const clearedCtx = vm.createContext({
+        socket: {on: (n, f) => { clearedHandlers[n] = f; }},
+        _clearedThroughId: -1,
+        _backendInstanceId: 'inst-1',
+        _replyTargetId: '5',
+        EMPTY_STATE_HTML: '<div class="empty-state"></div>',
+        seenTranscriptionIds: new Set(['1', '2', '5']),
+        transcriptionTexts: {1: 'a', 2: 'b', 5: 'e'},
+        window: {_transcriptRevisions: {1: 0, 2: 0, 5: 0}},
+        updateStats: () => { sideFx.stats++; totalEl.textContent = '250'; },
+        resetSpeakerSummary: () => { sideFx.speaker++; },
+        invalidateReplyCockpit: (m) => { sideFx.cockpit.push(m); },
+        document: {getElementById: id =>
+            id === 'transcriptionList' ? list : id === 'totalCount' ? totalEl : null},
+    });
+    vm.runInContext(
+        between("socket.on('transcriptions_cleared'", "socket.on('ptt_mic_result'"),
+        clearedCtx);
+    const handler = clearedHandlers['transcriptions_cleared'];
+    assert.strictEqual(typeof handler, 'function',
+        'transcriptions_cleared handler tanimlanamadi');
+
+    handler({instance_id: 'inst-1', cleared_through: 3});
+    assert.deepStrictEqual(children.map(c => c.dataset.transcriptionId), ['5'],
+        'esik altindaki satirlar DOM\'dan silinmedi');
+    assert.deepStrictEqual([...clearedCtx.seenTranscriptionIds], ['5'],
+        'silinen satirlar seenTranscriptionIds\'de kaldi');
+    assert.strictEqual(clearedCtx.transcriptionTexts[1], undefined,
+        'silinen satirin metni transcriptionTexts\'de kaldi');
+    // Sayac render edilen satir sayisina degil backend toplamina baglidir
+    // (DOM MAX_DOM_ITEMS ile sinirli kalabilir — PR #37 bulgusu).
+    assert.strictEqual(sideFx.stats, 1, 'updateStats cagrilmadi');
+    assert.strictEqual(totalEl.textContent, '250',
+        'sayac backend toplamiyla esitlenmedi');
+    assert.strictEqual(sideFx.speaker, 1, 'konusmaci ozeti sifirlanmadi');
+    assert.strictEqual(sideFx.cockpit.length, 0,
+        'kalan satir hedefi dururken cockpit bosaltildi');
+    assert.strictEqual(list.innerHTML, '',
+        'liste bos degilken placeholder yazilmadi');
+
+    // Esik daha yuksek bir ikinci clear kalanlari da siler + placeholder geri gelir
+    // ve cevap hedefi silinen satira bagliysa cockpit de temizlenir.
+    handler({instance_id: 'inst-1', cleared_through: 9});
+    assert.strictEqual(children.length, 0, 'kalan satirlar silinmedi');
+    assert.strictEqual(list.innerHTML, clearedCtx.EMPTY_STATE_HTML,
+        'bosalan listeye placeholder geri konmadi');
+    assert.strictEqual(sideFx.cockpit.length, 1,
+        'silinen cevap hedefi cockpit\'i temizlemedi');
+
+    // Baska backend instance'inin clear'i bu sayfayi etkilemez
+    children.push({dataset: {transcriptionId: '10'}, remove() {}});
+    handler({instance_id: 'inst-2', cleared_through: 20});
+    assert.strictEqual(children.length, 1,
+        'yabanci instance\'in clear\'i yerel satirlari sildi');
+    console.log('PR37 transcriptions_cleared budama regresyonlari gecti');
 }

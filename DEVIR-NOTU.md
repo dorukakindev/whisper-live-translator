@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [docs/devir/2026-09-29-2115.md](docs/devir/2026-09-29-2115.md)
+Güncel devir notu: [docs/devir/2026-09-29-2137.md](docs/devir/2026-09-29-2137.md)
+
+Önceki devir notu: [docs/devir/2026-09-29-2115.md](docs/devir/2026-09-29-2115.md)
 
 Önceki devir notu: [docs/devir/2026-09-29-2100.md](docs/devir/2026-09-29-2100.md)
 
@@ -75,10 +77,6 @@ Güncel devir notu: [docs/devir/2026-09-29-2115.md](docs/devir/2026-09-29-2115.m
 
 Önceki devir notu: [2026-09-21 16:20 — derin eş-zamanlılık denetimi ve doğrulanmış düzeltmeler](docs/devir/2026-09-21-1620.md).
 
-Güncel devir notu: [docs/devir/2026-09-29-1640.md](docs/devir/2026-09-29-1640.md)
-
-Güncel devir notu: [docs/devir/2026-09-29-1640.md](docs/devir/2026-09-29-1640.md)
-
 Önceki devir notu: [2026-09-20 14:16 — bug raporu ikinci doğrulamayla revize edildi (errata + doğrulanmış düzeltme listesi)](docs/devir/2026-09-20-1416.md).
 
 Önceki devir notu: [2026-09-19 16:52 — birleşik derin bug taraması (N-1..N-14) ve rapor](docs/devir/2026-09-19-1652.md).
@@ -91,15 +89,11 @@ Current handoff: [2026-09-16 19:42 - English feature walkthrough and Game Mode m
 
 Current handoff: [2026-09-16 18:27 - English public repository profile](docs/devir/2026-09-16-1827.md).
 
-Güncel devir notu: [docs/devir/2026-09-29-1640.md](docs/devir/2026-09-29-1640.md)
-
 Önceki devir notu: [2026-09-15 11:07 — üçüncü derin denetim turu (C-serisi bulgular)](docs/devir/2026-09-15-1107.md).
 
 Güncel eşitleme notu: [2026-09-15 04:30 — yerel/GitHub doğrulaması](docs/devir/2026-09-15-0430.md). Önceki kayıtlar aşağıda korunmuştur.
 
 Yeni oturum ve format sonrası kurulum: [BASLANGIC.md](BASLANGIC.md)
-
-Güncel devir notu: [docs/devir/2026-09-29-1640.md](docs/devir/2026-09-29-1640.md)
 
 ## Arşiv
 

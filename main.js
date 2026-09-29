@@ -60,6 +60,26 @@ ipcMain.handle('overlay-control', (event, action) => {
     if (action === 'close' && overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
     return {success: true, locked: overlayLocked, lockShortcut: overlayLockShortcut};
 });
+
+// APP_TOKEN renderer'a yalniz senkron IPC uzerinden verilir: argv'ye yazmak
+// tokeni /proc/<pid>/cmdline ve `ps` uzerinden ayni makinedeki her kullaniciya
+// acar; IPC kanali ise yalniz bu uygulamanin pencerelerine ulasir.
+ipcMain.on('get-app-token', (event) => {
+    // Kanali cagiran renderer bizim pencerelerimizden biri degilse veya frame
+    // bizim localhost sayfamiz degilse token verilmez: preload her pencereye
+    // takili oldugundan yanlislikla acilan bir uzak icerik anahtari alamaz.
+    const ours = [mainWindow, overlayWindow]
+        .filter(w => w && !w.isDestroyed())
+        .some(w => w.webContents === event.sender);
+    let origin = '';
+    try {
+        // Prefix karsilastirmasi tuzak: 'http://localhost:PORT.evil.host'
+        // da prefix'e uyar — origin tam esit olmali.
+        origin = new URL((event.senderFrame && event.senderFrame.url) || '').origin;
+    } catch (e) { /* bos/bozuk url -> guvenilir degil */ }
+    event.returnValue = (ours && origin === `http://localhost:${PORT}`)
+        ? APP_TOKEN : '';
+});
 let pythonProcess;
 let tray;
 let serverReady = false;
@@ -257,9 +277,8 @@ function createWindow() {
             nodeIntegration: false,
             contextIsolation: true,
             preload: path.join(__dirname, 'preload.js'),
-            // Token renderer argv'siyle preload'a tasinir; backend HTML'e
-            // gomdugu icin `curl localhost:PORT/` ile calinamaz (bkz. _page_token).
-            additionalArguments: [`--whisper-app-token=${APP_TOKEN}`]
+            // Token preload'a 'get-app-token' senkron IPC'siyle tasinir; backend
+            // HTML'e gommedigimiz icin `curl localhost:PORT/` ile calinamaz.
         },
         icon: path.join(__dirname, 'assets', 'icon.ico'),
         show: false
@@ -381,7 +400,6 @@ function createOverlayWindow() {
             nodeIntegration: false,
             contextIsolation: true,
             preload: path.join(__dirname, 'preload.js'),
-            additionalArguments: [`--whisper-app-token=${APP_TOKEN}`]
         }
     });
     overlayLocked = false;

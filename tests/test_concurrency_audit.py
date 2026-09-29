@@ -8,6 +8,7 @@ kontrollu executor'lar ve kilit sondalari kullanilir.
 import json
 import os
 import sys
+import shutil
 import tempfile
 import threading
 import time
@@ -890,6 +891,9 @@ class TranscriptRotationTests(unittest.TestCase):
 
     def _files(self):
         d = tempfile.mkdtemp(prefix='wlt-rot-')
+        # mkdtemp kendi kendini temizlemez; tekrarlanan kosular gecici
+        # dizin biriktirmesin diye test sonunda kaldir.
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         return os.path.join(d, 'transcriptions.txt')
 
     def test_rotation_boundary_line_goes_to_new_file(self):
@@ -1050,18 +1054,24 @@ class GlossaryEdgeTests(unittest.TestCase):
 
     def test_glossary_route_contract(self):
         c = _client()
-        r = c.post('/api/glossary', json={'entries': 'liste-degil'})
-        self.assertEqual(r.status_code, 400)
-        r = c.post('/api/glossary', json={'entries': [
-            {'source': 'term', 'target': 'karsi', 'pronunciation': 'oku', 'lang': 'en'}]})
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()['count'], 1)
-        r = c.get('/api/glossary')
-        self.assertEqual(r.get_json()['entries'][0]['source'], 'term')
-        # bos liste -> temizle
-        r = c.post('/api/glossary', json={'entries': []})
-        self.assertEqual(r.get_json()['count'], 0)
-        self.assertEqual(b.transcriber.get_glossary_snapshot(), [])
+        # Paylasilan sozluk test oncesi durumuna geri yuklenir; aksi halde
+        # bu test siralamaya gore once gelen sozluk icerigini siler.
+        saved = b.transcriber.get_glossary_snapshot()
+        try:
+            r = c.post('/api/glossary', json={'entries': 'liste-degil'})
+            self.assertEqual(r.status_code, 400)
+            r = c.post('/api/glossary', json={'entries': [
+                {'source': 'term', 'target': 'karsi', 'pronunciation': 'oku', 'lang': 'en'}]})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json()['count'], 1)
+            r = c.get('/api/glossary')
+            self.assertEqual(r.get_json()['entries'][0]['source'], 'term')
+            # bos liste -> temizle
+            r = c.post('/api/glossary', json={'entries': []})
+            self.assertEqual(r.get_json()['count'], 0)
+            self.assertEqual(b.transcriber.get_glossary_snapshot(), [])
+        finally:
+            b.transcriber.set_glossary(saved)
 
 
 class DiarizationBoundaryTests(unittest.TestCase):

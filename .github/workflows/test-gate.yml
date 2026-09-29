@@ -179,7 +179,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           node scripts\check-inline-scripts.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts\check-bat-files.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: i18n coverage audit (Windows)
         run: node scripts\check-i18n-coverage.js

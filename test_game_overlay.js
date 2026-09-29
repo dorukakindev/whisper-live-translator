@@ -39,8 +39,14 @@ assert.strictEqual(options.webPreferences.nodeIntegration, false);
 assert.strictEqual(options.webPreferences.contextIsolation, true);
 // vm-realm dizisi: deepStrictEqual prototip farkindan FAIL verir, elemani karsilastir.
 const argvOpts = Array.from(options.webPreferences.additionalArguments || []);
-assert.deepStrictEqual(argvOpts, ['--whisper-app-token=tok-xyz'],
-    'overlay penceresine token argv ulastirilmadi');
+assert.deepStrictEqual(argvOpts, [],
+    'token artik argv ile tasinmamali (cmdline sizintisi)');
+// IPC sozlesmesi: preload 'get-app-token' sendSync'i, main ayni kanali kaydeder.
+const preloadSrc = fs.readFileSync('preload.js', 'utf8');
+assert(preloadSrc.includes("sendSync('get-app-token')"),
+    'preload get-app-token sendSync kullanmiyor');
+assert(source.includes("ipcMain.on('get-app-token'"),
+    'main get-app-token kanalini kaydetmiyor');
 handlers['ready-to-show']();
 assert(calls.some(c => c[0] === 'showInactive'));
 assert(ctx.setOverlayLocked(true));
