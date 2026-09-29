@@ -14,7 +14,8 @@ const bats = [];
         const p = path.join(dir, name);
         const st = fs.statSync(p);
         if (st.isDirectory()) {
-            if (['node_modules', 'dist', '.git', '.venv', 'venv', 'artifacts'].includes(name)) continue;
+            if (['node_modules', 'dist', '.git', '.venv', 'venv', 'artifacts',
+                 '.pytest_cache', '__pycache__', '.claude', '.codex'].includes(name)) continue;
             walk(p);
         } else if (/\.bat$/i.test(name)) {
             bats.push(p);

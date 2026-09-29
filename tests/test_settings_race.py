@@ -21,6 +21,20 @@ os.environ.setdefault('WHISPER_SKIP_API_VERIFY', '1')
 import buyedektir as b  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _restore_settings():
+    """Singleton ayarlarin ve VAD nesnesinin testler arasinda sizmasini onle."""
+    t = b.transcriber
+    fields = ('silence_duration', 'adaptive_silence', 'translation_context',
+              'vad', 'vad_level', 'game_mode', 'partial_enabled')
+    with t._settings_lock:
+        saved = {name: getattr(t, name) for name in fields}
+    yield
+    with t._settings_lock:
+        for name, value in saved.items():
+            setattr(t, name, value)
+
+
 def _join_with_timeout(thread, seconds=2.0):
     thread.start()
     thread.join(seconds)
