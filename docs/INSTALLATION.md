@@ -6,7 +6,14 @@ Install Git, Node.js/npm, and a compatible 64-bit Python on Windows. Python 3.12
 
 ## Install
 
-On Windows, `kur.bat` in the project root automates the first-time setup below (checks `npm`, picks `py -3.12` → `py -3` → `python`, creates `.venv`, installs requirements, copies `.env.example` to `.env`). Run it by double-click or from `cmd`. For a manual install — clone, then:
+On Windows, `kur.bat` in the project root automates the first-time setup below (checks `npm`, picks `py -3.12` → `py -3` → `python`, creates `.venv`, installs requirements, copies `.env.example` to `.env`). Run it by double-click or from `cmd`.
+
+For a manual install, clone the repository and run the commands below from the repository root:
+
+```bash
+git clone https://github.com/dorukakindev/whisper-live-translator.git
+cd whisper-live-translator
+```
 
 Windows (PowerShell):
 

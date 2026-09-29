@@ -219,6 +219,7 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         altPttRecordingId: 'rid-1',
         _ownMicGeneration: 3,
         _replyGeneration: 7,   // reconnect invalidateReplyCockpit'i simule eder
+        _replyTargetId: null,
         setCockpitValue: (k, v) => calls.push(['status', k, v]),
         selectReplyTarget: (...a) => calls.push(['target', ...a]),
         renderReplyCockpit: (...a) => calls.push(['cockpit', ...a]),
@@ -248,5 +249,82 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         'sahiplenilen nesil kapatilmadi');
     assert.strictEqual(calls.filter(c => c[0] === 'target').length, 1,
         'reply hedefi secilemedi');
+
+    // restore=true ama kullanici kopma sirasinda BASKA bir hedef secti:
+    // mic sonucu kullanicinin secimini ezemez (PR #37 bulgusu).
+    calls.length = 0;
+    const ctxBusy = mkCtx({_replyTargetId: '9'});
+    vm.runInContext(fnCode, ctxBusy);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', true)', ctxBusy);
+    assert.strictEqual(calls.filter(c => c[0] === 'target').length, 0,
+        'mic restore kullanicinin sectigi hedefi ezdi');
+    assert.strictEqual(ctxBusy._ownMicGeneration, 3,
+        'reddedilen restore nesli sahiplenmis gorunuyor');
+
+    // restore=true + hedef zaten bu mic sonucuysa -> idempotent, kurulum calisir
+    calls.length = 0;
+    const ctxSame = mkCtx({_replyTargetId: 'mic-55'});
+    vm.runInContext(fnCode, ctxSame);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', true)', ctxSame);
+    assert.strictEqual(calls.filter(c => c[0] === 'target').length, 1,
+        'ayni mic hedefinin restore\'u engellendi');
     console.log('R1 frontend sozlesme kilitleri gecti');
+}
+
+// PR #37 bulgusu: baska istemcinin clear'i bu sayfadaki gorunur satirlari da
+// siler — esik yalniz yeni eklemeleri degil render edilmis gecmisi de budar.
+{
+    const clearedHandlers = {};
+    const children = ['1', '2', '5'].map(id => ({
+        dataset: {transcriptionId: id},
+        remove() {const i = children.indexOf(this); if (i >= 0) children.splice(i, 1);}
+    }));
+    const list = {
+        innerHTML: '',
+        querySelectorAll: sel => sel === '[data-transcription-id]' ? children.slice() : [],
+        querySelector: () => children[0] || null
+    };
+    const totalEl = {textContent: '3'};
+    const clearedCtx = vm.createContext({
+        socket: {on: (n, f) => { clearedHandlers[n] = f; }},
+        _clearedThroughId: -1,
+        _backendInstanceId: 'inst-1',
+        EMPTY_STATE_HTML: '<div class="empty-state"></div>',
+        seenTranscriptionIds: new Set(['1', '2', '5']),
+        transcriptionTexts: {1: 'a', 2: 'b', 5: 'e'},
+        window: {_transcriptRevisions: {1: 0, 2: 0, 5: 0}},
+        document: {getElementById: id =>
+            id === 'transcriptionList' ? list : id === 'totalCount' ? totalEl : null},
+    });
+    vm.runInContext(
+        between("socket.on('transcriptions_cleared'", "socket.on('ptt_mic_result'"),
+        clearedCtx);
+    const handler = clearedHandlers['transcriptions_cleared'];
+    assert.strictEqual(typeof handler, 'function',
+        'transcriptions_cleared handler tanimlanamadi');
+
+    handler({instance_id: 'inst-1', cleared_through: 3});
+    assert.deepStrictEqual(children.map(c => c.dataset.transcriptionId), ['5'],
+        'esik altindaki satirlar DOM\'dan silinmedi');
+    assert.deepStrictEqual([...clearedCtx.seenTranscriptionIds], ['5'],
+        'silinen satirlar seenTranscriptionIds\'de kaldi');
+    assert.strictEqual(clearedCtx.transcriptionTexts[1], undefined,
+        'silinen satirin metni transcriptionTexts\'de kaldi');
+    assert.strictEqual(totalEl.textContent, '1', 'sayac guncel satira esitlenmedi');
+    assert.strictEqual(list.innerHTML, '',
+        'liste bos degilken placeholder yazilmadi');
+
+    // Esik daha yuksek bir ikinci clear kalanlari da siler + placeholder geri gelir
+    handler({instance_id: 'inst-1', cleared_through: 9});
+    assert.strictEqual(children.length, 0, 'kalan satirlar silinmedi');
+    assert.strictEqual(list.innerHTML, clearedCtx.EMPTY_STATE_HTML,
+        'bosalan listeye placeholder geri konmadi');
+    assert.strictEqual(totalEl.textContent, '0');
+
+    // Baska backend instance'inin clear'i bu sayfayi etkilemez
+    children.push({dataset: {transcriptionId: '10'}, remove() {}});
+    handler({instance_id: 'inst-2', cleared_through: 20});
+    assert.strictEqual(children.length, 1,
+        'yabanci instance\'in clear\'i yerel satirlari sildi');
+    console.log('PR37 transcriptions_cleared budama regresyonlari gecti');
 }

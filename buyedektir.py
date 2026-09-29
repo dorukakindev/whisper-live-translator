@@ -3850,6 +3850,12 @@ class WhisperWebTranscriber:
             # Eski neslin işçileri artık sonuç yazamaz; bekleyiş de açık kalmasın.
             for record in self.transcriptions:
                 if record.get('translation_status') in ('pending', 'translating'):
+                    # Kullanici duzeltmesi cevirisi yakalamadan bagimsiz isler
+                    # (watchdog supurmesiyle ayni kural): stop kaydi 'skipped'
+                    # isaretleyemez; worker sonucu kayit+revision+isaret
+                    # kimligiyle nesil kontrolunden bagimsiz teslim eder.
+                    if record.get('correction_translating'):
+                        continue
                     record['translation_status'] = 'skipped'
                     try:
                         socketio.emit('transcription_translation_status', {
@@ -4885,14 +4891,24 @@ class WhisperWebTranscriber:
             if session_id == self._session_id:
                 self._partial_inflight = False
 
-    def _set_translation_status(self, transcription_id, status, session_id, result_generation, transcript_revision=0):
-        """Çeviri bekleyişi/hatası hem geçmişte hem canlı ekranda görünür olsun."""
+    def _set_translation_status(self, transcription_id, status, session_id, result_generation, transcript_revision=0, persist_through_stop=False):
+        """Çeviri bekleyişi/hatası hem geçmişte hem canlı ekranda görünür olsun.
+
+        persist_through_stop: kullanici duzeltmesi isleri icin True verilir;
+        stop'un _result_generation darbesi bu teslimi yutmaz — kimlik yerine
+        kayit+revision+correction_translating isareti dogrulanir (id'ler
+        process boyunca tekildir, yeni oturum ayni id'yi uretemez)."""
         with self._lifecycle_lock:
-            if (session_id != self._session_id or result_generation != self._result_generation):
+            if (not persist_through_stop
+                    and (session_id != self._session_id or result_generation != self._result_generation)):
                 return
             for record in list(self.transcriptions):
                 if record.get('id') == transcription_id:
                     if record.get('revision', 0) != transcript_revision:
+                        return
+                    if persist_through_stop and not record.get('correction_translating'):
+                        # Isaret kapanmis: sonucu baska bir teslimat yazdi
+                        # veya kayit temizlendi — bu is bayat.
                         return
                     # Terminal durum geriye cevrilemez: watchdog 'skipped'
                     # yazdiktan sonra sira gelen eski worker 'translating'e
@@ -4909,20 +4925,29 @@ class WhisperWebTranscriber:
 
     def _translate_async(
             self, transcription_id, text, request_snapshot,
-            session_id, result_generation, translate_sequence=None, transcript_revision=0):
+            session_id, result_generation, translate_sequence=None,
+            transcript_revision=0, persist_through_stop=False):
         """Çeviriyi arka planda yap ve tamamlaninca socket ile ilet.
 
         transcribe thread'ini bloke etmemek icin ayri bir worker'da calisir.
         session_id: oturum kimligi. Ceviri yavas (10-30sn) olabildiginden, stop+clear+
         yeni oturum arasinda gec gelen bir ceviri YENI oturumun ayni id'li kaydini
         bozmasin diye oturum degismisse sessizce iptal edilir.
+        persist_through_stop: kullanici duzeltmesi cevirileri icin — bu isler
+        yakalama oturumundan bagimsizdir; stop/nesil darbesi teslimi yutmaz,
+        teslim kayit id'si+revision+correction_translating isaretiyle korunur.
         """
-        if (session_id != self._session_id
-                or result_generation != self._result_generation):
+        if (not persist_through_stop
+                and (session_id != self._session_id
+                     or result_generation != self._result_generation)):
             return
         with self._lifecycle_lock:
             record = next((r for r in self.transcriptions if r.get('id') == transcription_id), None)
             if record is None or record.get('revision', 0) != transcript_revision:
+                return
+            if persist_through_stop and not record.get('correction_translating'):
+                # Isaret kapali: bu kayit icin sonuc zaten teslim edildi
+                # veya kayit sifirlanmis — isimiz bayat.
                 return
         # Backlog koruması: bu ceviri en son transkriptin gerisinde cok kaldiysa atla.
         # Konusma cevirinin yetisemeyecegi kadar hizliysa eski transkriptleri cevirip
@@ -4941,12 +4966,12 @@ class WhisperWebTranscriber:
             logger.debug(
                 f"Ceviri atlandi (backlog): id={transcription_id}, son={self._latest_translate_submit_id}"
             )
-            self._set_translation_status(transcription_id, 'skipped', session_id, result_generation, transcript_revision)
+            self._set_translation_status(transcription_id, 'skipped', session_id, result_generation, transcript_revision, persist_through_stop)
             return
         translation_lock_held = False
         result_saved = False
         try:
-            self._set_translation_status(transcription_id, 'translating', session_id, result_generation, transcript_revision)
+            self._set_translation_status(transcription_id, 'translating', session_id, result_generation, transcript_revision, persist_through_stop)
             translation_started = time.perf_counter()
             translation = self.translator.translate(
                 text,
@@ -4956,16 +4981,18 @@ class WhisperWebTranscriber:
             translation_elapsed_ms = (time.perf_counter() - translation_started) * 1000.0
             # Eski istek yeni oturumun gecikme ölçümlerine karışmasın.
             with self._lifecycle_lock:
-                if (session_id != self._session_id
+                if not persist_through_stop and (session_id != self._session_id
                         or result_generation != self._result_generation):
                     return
                 current = next((r for r in self.transcriptions if r.get('id') == transcription_id), None)
-                if current is None or current.get('revision', 0) != transcript_revision:
+                if (current is None or current.get('revision', 0) != transcript_revision
+                        or (persist_through_stop
+                            and not current.get('correction_translating'))):
                     return
                 self._record_latency('translation', translation_elapsed_ms)
             translation = translation.strip() if isinstance(translation, str) else None
             if not translation:
-                self._set_translation_status(transcription_id, 'failed', session_id, result_generation, transcript_revision)
+                self._set_translation_status(transcription_id, 'failed', session_id, result_generation, transcript_revision, persist_through_stop)
                 return
             # Istek gonderilirken guncel olsa bile yavas saglayici donene kadar
             # konusma ilerlemis olabilir. Artik alakasiz kalan sonucu UI'ya basma.
@@ -4974,11 +5001,20 @@ class WhisperWebTranscriber:
                     f"Gec donen ceviri atlandi: id={transcription_id}, "
                     f"son={self._latest_translate_submit_id}"
                 )
-                self._set_translation_status(transcription_id, 'skipped', session_id, result_generation, transcript_revision)
+                self._set_translation_status(transcription_id, 'skipped', session_id, result_generation, transcript_revision, persist_through_stop)
                 return
             self._lifecycle_lock.acquire()
             translation_lock_held = True
-            if (session_id != self._session_id
+            if persist_through_stop:
+                # Duzeltme teslimi: kayit hala var ve isaretimiz acik olmali
+                # (id tekil oldugundan yeni oturum kaydiyla karisamaz).
+                _probe = next((r for r in self.transcriptions
+                               if r.get('id') == transcription_id), None)
+                if _probe is None or not _probe.get('correction_translating'):
+                    self._lifecycle_lock.release()
+                    translation_lock_held = False
+                    return
+            elif (session_id != self._session_id
                     or result_generation != self._result_generation):
                 self._lifecycle_lock.release()
                 translation_lock_held = False
@@ -4994,6 +5030,7 @@ class WhisperWebTranscriber:
                         return
                     tr['translation'] = translation
                     tr['translation_status'] = 'done'
+                    tr.pop('correction_translating', None)
                     break
             result_saved = True
             socketio.emit('transcription_translation', {
@@ -5014,7 +5051,7 @@ class WhisperWebTranscriber:
             _record_health_error('translation_failed')
             # Sonuç tesliminden sonraki bildirim/dosya hatası çeviriyi bozmasın.
             if not result_saved:
-                self._set_translation_status(transcription_id, 'failed', session_id, result_generation, transcript_revision)
+                self._set_translation_status(transcription_id, 'failed', session_id, result_generation, transcript_revision, persist_through_stop)
             logger.error(f"Async çeviri hatasi: {e}", exc_info=True)
 
 # Global transcriber instance
@@ -5944,7 +5981,7 @@ def correct_transcription(transcript_id):
         socketio.emit('transcription_corrected', dict(record))
         try:
             transcriber.translate_executor.submit(transcriber._translate_async, transcript_id,
-                text, snapshot, session, generation, None, revision + 1)
+                text, snapshot, session, generation, None, revision + 1, True)
         except RuntimeError:
             record['translation_status'] = 'failed'
             socketio.emit('transcription_translation_status', {

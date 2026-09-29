@@ -142,6 +142,10 @@ function showOwnMicResult(data, restore = false) {
         // nesli arttirir; kaydin sahipligi hala bu sayfada oldugundan hydrate
         // yolu guncel nesli sahiplenir. Canli emit'te bayat nesil hala reddedilir.
         if (!restore) return;
+        // Kullanici kopma sirasinda baska bir transkript/cevap sectiyse
+        // paneli ezme: hedef baska bir kimlikteyse bu mic sonucu sahipsizdir.
+        const micTargetId = 'mic-' + data.id;
+        if (_replyTargetId && _replyTargetId !== micTargetId) return;
         _ownMicGeneration = _replyGeneration;
     }
     const lang = String(data.target_lang || '').toLowerCase();

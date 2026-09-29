@@ -3704,11 +3704,34 @@
             // PTT ve hydration ayni kimlik/budama sozlesmesini kullanir.
             socket.on('transcriptions_cleared', (data) => {
                 // Baska sekmenin/istemcinin clear'i: atanmis en yuksek id'ye
-                // kadar olan sonuclar bu sayfada da dusurulur.
+                // kadar olan sonuclar bu sayfada da dusurulur. Esik yalniz
+                // yeni eklemeleri engellemekle kalmaz — baska istemcinin
+                // sildigi kayitlar bu sayfada gorunur kalamaz.
                 if (!data) return;
                 if (data.instance_id && _backendInstanceId
                         && data.instance_id !== _backendInstanceId) return;
                 _clearedThroughId = Math.max(_clearedThroughId, Number(data.cleared_through) || 0);
+                const list = document.getElementById('transcriptionList');
+                if (list) {
+                    list.querySelectorAll('[data-transcription-id]').forEach(node => {
+                        if (Number(node.dataset.transcriptionId) <= _clearedThroughId) {
+                            const idKey = String(node.dataset.transcriptionId);
+                            seenTranscriptionIds.delete(idKey);
+                            delete transcriptionTexts[idKey];
+                            if (window._transcriptRevisions) delete window._transcriptRevisions[idKey];
+                            node.remove();
+                        }
+                    });
+                    // Bosalan listeye placeholder'i geri koy; sayac guncel satira esitlenir.
+                    if (!list.querySelector('[data-transcription-id]')) {
+                        list.innerHTML = EMPTY_STATE_HTML;
+                    }
+                    const totalEl = document.getElementById('totalCount');
+                    if (totalEl) {
+                        totalEl.textContent = String(
+                            list.querySelectorAll('[data-transcription-id]').length);
+                    }
+                }
             });
 
             socket.on('ptt_mic_result', data => {

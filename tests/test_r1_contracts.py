@@ -146,6 +146,63 @@ class TestPttSourceCap(unittest.TestCase):
                 t._ptt_active_sources.update(saved_sources)
 
 
+class TestStopSweepCorrectionDelivery(unittest.TestCase):
+    """Stop supurmesi correction kaydini 'skipped' yapmaz VE in-flight
+    duzeltme cevirisi sonucunu nesil darbesine ragmen kayda teslim eder
+    (kayit+revision+correction_translating kimligi; id'ler tekil)."""
+
+    def test_correction_survives_stop(self):
+        t = b.transcriber
+        saved = (t._result_generation, t.is_running, t._stop_in_progress)
+        emits = []
+        orig_emit = b.socketio.emit
+        orig_translate = t.translator.translate
+        release = threading.Event()
+        try:
+            with t._lifecycle_lock:
+                t.transcriptions.append({
+                    'id': PROBE_IDS[0], 'revision': 1,
+                    'text': 'duzeltilmis', 'translation_status': 'pending',
+                    'correction_translating': True})
+            session, generation = t._session_id, t._result_generation
+            snapshot = {'user_initiated': True, 'target_lang': 'TR'}
+            started = threading.Event()
+
+            def slow_translate(text, request_snapshot=None, force=False):
+                started.set()
+                release.wait(10)
+                return 'TESLIM-CEVIRI'
+
+            t.translator.translate = slow_translate
+            b.socketio.emit = lambda e, d=None, **k: emits.append((e, d))
+            fut = t.translate_executor.submit(
+                t._translate_async, PROBE_IDS[0], 'duzeltilmis', snapshot,
+                session, generation, None, 1, True)
+            self.assertTrue(started.wait(10), 'duzeltme worker\'i baslamadi')
+            # Stop: nesil darbesi + supurme — correction kaydi dokunulmamali.
+            t.stop_capture()
+            rec = next(r for r in t.transcriptions if r.get('id') == PROBE_IDS[0])
+            self.assertIn(rec.get('translation_status'), ('pending', 'translating'),
+                          'stop correction kaydini skipped yapti')
+            self.assertTrue(rec.get('correction_translating'),
+                            'isaret stop tarafindan silindi')
+            release.set()
+            fut.result(timeout=15)
+            rec = next(r for r in t.transcriptions if r.get('id') == PROBE_IDS[0])
+            self.assertEqual(rec.get('translation_status'), 'done',
+                             'stop sonrasi duzeltme ceviri sonucu yazilamadi')
+            self.assertEqual(rec.get('translation'), 'TESLIM-CEVIRI')
+            self.assertFalse(rec.get('correction_translating'),
+                             'terminal teslim isareti kapatmadi')
+        finally:
+            b.socketio.emit = orig_emit
+            t.translator.translate = orig_translate
+            release.set()
+            with t._lifecycle_lock:
+                (t._result_generation, t.is_running, t._stop_in_progress) = saved
+                _drop_probe_records(t)
+
+
 class TestClearThreshold(unittest.TestCase):
     """'/api/clear' sonrasi gece ulasan eski kayitlarin listeyi diriltmemesi
     icin 'cleared_through' = atanmis en yuksek id yayinlanir."""

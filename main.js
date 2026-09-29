@@ -65,7 +65,15 @@ ipcMain.handle('overlay-control', (event, action) => {
 // tokeni /proc/<pid>/cmdline ve `ps` uzerinden ayni makinedeki her kullaniciya
 // acar; IPC kanali ise yalniz bu uygulamanin pencerelerine ulasir.
 ipcMain.on('get-app-token', (event) => {
-    event.returnValue = APP_TOKEN;
+    // Kanali cagiran renderer bizim pencerelerimizden biri degilse veya frame
+    // bizim localhost sayfamiz degilse token verilmez: preload her pencereye
+    // takili oldugundan yanlislikla acilan bir uzak icerik anahtari alamaz.
+    const ours = [mainWindow, overlayWindow]
+        .filter(w => w && !w.isDestroyed())
+        .some(w => w.webContents === event.sender);
+    const url = (event.senderFrame && event.senderFrame.url) || '';
+    event.returnValue = (ours && url.startsWith(`http://localhost:${PORT}`))
+        ? APP_TOKEN : '';
 });
 let pythonProcess;
 let tray;
