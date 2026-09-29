@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 15:05 — W12: okunuş combining-dot merkezi temizlik](docs/devir/2026-09-29-1505.md).
+Güncel devir notu: [2026-09-29 15:25 — W13: okuma modu + hazır kalıplar kapsamı](docs/devir/2026-09-29-1525.md).
+
+Önceki devir notu: [2026-09-29 15:05 — W12: okunuş combining-dot merkezi temizlik](docs/devir/2026-09-29-1505.md).
 
 Önceki devir notu: [2026-09-29 14:45 — W11: watchdog stall pending-çeviri süpürmesi](docs/devir/2026-09-29-1445.md).
 
