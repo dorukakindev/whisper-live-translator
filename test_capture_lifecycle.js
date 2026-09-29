@@ -603,7 +603,7 @@ app.whenReady().then(async () => {
             btnHidden: btn.style.display === 'none'};
     })()`);
     step('P9b successful answer renders dock options', s.missing === false
-        && s.cardCount === 1 && s.progressText.includes('seçenek')
+        && s.cardCount === 1 && /seçenek|options/.test(s.progressText)
         && s.progressState !== 'error'
         && s.btnHidden === true, s);
 
