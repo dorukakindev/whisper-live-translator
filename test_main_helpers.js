@@ -6,6 +6,7 @@ const {
     isOwnedWhisperBackend,
     isExpectedBackendResponse,
     listeningPidFromNetstat,
+    portListenCheckCommand,
     restrictWindowNavigation,
 } = require('./main_helpers');
 
@@ -45,6 +46,19 @@ for (const line of [
     'TCP 127.0.0.1:5000 0.0.0.0:0 LISTENING 0',
     'TCP 127.0.0.1:5000 0.0.0.0:0 LISTENING 123&bad',
 ]) assert.strictEqual(listeningPidFromNetstat(line, 5000), null);
+
+// Port-dolu kontrol komutu: Linux/macOS yalniz LISTEN soketlerini saymali;
+// '-i :port' filtresiz istemci soketleri de (bayat tarayici baglantisi gibi)
+// 'port dolu' sanilip uygulamanin haksiz kapanmasina yol aciyordu.
+{
+    const linux = portListenCheckCommand('linux', 5000);
+    assert.ok(linux.includes('-sTCP:LISTEN'), `LISTEN filtresi eksik: ${linux}`);
+    assert.ok(linux.includes(':5000'), 'port yer tutmuyor');
+    const mac = portListenCheckCommand('darwin', 5000);
+    assert.ok(mac.includes('-sTCP:LISTEN'), 'darwin icin de LISTEN filtresi gerekli');
+    const win = portListenCheckCommand('win32', 5000);
+    assert.ok(win.includes('netstat -ano') && win.includes('findstr'), 'windows netstat bozuldu');
+}
 
 const events = new Map();
 let popup;
