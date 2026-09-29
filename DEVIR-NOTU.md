@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 12:33 — W1: emoji-only buton title tooltip i18n düzeltmesi](docs/devir/2026-09-29-1233.md).
+Güncel devir notu: [2026-09-29 12:48 — W2: toast sel'i showAlert coalesce ile önlendi](docs/devir/2026-09-29-1248.md).
+
+Önceki devir notu: [2026-09-29 12:33 — W1: emoji-only buton title tooltip i18n düzeltmesi](docs/devir/2026-09-29-1233.md).
 
 Önceki devir notu: [2026-09-26 20:57 — Devin dalları/yerel main denetimi ve iki doğrulama düzeltmesi](docs/devir/2026-09-26-2057.md).
 
