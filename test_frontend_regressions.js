@@ -63,7 +63,8 @@ const hydration = vm.createContext({
     insertTranscriptionById(_list, item) {renderedItems.push(item);}, pruneTranscriptionList() {},
     document: {querySelector: () => null,
         getElementById(id) {return id === 'totalCount' ? count : id === 'transcriptionList' ? hydrationList : null;},
-        createElement() {return {style: {}, dataset: {}, classList: {add() {}}, setAttribute() {}};}}
+        createElement() {return {style: {}, dataset: {}, classList: {add() {}}, setAttribute() {},
+            insertAdjacentHTML(_pos, html) {this.innerHTML = (this.innerHTML || '') + html;}};}}
 });
 vm.runInContext(between('        function renderPttTranscription(', '        // Hızlı sıfırla'), hydration);
 for (const [id, source] of [[1, 'system'], [2, 'mic'], [3, 'ptt']]) {

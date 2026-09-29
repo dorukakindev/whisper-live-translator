@@ -46,7 +46,20 @@ async function inspectMain(win) {
       const turkish={lang:document.documentElement.lang,selected:uiLanguage.value,settings:document.querySelector('#controlsToggleBtn .header-action-label').textContent,game:gameModeBtn.textContent,conversation:document.querySelector('.transcription-controls h2').textContent,content:content()};
       whisperI18n.setLanguage('en');
       const dynamic=document.createElement('button');dynamic.textContent='Çeviri hazırlanıyor…';document.body.appendChild(dynamic);
-      return new Promise(resolve=>setTimeout(()=>resolve({english,turkish,dynamic:dynamic.textContent,stored:whisperStorage.getItem('whisperUiLanguage')}),0));
+      // W1: dinamik eklenen emoji-only butonlarin title tooltip'leri de cevrilmeli
+      const probe=document.createElement('div');
+      probe.innerHTML='<button title="Sesli dinle">🔊</button><button title="Büyük puntoyla göster">🔍</button><button title="Kalıplardan sil">🗑️</button><button title="Büyük puntoyla tam ekran göster">🔍</button>';
+      document.body.appendChild(probe);
+      return new Promise(resolve=>setTimeout(()=>{
+        const en_titles=[...probe.querySelectorAll('button')].map(b=>b.title);
+        const dynamic_en=dynamic.textContent;
+        const stored_en=whisperStorage.getItem('whisperUiLanguage');
+        whisperI18n.setLanguage('tr');
+        const tr_titles=[...probe.querySelectorAll('button')].map(b=>b.title);
+        // profil localStorage'i persistler: fixture'i 'en'de birak (sonraki koşu icin)
+        whisperI18n.setLanguage('en');
+        resolve({english,turkish,dynamic:dynamic_en,stored:stored_en,en_titles,tr_titles});
+      },0));
     })()`);
 }
 
@@ -65,6 +78,9 @@ app.whenReady().then(async()=>{
     assert.deepStrictEqual(state.turkish,{lang:'tr',selected:'tr',settings:'Ayarlar',game:'Oyun modu',conversation:'Konuşma akışı',content:{source:'Kapat',translationPreserved:true}});
     assert.strictEqual(state.dynamic,'Preparing translation…');
     assert.strictEqual(state.stored,'en');
+    // W1: title tooltip ceviri sozlesmesi (dinamik dugmeler dahil)
+    assert.deepStrictEqual(state.en_titles,['Listen aloud','Show in large type','Remove from phrases','Show fullscreen in large type']);
+    assert.deepStrictEqual(state.tr_titles,['Sesli dinle','Büyük puntoyla göster','Kalıplardan sil','Büyük puntoyla tam ekran göster']);
     const overlay=new BrowserWindow({show:false,width:760,height:446,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false}});
     await overlay.loadFile(overlayPath);
     const overlayState=await overlay.webContents.executeJavaScript(`({lang:document.documentElement.lang,appearance:document.querySelector('#hudSettings summary').textContent,lock:lockBtn.textContent,empty:document.getElementById('emptyHint').textContent})`);

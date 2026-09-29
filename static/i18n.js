@@ -156,6 +156,10 @@
         'Türkçe okunuş': 'Turkish pronunciation', 'Türkçe anlamı': 'Meaning in Turkish',
         'Okuma modu': 'Reading mode', 'Kalıplara kaydet': 'Save to phrases', 'Söyledim': 'Said',
         'Dinle': 'Listen', 'Yavaş dinle': 'Listen slowly', 'Sesi durdur': 'Stop audio',
+        // Emoji-only dugmelerin title tooltip'leri (metin dugme etiketlerinden ayri)
+        'Sesli dinle': 'Listen aloud', 'Büyük puntoyla göster': 'Show in large type',
+        'Büyük puntoyla tam ekran göster': 'Show fullscreen in large type',
+        'Kalıplardan sil': 'Remove from phrases',
         'Okunuş sorunlu': 'Pronunciation issue', 'Sorunlu': 'Report issue',
         '1–4 ile seçenek değiştir · Esc ile kapat': 'Press 1–4 to change option · Esc to close',
         'Bu cevap dili için hazır kalıp yok. Mevcut: Japonca, İngilizce, İspanyolca, Almanca, Fransızca, İtalyanca, Portekizce, Rusça, Korece, Çince, Arapça.': 'No quick phrases are available for this reply language. Available: Japanese, English, Spanish, German, French, Italian, Portuguese, Russian, Korean, Chinese, and Arabic.',
