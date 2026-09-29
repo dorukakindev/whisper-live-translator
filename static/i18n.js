@@ -713,14 +713,22 @@
 
     function restoreTurkish() {
         for (const node of translatedNodes) {
-            if (node.isConnected && node.__whisperI18nOriginal != null) node.data = node.__whisperI18nOriginal;
+            // Yalnizca dugum hala BIZIM yazdigimiz ceviriyi gosteriyorsa geri
+            // yaz — uygulama arada metni guncellediyse (__whisperI18nValue ile
+            // artik eslesmiyorsa) sahiplik uygulamaya gecmistir, ezilmez.
+            if (node.isConnected && node.__whisperI18nOriginal != null
+                && node.__whisperI18nValue === node.data) {
+                node.data = node.__whisperI18nOriginal;
+            }
             delete node.__whisperI18nOriginal;
             delete node.__whisperI18nValue;
         }
         translatedNodes.clear();
         for (const [element, values] of translatedAttributes) {
             if (!element.isConnected) continue;
-            for (const [name, record] of Object.entries(values)) element.setAttribute(name, record.original);
+            for (const [name, record] of Object.entries(values)) {
+                if (element.getAttribute(name) === record.translated) element.setAttribute(name, record.original);
+            }
             // Saklamanin sahipligi burada biter: TR donusunden sonra uygulamanin
             // yazdigi deger (eski ceviriye benzes bile) yeniden sahiplenilmesin.
             delete element.__whisperI18nAttrRec;
