@@ -285,14 +285,19 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         querySelector: () => children[0] || null
     };
     const totalEl = {textContent: '3'};
+    const sideFx = {stats: 0, speaker: 0, cockpit: []};
     const clearedCtx = vm.createContext({
         socket: {on: (n, f) => { clearedHandlers[n] = f; }},
         _clearedThroughId: -1,
         _backendInstanceId: 'inst-1',
+        _replyTargetId: '5',
         EMPTY_STATE_HTML: '<div class="empty-state"></div>',
         seenTranscriptionIds: new Set(['1', '2', '5']),
         transcriptionTexts: {1: 'a', 2: 'b', 5: 'e'},
         window: {_transcriptRevisions: {1: 0, 2: 0, 5: 0}},
+        updateStats: () => { sideFx.stats++; totalEl.textContent = '250'; },
+        resetSpeakerSummary: () => { sideFx.speaker++; },
+        invalidateReplyCockpit: (m) => { sideFx.cockpit.push(m); },
         document: {getElementById: id =>
             id === 'transcriptionList' ? list : id === 'totalCount' ? totalEl : null},
     });
@@ -310,16 +315,25 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         'silinen satirlar seenTranscriptionIds\'de kaldi');
     assert.strictEqual(clearedCtx.transcriptionTexts[1], undefined,
         'silinen satirin metni transcriptionTexts\'de kaldi');
-    assert.strictEqual(totalEl.textContent, '1', 'sayac guncel satira esitlenmedi');
+    // Sayac render edilen satir sayisina degil backend toplamina baglidir
+    // (DOM MAX_DOM_ITEMS ile sinirli kalabilir — PR #37 bulgusu).
+    assert.strictEqual(sideFx.stats, 1, 'updateStats cagrilmadi');
+    assert.strictEqual(totalEl.textContent, '250',
+        'sayac backend toplamiyla esitlenmedi');
+    assert.strictEqual(sideFx.speaker, 1, 'konusmaci ozeti sifirlanmadi');
+    assert.strictEqual(sideFx.cockpit.length, 0,
+        'kalan satir hedefi dururken cockpit bosaltildi');
     assert.strictEqual(list.innerHTML, '',
         'liste bos degilken placeholder yazilmadi');
 
     // Esik daha yuksek bir ikinci clear kalanlari da siler + placeholder geri gelir
+    // ve cevap hedefi silinen satira bagliysa cockpit de temizlenir.
     handler({instance_id: 'inst-1', cleared_through: 9});
     assert.strictEqual(children.length, 0, 'kalan satirlar silinmedi');
     assert.strictEqual(list.innerHTML, clearedCtx.EMPTY_STATE_HTML,
         'bosalan listeye placeholder geri konmadi');
-    assert.strictEqual(totalEl.textContent, '0');
+    assert.strictEqual(sideFx.cockpit.length, 1,
+        'silinen cevap hedefi cockpit\'i temizlemedi');
 
     // Baska backend instance'inin clear'i bu sayfayi etkilemez
     children.push({dataset: {transcriptionId: '10'}, remove() {}});

@@ -27,7 +27,7 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-Linux/macOS:
+Linux/macOS (development setup only — backend and UI work; the supported end-user workflow, WASAPI system-audio loopback capture, `.bat` launchers, and the packaged exe, is Windows):
 
 ```bash
 npm ci --no-audit --no-fund

@@ -71,8 +71,13 @@ ipcMain.on('get-app-token', (event) => {
     const ours = [mainWindow, overlayWindow]
         .filter(w => w && !w.isDestroyed())
         .some(w => w.webContents === event.sender);
-    const url = (event.senderFrame && event.senderFrame.url) || '';
-    event.returnValue = (ours && url.startsWith(`http://localhost:${PORT}`))
+    let origin = '';
+    try {
+        // Prefix karsilastirmasi tuzak: 'http://localhost:PORT.evil.host'
+        // da prefix'e uyar — origin tam esit olmali.
+        origin = new URL((event.senderFrame && event.senderFrame.url) || '').origin;
+    } catch (e) { /* bos/bozuk url -> guvenilir degil */ }
+    event.returnValue = (ours && origin === `http://localhost:${PORT}`)
         ? APP_TOKEN : '';
 });
 let pythonProcess;

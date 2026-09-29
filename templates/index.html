@@ -3713,23 +3713,32 @@
                 _clearedThroughId = Math.max(_clearedThroughId, Number(data.cleared_through) || 0);
                 const list = document.getElementById('transcriptionList');
                 if (list) {
+                    const removedIds = new Set();
                     list.querySelectorAll('[data-transcription-id]').forEach(node => {
                         if (Number(node.dataset.transcriptionId) <= _clearedThroughId) {
                             const idKey = String(node.dataset.transcriptionId);
                             seenTranscriptionIds.delete(idKey);
                             delete transcriptionTexts[idKey];
                             if (window._transcriptRevisions) delete window._transcriptRevisions[idKey];
+                            removedIds.add(idKey);
                             node.remove();
                         }
                     });
-                    // Bosalan listeye placeholder'i geri koy; sayac guncel satira esitlenir.
-                    if (!list.querySelector('[data-transcription-id]')) {
-                        list.innerHTML = EMPTY_STATE_HTML;
-                    }
-                    const totalEl = document.getElementById('totalCount');
-                    if (totalEl) {
-                        totalEl.textContent = String(
-                            list.querySelectorAll('[data-transcription-id]').length);
+                    if (removedIds.size) {
+                        // Silinen satir cevap hedefi/konusmaci ozetiyle bagli
+                        // kalmasin: yan panel silinmis konusmayi gostermemeli.
+                        if (_replyTargetId && (removedIds.has(_replyTargetId)
+                                || removedIds.has(String(_replyTargetId).replace(/^mic-/, '')))) {
+                            invalidateReplyCockpit('Geçmiş temizlendi.');
+                        }
+                        resetSpeakerSummary();
+                        // Bosalan listeye placeholder'i geri koy; sayac
+                        // render edilen satir sayisi degil backend toplami
+                        // (DOM MAX_DOM_ITEMS ile sinirli kalabilir).
+                        if (!list.querySelector('[data-transcription-id]')) {
+                            list.innerHTML = EMPTY_STATE_HTML;
+                        }
+                        updateStats();
                     }
                 }
             });
