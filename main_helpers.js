@@ -30,6 +30,15 @@ function listeningPidFromNetstat(line, port) {
     return parts[4];
 }
 
+function portListenCheckCommand(platform, port) {
+    // Linux/macOS: yalniz LISTEN soketleri — '-i :port' filtresiz istemci
+    // (or. eski oturumdan kalan acik tarayici baglantisi) 'port dolu' sanilip
+    // uygulamayi yanlislikla kapattiriyordu.
+    return platform === 'win32'
+        ? `netstat -ano | findstr :${port}`
+        : `lsof -i :${port} -sTCP:LISTEN -t`;
+}
+
 function restrictWindowNavigation(contents, appUrl) {
     const origin = new URL(appUrl).origin;
     const guard = (event, url) => {
@@ -48,5 +57,6 @@ module.exports = {
     isOwnedWhisperBackend,
     isExpectedBackendResponse,
     listeningPidFromNetstat,
+    portListenCheckCommand,
     restrictWindowNavigation,
 };
