@@ -21,6 +21,7 @@ const fakeWindow = {
 const ctx = vm.createContext({
     overlayWindow: null, overlayLocked: false, overlayLockShortcut: false,
     serverReady: true, PORT: 5000, __dirname: '.', path: require('path'),
+    APP_TOKEN: 'tok-xyz',
     dialog: {showErrorBox() { throw Error('unexpected'); }},
     store: {get: () => ({x: 9000, y: -400, width: 520, height: 300}), set() {}},
     screen: {getPrimaryDisplay: () => ({workArea: {x: 0, y: 0, width: 1920, height: 1080}}),
@@ -36,6 +37,10 @@ assert(options.x >= 0 && options.x + options.width <= 1920);
 assert(options.y >= 0 && options.y + options.height <= 1080);
 assert.strictEqual(options.webPreferences.nodeIntegration, false);
 assert.strictEqual(options.webPreferences.contextIsolation, true);
+// vm-realm dizisi: deepStrictEqual prototip farkindan FAIL verir, elemani karsilastir.
+const argvOpts = Array.from(options.webPreferences.additionalArguments || []);
+assert.deepStrictEqual(argvOpts, ['--whisper-app-token=tok-xyz'],
+    'overlay penceresine token argv ulastirilmadi');
 handlers['ready-to-show']();
 assert(calls.some(c => c[0] === 'showInactive'));
 assert(ctx.setOverlayLocked(true));
