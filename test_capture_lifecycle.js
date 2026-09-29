@@ -442,6 +442,22 @@ app.whenReady().then(async () => {
     step('P4 late AI result cannot resurrect removed row',
         !s.missing && !s.resurrected && !s.suggestionBox, s);
 
+    // ── P8a) /api/clear oncesi baslamis mic kaydinin sonucu clear'dan SONRA
+    //         gelirse silinen liste dirilmemeli: soket basarili sonucu HTTP
+    //         clear'dan once yayar ama renderer olayi sonra isleyebilir ──
+    s = await run(`(async()=>{
+        ownMicPendingIds.add('R-race');
+        await quickReset();   // fetch stub: /api/clear -> success
+        socket._events.ptt_mic_result({recording_id:'R-race', success:true, id:998,
+            original:'cleardan sonra dirilen kayit', translation:'x',
+            timestamp:'12:00:09', target_lang:'en'});
+        return {resurrected: !!document.querySelector('[data-transcription-id="998"]'),
+            pendingSize: ownMicPendingIds.size,
+            revisions: Object.keys(window._transcriptRevisions || {}).length};
+    })()`);
+    step('P8a post-clear stale mic result cannot resurrect',
+        !s.resurrected && s.pendingSize === 0 && s.revisions === 0, s);
+
     // ── P6a) uzun gorusme: 130 transkriptte DOM 100'e budanir, metin haritasi
     //         kilit-adimda temizlenir, budanmis id tekrar eklenemez ──────────
     s = await run(`(()=>{
