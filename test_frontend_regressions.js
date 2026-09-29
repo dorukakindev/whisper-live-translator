@@ -153,3 +153,32 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
     assert.strictEqual(alerts.children.length, 3,
         'yeni sel eski alertleri cap altinda tutmali');
 }
+
+// W9) sozluk editoru \| escape roundtrip'i: render->parse veri korur,
+// bos editor [] dondurur, parcali backslash kaybolmaz.
+{
+    const editor = {value: ''};
+    const gloss = vm.createContext({
+        whisperStorage: {getItem: () => null},
+        document: {getElementById: id => id === 'glossaryEditor' ? editor : null}
+    });
+    vm.runInContext(between('        function parseGlossaryEditor(', '        function renderGlossaryEditor('), gloss);
+    vm.runInContext(between('        function renderGlossaryEditor(', '        async function saveGlossary('), gloss);
+    const originals = [
+        {source: 'a|b', target: 'x', pronunciation: 'y', lang: 'en'},
+        {source: 'a\\b', target: '', pronunciation: '', lang: 'auto'},
+        {source: 'a\\|b', target: 't', pronunciation: 'p', lang: 'ja'},
+        {source: 'son\\', target: '', pronunciation: '', lang: 'auto'}
+    ];
+    gloss.renderGlossaryEditor(originals);
+    const reparsed = gloss.parseGlossaryEditor();
+    // vm realm nesneleri farkli prototipte — icerik karsilastirmasi yap
+    assert.strictEqual(JSON.stringify(reparsed), JSON.stringify(originals),
+        'escape roundtrip veri bozdu: ' + JSON.stringify(reparsed));
+    editor.value = '';
+    assert.strictEqual(gloss.parseGlossaryEditor().length, 0, 'bos editor [] olmali');
+    // parcali tek backslash kaybolmaz
+    editor.value = 'son\\';
+    assert.strictEqual(gloss.parseGlossaryEditor()[0].source, 'son\\');
+    console.log('W9 glossary roundtrip regresyonlari gecti');
+}
