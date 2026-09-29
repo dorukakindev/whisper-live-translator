@@ -4266,6 +4266,14 @@
                     showAlert((data && data.error) || 'Ses işleme hatası', 'error');
                     return;
                 }
+                // Socket kopmasi sonuc yayinini yuttuysa kayit ancak snapshot
+                // uzerinden geri gelir (restoring). Kalici depoya girmis kayit
+                // backend'e gore zaten terminal: bekleyen sahiplik girisini
+                // kapat ve mic cevap panelini canli sonuc gibi geri kur.
+                if (restoring && data.recording_id
+                        && ownMicPendingIds.delete(data.recording_id)) {
+                    showOwnMicResult(data);
+                }
                 if (!restoring) clearPartialPreview();  // canli onizleme varsa PTT sonucunun ustunde kalmasin
 
                 if (Number(data.id) <= prunedTranscriptionId) return;
