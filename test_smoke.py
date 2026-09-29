@@ -998,6 +998,53 @@ def test_resample_clip():
           "tasan ornekler 32767'ye kirpilmadi (sarma riski)")
 
 
+# ── 7b. Akis resampler'i: chunk sinirinda FIR transient'i yok ──────────
+def test_stream_resampler_continuity():
+    """B-BE-009: StreamResampler parcalara bolunmus girisi, tek parca
+    _resample_int16 ciktisiyla BIT-BIREBIR uretmeli. Eski davranis chunk
+    basina sifirdan resample edip sinirlarda periyodik tikirti birakiyordu
+    (faz hizasi down kati olmayan oranlarda ayrica uzunluk sapmasi)."""
+    np = buyedektir.np
+    rng = np.random.RandomState(0)
+    for src in (48000, 44100, 22050):
+        dst = 16000
+        chunk = int(src * 0.03)
+        t = np.arange(int(src * 0.3)) / src
+        sig = (np.sin(2 * np.pi * 440 * t) * 12000
+               + rng.randn(len(t)) * 300).astype(np.int16)
+        ref = buyedektir._resample_int16(sig, src, dst)
+        sr = buyedektir.StreamResampler(src, dst)
+        got = np.concatenate([
+            sr.process(sig[i:i + chunk]) for i in range(0, len(sig), chunk)])
+        n = min(len(ref), len(got))
+        check(n > 0, f"{src}: stream resampler hic cikti uretmedi")
+        check(int(np.abs(ref[:n].astype(np.int64)
+                     - got[:n].astype(np.int64)).max()) == 0,
+              f"{src}: stream resampler one-shot ciktidan sapti")
+        # Kuyruk tamponda kalir: kayip en fazla carry girdisinin ciktisi kadar.
+        check(0 <= len(ref) - len(got) <= sr.tail_out,
+              f"{src}: beklenmeyen cikti kaybi {len(ref) - len(got)}")
+
+    # Faz birikimi: carry+down dolmadan cikti verilmez (100 < 441+441).
+    sr = buyedektir.StreamResampler(22050, 16000)
+    first = sr.process(np.ones(100, dtype=np.int16))
+    second = sr.process(np.ones(1323, dtype=np.int16))
+    check(len(first) == 0, "kisa ilk chunk'ta erken cikti uretildi")
+    check(len(second) > 0, "kisa chunk sonrasi resampler cikti uretmedi")
+
+    # Esit oran: kopya, durum tutmaz.
+    sr_eq = buyedektir.StreamResampler(16000, 16000)
+    out_eq = sr_eq.process(np.ones(480, dtype=np.int16))
+    check(len(out_eq) == 480, "esit oran resampler ciktiyi degistirdi")
+    check(len(sr_eq.process(np.zeros(0, dtype=np.int16))) == 0,
+          "bos giris resampler'i bozdu")
+
+    # reset(): hata sonrasi kirik veriyle devam etmesin.
+    sr.reset()
+    check(len(sr.inbuf) == 0 and int(sr.hist.sum()) == 0,
+          "reset() resampler durumunu temizlemedi")
+
+
 # ── 8. Kismi onizleme snapshot kirpmasi (O(n^2) tampon buyumesi onlemi) ──
 def test_partial_snapshot_cap():
     t = buyedektir.transcriber
@@ -1656,7 +1703,10 @@ def test_verified_report_regressions():
 
     old_translation = transcriber.translator.snapshot_request()
     with responder._config_lock:
-        old_key = responder.translation_api_keys.get('anthropic')
+        old_keys = dict(responder.translation_api_keys)
+        old_resp_provider = responder.translation_provider
+        old_resp_key = responder.translation_api_key
+        old_resp_url = responder.translation_base_url
         responder.translation_api_keys['anthropic'] = 'keep-me'
     try:
         invalid = client.post('/api/translation_settings', json={
@@ -1671,17 +1721,60 @@ def test_verified_report_regressions():
         check(valid.status_code == 200, 'gecerli ceviri ayari reddedildi')
         check(responder.translation_api_keys['anthropic'] == 'keep-me',
               'apiKey alani olmayan ayar mevcut Claude anahtarini sildi')
-        key_status = client.get('/api/status').get_json()['translation_key_available']
-        check(key_status.get('anthropic') is True,
+        # W-1: frontend nesnesi 'apiKey' alanini her kayitta tasir ('' olabilir);
+        # bos deger kayitli anahtari silmemeli, dolu deger uygulanmali.
+        client.post('/api/translation_settings', json={
+            'provider': 'anthropic', 'enabled': True,
+            'sourceLang': 'TR', 'targetLang': 'JA', 'apiKey': ''
+        })
+        check(responder.translation_api_keys['anthropic'] == 'keep-me',
+              'bos apiKey kayitli Claude ceviri anahtarini sildi (W-1)')
+        client.post('/api/translation_settings', json={
+            'provider': 'anthropic', 'enabled': True,
+            'sourceLang': 'TR', 'targetLang': 'JA', 'apiKey': 'new-key'
+        })
+        check(responder.translation_api_keys['anthropic'] == 'new-key',
+              'dolu apiKey Claude ceviri anahtarina uygulanmadi')
+        with responder._config_lock:
+            responder.translation_api_keys['anthropic'] = 'keep-me'
+        with transcriber.translator._config_lock:
+            transcriber.translator.api_key = 'deepl-keep'
+        client.post('/api/translation_settings', json={
+            'provider': 'deepl', 'enabled': True,
+            'sourceLang': 'TR', 'targetLang': 'EN', 'apiKey': ''
+        })
+        check(transcriber.translator.api_key == 'deepl-keep',
+              'bos apiKey kayitli DeepL anahtarini sildi (W-1)')
+        # W-1 kardes yuzeyi: /api/deepl_config 'api_key' alani yoksa anahtara
+        # dokunmaz; bos alan bilincli silme olarak uygulanmaya devam eder.
+        with responder._config_lock:
+            responder.translation_api_keys['openai_reseller'] = 'reseller-keep'
+        client.post('/api/deepl_config', json={'provider': 'openai_reseller'})
+        check(responder.translation_api_keys['openai_reseller'] == 'reseller-keep',
+              'api_key alani olmayan deepl_config reseller anahtarini sildi')
+        client.post('/api/deepl_config', json={
+            'provider': 'openai_reseller', 'api_key': ''
+        })
+        check(responder.translation_api_keys['openai_reseller'] is None,
+              'bos api_key acik silme olarak uygulanmadi')
+        status_payload = client.get('/api/status').get_json()
+        check(status_payload['translation_key_available'].get('anthropic') is True,
               'backend ceviri anahtari varligi UI durumuna tasinmadi')
+        check('session_id' in status_payload,
+              '/api/status session_id alanini dusurdu (W-5)')
     finally:
         with transcriber.translator._config_lock:
             transcriber.translator.enabled = old_translation['enabled']
             transcriber.translator.provider = old_translation['provider']
             transcriber.translator.source_lang = old_translation['source_lang']
             transcriber.translator.target_lang = old_translation['target_lang']
+            transcriber.translator.api_key = old_translation['deepl_api_key']
         with responder._config_lock:
-            responder.translation_api_keys['anthropic'] = old_key
+            responder.translation_api_keys.clear()
+            responder.translation_api_keys.update(old_keys)
+            responder.translation_provider = old_resp_provider
+            responder.translation_api_key = old_resp_key
+            responder.translation_base_url = old_resp_url
 
     bad_text = client.post('/api/generate_ai_response', json={
         'text': 123, 'mode': 'answer', 'target_lang': 'ja'})
@@ -1862,7 +1955,8 @@ def main():
                test_transcription_id_survives_clear,
                test_segment_join_and_speech_onset,
                test_clear_capture_generation,
-               test_translation_backlog, test_resample_clip, test_partial_snapshot_cap,
+               test_translation_backlog, test_resample_clip,
+               test_stream_resampler_continuity, test_partial_snapshot_cap,
                test_quiet_split_index,
                test_max_utterance_forced_flush, test_max_ptt_forced_flush,
                test_api_token_and_model_load_lock,

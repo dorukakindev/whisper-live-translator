@@ -2,8 +2,21 @@
 
 Güncel devir notu: [2026-09-29 12:33 — W1: emoji-only buton title tooltip i18n düzeltmesi](docs/devir/2026-09-29-1233.md).
 
-Önceki devir notu: [2026-09-24 05:20 — Windows birincil ortam kuralları AGENTS.md'ye işlendi](docs/devir/2026-09-24-0520.md).
+Önceki devir notu: [2026-09-26 20:57 — Devin dalları/yerel main denetimi ve iki doğrulama düzeltmesi](docs/devir/2026-09-26-2057.md).
 
+Önceki devir notu: [2026-09-26 04:33 — doğrulanmış artık bug grubu: capture watchdog (B-BE-011) + sürekli resampler (B-BE-009) + stop/drain dayanıklılığı + kozmetikler](docs/devir/2026-09-26-0433.md).
+
+Önceki devir notu: [2026-09-26 00:58 — tüm bug raporlarının HEAD doğrulaması: GERÇEK/FALSE-POSITIVE/DÜZELDİ işaretli konsolide rapor](docs/devir/2026-09-26-0058.md).
+
+Önceki devir notu: [2026-09-26 00:54 — W-1/W-5/W-6/W-4 düzeltmeleri (çeviri anahtarı silinmesi, session_id, sessizlik slider'ı, test fixture)](docs/devir/2026-09-26-0054.md).
+
+Önceki devir notu: [2026-09-25 21:07 — GitHub depo araştırması: geliştirme/özellik fırsatları raporu](docs/devir/2026-09-25-2107.md).
+
+Önceki devir notu: [2026-09-25 23:59 — ikinci A→Z tarama: W-5 (`/api/status` session_id) + W-6 (sessizlik kontratı) doğrulandı](docs/devir/2026-09-25-2359.md).
+
+Önceki devir notu: [2026-09-25 03:45 — A'dan Z'ye bug taraması: W-1 (çeviri anahtarı silinmesi) doğrulandı + derleme](docs/devir/2026-09-25-0345.md).
+
+Önceki devir notu: [2026-09-24 05:20 — Windows birincil ortam kuralları AGENTS.md'ye işlendi](docs/devir/2026-09-24-0520.md).
 Önceki devir notu: [2026-09-24 03:46 — PR #10–#12 GitHub/yerel eşitlemesi ve hedefli doğrulama](docs/devir/2026-09-24-0346.md).
 
 Önceki devir notu: [2026-09-23 17:46 — GitHub Actions gerçek test kapısı](docs/devir/2026-09-23-1746.md).

@@ -2306,8 +2306,9 @@
                             Sessizlik Süresi (saniye)
                             <span class="setting-value" id="silenceValue">1.2</span>
                         </label>
-                        <input type="range" id="silenceDuration" min="0.2" max="5" step="0.1" value="1.2"
+                        <input type="range" id="silenceDuration" min="0.65" max="2" step="0.1" value="1.2"
                             onchange="updateSetting('silence', this.value)">
+                        <small id="silenceHint" style="font-size:11px; color:var(--text-muted); font-weight:400;">"Konuşmaya göre bekleme" açıkken etkin aralık 0,65–2,0 sn; konuşma uzadıkça otomatik ayarlanır.</small>
                     </div>
                     <div class="setting-item">
                         <label>
@@ -2557,6 +2558,39 @@
                 const partial = document.getElementById('partialEnabled');
                 if (partial) partial.checked = snapshot.partial_enabled;
             }
+            syncSilenceSlider();
+        }
+
+        // Motorun efektif sessizlik araligi secilen degere her zaman uymaz:
+        // adaptif mod [0.65, 2.0] sn zarfina kistirir (audio_diagnostics),
+        // oyun modu + sistem sesi 0.9 sn'ye sabitler. Slider bu araliklara
+        // hizalanmazsa secim sessizce yutulur (bkz. docs bug raporu W-6).
+        // Ayar degeri korunur; yalnizca gosterim/ipucu etkin davranisi yansitir.
+        function syncSilenceSlider() {
+            const slider = document.getElementById('silenceDuration');
+            if (!slider) return;
+            const mode = document.getElementById('captureModeSelect')?.value || 'system';
+            const gameProfile = typeof _gameModeEnabled !== 'undefined'
+                && _gameModeEnabled && mode === 'system';
+            const adaptiveOn = document.getElementById('adaptiveSilence')?.checked !== false;
+            const adaptive = !gameProfile && adaptiveOn;
+            const min = adaptive ? 0.65 : 0.2;
+            const max = adaptive ? 2.0 : 5;
+            slider.min = String(min);
+            slider.max = String(max);
+            slider.disabled = gameProfile;
+            const base = Number(settings.silence_duration);
+            const shown = Number.isFinite(base) ? Math.min(max, Math.max(min, base)) : 1.2;
+            slider.value = String(shown);
+            const label = document.getElementById('silenceValue');
+            if (label) label.textContent = String(shown);
+            const hint = document.getElementById('silenceHint');
+            if (hint) {
+                hint.hidden = !(gameProfile || adaptiveOn);
+                hint.textContent = gameProfile
+                    ? 'Oyun modu açıkken sistem sesi 0,9 sn uyarlanabilir bekleme kullanır.'
+                    : '"Konuşmaya göre bekleme" açıkken etkin aralık 0,65–2,0 sn; konuşma uzadıkça otomatik ayarlanır.';
+            }
         }
 
         async function hydrateRuntimeSettings() {
@@ -2600,6 +2634,7 @@
         let timerInterval = null;
         let _captureStartGeneration = 0;
         let _captureRetryTimer = null;
+        let _flushBtnTimer = null;
         // Bu sayfanin BASLATTIGI yakalama oturumunun backend session_id'si.
         // capture_started/capture_stopped bunu tasiyinca eski oturumun gecikmis
         // olayi yeni oturuma uygulanamaz; eski payload'da alan yoksa uygulanir.
@@ -3038,7 +3073,14 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ speaker_id: speakerId, name: newName })
-                });
+                }).then(r => {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.json();
+                }).then(data => {
+                    if (!data || !data.success) {
+                        showAlert('Konuşmacı adı kaydedilemedi', 'error');
+                    }
+                }).catch(() => showAlert('Bağlantı hatası: konuşmacı adı kaydedilemedi', 'error'));
             }
         }
 
@@ -3475,6 +3517,7 @@
                 if (label) label.textContent = 'Ses Kaynağı:';
             }
             selectDeviceForMode(mode);
+            syncSilenceSlider();  // sistem<->mikrofon gecisi oyun profili kapsamini degistirir
         }
 
         // Socket.IO dinleyicileri
@@ -3824,6 +3867,7 @@
                 document.getElementById('silenceValue').textContent = saved.silence_duration;
                 document.getElementById('vadLevel').value = saved.vad_level;
                 document.getElementById('vadValue').textContent = saved.vad_level;
+                syncSilenceSlider();  // geri-alinan deger de etkin zarfa hizalanmali
             });
         }
 
@@ -3899,6 +3943,10 @@
             if (pBtn) { pBtn.disabled = true; renderPauseButton(pBtn, false); }
             const fBtn = document.getElementById('flushBtn');
             if (fBtn) fBtn.disabled = true;
+            // flushNow'un bekleyen 400 ms'lik timer'i stop sonrasi butonu
+            // yeniden acmasin diye iptal edilir (M20).
+            clearTimeout(_flushBtnTimer);
+            _flushBtnTimer = null;
             if (statusText) updateStatus('inactive', statusText);
             else if (typeof updateCockpitStatus === 'function') updateCockpitStatus();
             if (alertOpts && (wasActive || alertOpts.always)) {
@@ -4017,11 +4065,15 @@
                 // tamamlanmış cümle sessizce düşebilirdi.
                 await fetch('/api/flush', { method: 'POST' }).catch(() => null);
                 const drainDeadline = Date.now() + 10000;
+                let drained = false;
                 await new Promise(resolve => setTimeout(resolve, 180));
                 while (Date.now() < drainDeadline) {
                     const stats = await fetch('/api/stats').then(r => r.json()).catch(() => null);
                     if (stats && !stats.pipeline?.asr_active
-                            && Number(stats.performance?.audio_queue_size || 0) === 0) break;
+                            && Number(stats.performance?.audio_queue_size || 0) === 0) {
+                        drained = true;
+                        break;
+                    }
                     await new Promise(resolve => setTimeout(resolve, 120));
                 }
                 const response = await fetch('/api/stop', {
@@ -4035,8 +4087,21 @@
                     // gelirse de durum tek noktadan normalize edilir.
                     endCaptureSession('Durduruldu',
                         {text: 'Ses yakalama durduruldu', type: 'info'});
+                    // 10 sn'yi asan birikimde kuyruktaki son segment islenemeden
+                    // duser; kayip sessiz kalmasin (A-1 artigi).
+                    if (!drained) {
+                        showAlert('⚠️ Son konuşma işlenemeden durduruldu (kuyruk doluydu)', 'warning');
+                    }
                 } else {
                     showAlert(data.error || 'Ses yakalama durdurulamadı', 'error');
+                    // Basarisiz stop sonrasi kilitli kalma: iki butonu da acik
+                    // birak ki kullanici stop'u yeniden deneyebilsin veya
+                    // dogrudan yeniden baslatabilsin (backend zaten calisiyorsa
+                    // transient-busy retry yolunu kullanir).
+                    const startBtnEl = document.getElementById('startBtn');
+                    if (startBtnEl) startBtnEl.disabled = false;
+                    const stopBtnEl = document.getElementById('stopBtn');
+                    if (stopBtnEl) stopBtnEl.disabled = false;
                 }
             } catch (error) {
                 showAlert(`Hata: ${error.message}`, 'error');
@@ -4062,9 +4127,12 @@
             } catch (error) {
                 showAlert(`Hata: ${error.message}`, 'error');
             } finally {
-                // Yakalama hâlâ açıksa butonu kısa süre sonra tekrar aktif et
+                // Yakalama hâlâ açıksa butonu kısa süre sonra tekrar aktif et.
+                // Timer kimligi tutulur; stop/clear sirasinda iptal edilir.
                 if (btn && isCapturing && !isPaused) {
-                    setTimeout(() => {
+                    clearTimeout(_flushBtnTimer);
+                    _flushBtnTimer = setTimeout(() => {
+                        _flushBtnTimer = null;
                         btn.disabled = !isCapturing || isPaused;
                     }, 400);
                 }
@@ -4426,7 +4494,9 @@
             </div>
             <div id="ai-result-${data.id}" style="display: none;"></div>
             `;
-            item.innerHTML += aiButtonHTML;
+            // innerHTML += yerine: alt-agaci her seferinde bastan ayristirip
+            // mevcut dugumlari (dinleyiciler dahil) yok etmez.
+            item.insertAdjacentHTML('beforeend', aiButtonHTML);
 
             // NOT: burada AYRICA bir OpenAI cevirisi TETIKLENMEZ. Backend zaten
             // ayni transkript icin _translate_async ile ceviriyor ve sonucu
