@@ -59,11 +59,14 @@ def _by_name(events, name):
 
 class _FakeStream:
     """read(): gate set olana dek bekler, sonra sessiz kare dondurur;
-    fail_reads=True ise her okuma OSError verir (cihaz koptu)."""
+    fail_reads=True ise her okuma OSError verir (cihaz koptu);
+    fail_first=N ise ilk N okuma OSError verir, sonrakiler sessiz kare
+    dondurur (gecici kopma + geri takilma)."""
 
-    def __init__(self, fail_reads=False, read_gate=None):
+    def __init__(self, fail_reads=False, read_gate=None, fail_first=0):
         self.fail_reads = fail_reads
         self.read_gate = read_gate
+        self.fail_first = fail_first
         self.reads = 0
         self.closed = False
 
@@ -71,7 +74,7 @@ class _FakeStream:
         self.reads += 1
         if self.read_gate is not None:
             self.read_gate.wait(10)
-        if self.fail_reads:
+        if self.fail_reads or self.reads <= self.fail_first:
             raise OSError('device lost')
         return b'\x00' * (n * 2)
 
@@ -83,14 +86,18 @@ class _FakeStream:
 
 
 def _fake_host(open_raises=None, open_gate=None, open_entered=None,
-               stream=None):
-    """_resolve_capture_device'in bekledigi arayuzu karsilayan sahte host."""
+               stream=None, bad_index=None):
+    """_resolve_capture_device'in bekledigi arayuzu karsilayan sahte host.
+    bad_index verilirse o cihaz indeksi icin get_device_info_by_index
+    OSError firlatir (oturumlar arasi cihaz kopmasi: kayitli id bayat)."""
 
     class _Host:
         def get_host_api_info_by_type(self, _t):
             return {'defaultOutputDevice': 0}
 
         def get_device_info_by_index(self, i):
+            if bad_index is not None and i == bad_index:
+                raise OSError('aygit artik yok')
             return {'index': i, 'maxInputChannels': 1,
                     'defaultSampleRate': 16000, 'name': 'sahte-cihaz',
                     'isLoopbackDevice': True}
@@ -352,6 +359,57 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         self.assertEqual(stopped[-1].get('reason'), 'error')
         self.assertTrue(_by_name(events, 'error'),
                         'kullaniciya hata emit edilmedi')
+
+    # ── 4b) gecici cihaz hatasi kurtarilabilir: birkac okuma hatasindan sonra
+    #        cihaz geri gelirse yakalama durmamali (cihaz kopma/takilma
+    #        dengesizligi, or. Bluetooth yeniden baglanmasi) ───────────────
+    def test_transient_read_errors_recover_without_stop(self):
+        stream = _FakeStream(fail_first=5)
+        host = _fake_host(stream=stream)
+        events, emit_patch = _collect_emits()
+        with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
+            r = self.client.post('/api/start', json={'device_id': 0})
+            self.assertTrue(r.get_json()['success'],
+                            f'/api/start reddetti: {r.get_json()}')
+            # 5 hata sonrasi kurtarma: okuma dongusu devam etmeli.
+            self.assertTrue(_wait_for(lambda: stream.reads > 15, timeout=5),
+                            'hata sayaci sifirlanmadi; okuma durdu')
+            self.assertTrue(self.t.is_running,
+                            'gecici hata yakalamayi durdurdu')
+            self.assertEqual(_by_name(events, 'capture_stopped'), [],
+                             'kurtarilabilir hatada capture_stopped emit edildi')
+            # Ilk hatada 'disconnected' sinyali emit edildi; kurtarma sonrasi
+            # gercek analizin yerini almasi gerekir (sessiz kare -> no_signal).
+            self.assertTrue(_wait_for(
+                lambda: (self.t._signal_snapshot or {}).get('status')
+                        == 'no_signal', timeout=5),
+                'kurtarma sonrasi disconnected sinyali yenilenmedi')
+            self.client.post('/api/stop')
+        self.assertFalse(self.t.is_running)
+        stopped = _by_name(events, 'capture_stopped')
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[-1].get('reason'), 'stopped',
+                         'kurtarma sonrasi kapanis error sebebiyle kayitlandi')
+
+    # ── 4c) oturumlar arasi kopma: secili cihaz yeniden takilmadan once
+    #        kayitli device_id bayat kalirsa varsayilan loopback'e dusulmeli ──
+    def test_stale_device_id_falls_back_to_default_loopback(self):
+        t = self.t
+        host = _fake_host(bad_index=7)
+        idx, info = t._resolve_capture_device(host, 7)
+        self.assertEqual(idx, 0,
+                         'bayat cihaz indeksi varsayilana dusmedi')
+        self.assertTrue(info.get('isLoopbackDevice'))
+        # Uctan uca: ayni bayat id ile /api/start basarili acilabilmeli.
+        stream = _FakeStream()
+        host2 = _fake_host(bad_index=7, stream=stream)
+        with patch.object(b.pyaudio, 'PyAudio', return_value=host2):
+            r = self.client.post('/api/start', json={'device_id': 7})
+            self.assertTrue(r.get_json()['success'],
+                            f'bayat device_id ile start basarisiz: {r.get_json()}')
+            self.assertTrue(_wait_for(lambda: stream.reads > 3, timeout=5))
+            self.client.post('/api/stop')
+        self.assertFalse(self.t.is_running)
 
     # ── 5) p.open icinde beklerken kullanici Stop ─────────────────────────
     def test_stop_during_device_open_returns_error_not_success(self):
