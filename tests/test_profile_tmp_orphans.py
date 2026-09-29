@@ -11,6 +11,7 @@ bu yuzden supurme kapsami yalnizca profil tmp'leridir.
 import json
 import os
 import sys
+import time
 
 import pytest
 
@@ -36,9 +37,11 @@ class TestOrphanTmpSweep:
     def test_startup_sweeps_orphan_profile_tmps(self, profile_dir):
         """Crash artigi .speaker_profiles.json.<tid>.tmp kurulusda silinir."""
         orphans = []
+        old = time.time() - 3600  # crash artigi: yas esiginin uzerinde
         for tid in (11111, 22222, 33333):
             p = profile_dir / f'.speaker_profiles.json.{tid}.tmp'
             p.write_text('{"names": ', encoding='utf-8')  # yarim kalmis yazim
+            os.utime(p, (old, old))
             orphans.append(p)
         _new_diarizer()
         for p in orphans:
@@ -67,6 +70,8 @@ class TestOrphanTmpSweep:
             json.dumps({'names': {'SPEAKER_00': 'Test'}}), encoding='utf-8')
         orphan = profile_dir / '.speaker_profiles.json.42.tmp'
         orphan.write_text('{"names": ', encoding='utf-8')
+        old = time.time() - 3600
+        os.utime(orphan, (old, old))
         _new_diarizer()
         assert profile.exists()
         assert json.loads(profile.read_text(encoding='utf-8'))['names'] == \
@@ -79,9 +84,27 @@ class TestOrphanTmpSweep:
         d.save_profiles()
         stale = profile_dir / '.speaker_profiles.json.55555.tmp'
         stale.write_text('{"names": ', encoding='utf-8')
+        old = time.time() - 3600
+        os.utime(stale, (old, old))
         d2 = _new_diarizer()
         assert d2.speaker_names == {'SPEAKER_00': 'K1'}
         assert not stale.exists()
+
+    def test_fresh_tmp_not_swept(self, profile_dir):
+        """Taze tmp = muhtemelen eszamanli surecin canli save'i; dokunulmaz."""
+        live = profile_dir / '.speaker_profiles.json.99999.tmp'
+        live.write_text('{"names": ', encoding='utf-8')  # simdi yaziliyor
+        _new_diarizer()
+        assert live.exists(), 'canli surecin taze tmp\'si yanlislikla silindi'
+
+    def test_non_numeric_tmp_not_swept(self, profile_dir):
+        """'.backup.tmp' gibi sayisal olmayan uzantili dosyalar korunur."""
+        backup = profile_dir / '.speaker_profiles.json.backup.tmp'
+        backup.write_text('{"names": {"X": "yedek"}}', encoding='utf-8')
+        old = time.time() - 3600
+        os.utime(backup, (old, old))  # eski de olsa desen disi
+        _new_diarizer()
+        assert backup.exists(), 'sayisal-olmayan tmp yanlislikla silindi'
 
 
 class TestPttNoTempFiles:

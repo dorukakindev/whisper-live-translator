@@ -2208,20 +2208,37 @@ class SpeakerDiarizer:
         self._sweep_orphan_profile_tmps()
         self.load_profiles()
 
+    # Eszamanli ikinci bir surecin devam eden save'inin tmp'si 'yetim' sanilip
+    # silinmesin diye yalnizca bu yastan eski dosyalar supurulur. Gercek bir
+    # save milisaniyeler icinde os.replace'e ulasir; dakikalarca asili kalan
+    # tmp ancak crash artigi olabilir.
+    _ORPHAN_TMP_MIN_AGE_S = 60.0
+
     def _sweep_orphan_profile_tmps(self):
-        """Onceki calismadan kalan .{profil-adi}.{tid}.tmp artiklarini sil."""
+        """Onceki calismadan kalan .{profil-adi}.{tid}.tmp artiklarini sil.
+
+        Desen yalnizca sayisal thread kimligi tasiyan adlari yakalar —
+        '.speaker_profiles.json.backup.tmp' gibi sayisal olmayan uzantili
+        kullanici/yardimci dosyalara dokunulmaz.
+        """
         profile_dir = os.path.dirname(os.path.abspath(self.profile_file))
-        prefix = f".{os.path.basename(self.profile_file)}."
+        pattern = re.compile(
+            r'^\.{}\.\d+\.tmp$'.format(re.escape(os.path.basename(self.profile_file))))
+        cutoff = time.time() - self._ORPHAN_TMP_MIN_AGE_S
         try:
             names = os.listdir(profile_dir)
         except OSError:
             return
         for name in names:
-            if name.startswith(prefix) and name.endswith('.tmp'):
-                try:
-                    os.remove(os.path.join(profile_dir, name))
-                except OSError:
-                    pass
+            if not pattern.match(name):
+                continue
+            path = os.path.join(profile_dir, name)
+            try:
+                if os.path.getmtime(path) > cutoff:
+                    continue  # taze = muhtemelen canli bir save, dokunma
+                os.remove(path)
+            except OSError:
+                pass
         
     def setup_pyannote(self, hf_token):
         with self._setup_lock:
