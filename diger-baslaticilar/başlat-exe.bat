@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 REM Whisper Pro - Portable Executable Başlatıcı
 REM Bu dosya dist klasöründeki hazır .exe dosyasını çalıştırır
 

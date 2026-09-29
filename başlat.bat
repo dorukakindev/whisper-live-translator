@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 REM Whisper Pro - Başlatma Dosyası
 REM Bu dosya Whisper Pro uygulamasını başlatır
 
