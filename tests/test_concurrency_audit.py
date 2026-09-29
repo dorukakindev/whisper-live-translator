@@ -13,6 +13,8 @@ import threading
 import unittest
 from collections import deque
 from types import SimpleNamespace
+import concurrent.futures
+import unittest.mock
 from unittest.mock import patch
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1061,7 +1063,111 @@ class GlossaryEdgeTests(unittest.TestCase):
         self.assertEqual(b.transcriber.get_glossary_snapshot(), [])
 
 
+class DiarizationBoundaryTests(unittest.TestCase):
+    """W10: konusmaci-tanima sinirlari — HF_TOKEN'siz davranis, lazy-load
+    hata yolu, diarize-slot sizintisi, reset-mid-identify korumasi."""
+
+    def _diarizer(self):
+        d = b.SpeakerDiarizer()
+        d.hf_token = None
+        d.enabled = False
+        d.is_ready = False
+        d.pipeline = None
+        return d
+
+    def test_enable_without_token_fails_loudly(self):
+        # UI'daki toggle + persistRuntimeSettings race'inde /api/hf_token'dan
+        # once gelebilir; success:True + ready:False toggle'i 'Acik' birakip
+        # backend'i kapali tutan sessiz sapma uretiyordu.
+        d = b.transcriber.diarizer
+        saved = (d.hf_token, d.enabled, d.is_ready)
+        try:
+            d.hf_token = None; d.enabled = False; d.is_ready = False
+            r = _client().post('/api/speaker_settings', json={'enabled': True})
+            body = r.get_json()
+            self.assertFalse(body['success'],
+                             'tokensiz enable success:True donmemeli — UI sapar')
+            self.assertFalse(body['ready'])
+            self.assertFalse(d.enabled)
+        finally:
+            d.hf_token, d.enabled, d.is_ready = saved
+
+    def test_ensure_ready_without_token_is_lazy_noop(self):
+        d = self._diarizer()
+        with patch.object(d, '_setup_pyannote_unlocked') as setup:
+            self.assertFalse(d.ensure_ready())
+            setup.assert_not_called()  # token yoksa indirmeyi bile denemez
+
+    def test_enable_with_stored_token_lazy_loads(self):
+        d = self._diarizer()
+        d.hf_token = 'hf_...'
+        with patch.object(
+                d, '_setup_pyannote_unlocked', return_value=True) as setup:
+            self.assertTrue(d.ensure_ready())
+            setup.assert_called_once_with('hf_...')
+
+    def test_identify_failure_releases_slot_via_finisher(self):
+        # identify_speaker firlatinca _finish_diarization her kosulda
+        # _diarize_slot'i iade etmeli; aksi halde diarization kalici susar.
+        t = b.WhisperWebTranscriber.__new__(b.WhisperWebTranscriber)
+        t._lifecycle_lock = threading.Lock()
+        t._session_id = 1
+        t._result_generation = 0
+        t._diarize_slot = threading.BoundedSemaphore(1)
+        t.transcriptions = []
+        t.diarizer = self._diarizer()
+        self.assertTrue(t._diarize_slot.acquire(blocking=False))
+        fut = concurrent.futures.Future()
+        fut.set_exception(RuntimeError('pipeline patladi'))
+        t._finish_diarization(fut, transcription_id=9,
+                              session_id=1, result_generation=0)
+        self.assertTrue(t._diarize_slot.acquire(blocking=False),
+                        'hata sonrasi diarize slot iade edilmedi')
+        t._diarize_slot.release()
+
+    def test_reset_during_identify_drops_stale_result(self):
+        # Pipeline donmeden once reset(): _profile_generation guard'i bayat
+        # sonucu dusurmeli — yeni oturumda eski SPEAKER_xx etiketi yazilmaz.
+        d = self._diarizer()
+        d.enabled = True
+        d.is_ready = True
+
+        class _Ann:
+            def itertracks(self, yield_label=False):
+                yield (SimpleNamespace(duration=1.0), None, 'SPEAKER_00')
+
+        def _pipeline(payload):
+            d.reset()  # cagri sirasinda sifirla: generation bump
+            return _Ann()
+
+        d.pipeline = _pipeline
+        speaker_id, name = d.identify_speaker(
+            np.zeros(16000, dtype=np.int16))
+        self.assertIsNone(speaker_id)
+        self.assertIsNone(name)
+        self.assertEqual(d.speaker_names, {})
+
+    def test_hf_token_clear_removes_state_and_file_secret(self):
+        d = b.transcriber.diarizer
+        saved = (d.hf_token, d.enabled, d.is_ready, d.pipeline)
+        try:
+            d.hf_token = 'hf_x'; d.enabled = True
+            d.is_ready = True; d.pipeline = object()
+            r = _client().post('/api/hf_token', json={'token': ''})
+            self.assertTrue(r.get_json().get('cleared'))
+            self.assertIsNone(d.hf_token)
+            self.assertFalse(d.enabled)
+            self.assertFalse(d.is_ready)
+            self.assertIsNone(d.pipeline)
+            # Profil dosyasi artik token alani tasimamali
+            with open(d.profile_file, encoding='utf-8') as f:
+                self.assertNotIn('hf_token', json.load(f))
+        finally:
+            d.hf_token, d.enabled, d.is_ready, d.pipeline = saved
+
+
 if __name__ == '__main__':
+
 
 
     unittest.main(verbosity=2)
