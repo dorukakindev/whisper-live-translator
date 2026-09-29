@@ -133,7 +133,10 @@
         // devasa JS'ini KASITLI OLARAK tekrar etmez; yalnız son transkript +
         // çeviri + AI okunuş önerisini gösteren minimal, salt-okunura yakın bir
         // görünümdür. Tam ayarlar/favoriler/geçmiş için ana pencere gerekir.
-        const APP_TOKEN = {{ app_token|tojson }};
+        // Electron preload (contextBridge) tokeni enjekte eder; standalone
+        // `python buyedektir.py` calistirmasinda template gonderir.
+        const APP_TOKEN = {{ app_token|tojson }}
+            || (window.electronAPI && window.electronAPI.appToken) || '';
         const nativeFetch = window.fetch.bind(window);
         window.fetch = (input, init = {}) => {
             const headers = new Headers(init.headers || {});

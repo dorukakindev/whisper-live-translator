@@ -644,6 +644,25 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
             self.assertNotIn(forbidden, body.lower(),
                              f'healthz gizli alan sizdiriyor: {forbidden}')
 
+    # ── P8d) Electron yonetiminde sayfalar token gommez ──────────────────
+    # WHISPER_BACKEND_NONCE yalniz Electron spawn'inda var; o modda / ve
+    # /overlay APP_TOKEN'i HTML'e yazmamali — ayni makinedeki herhangi bir
+    # surec sayfayi cekip tokeni okuyamaz (preload enjekte eder).
+    def test_pages_do_not_embed_token_under_electron(self):
+        c = b.app.test_client()
+        with patch.object(b, 'BACKEND_NONCE', 'nonce-electron'):
+            for path in ('/', '/overlay'):
+                body = c.get(path).get_data(as_text=True)
+                self.assertNotIn(b.APP_TOKEN, body,
+                                 f'{path} Electron modunda token gomdu')
+                self.assertIn('electronAPI', body,
+                              f'{path} preload fallback baglantisi yok')
+        # Standalone (`python buyedektir.py`) akisi korunur: token govdede.
+        with patch.object(b, 'BACKEND_NONCE', ''):
+            body = c.get('/').get_data(as_text=True)
+            self.assertIn(b.APP_TOKEN, body,
+                          'standalone modda token sayfada bulunamadi')
+
     # ── P9a) stream.read() sonsuza bloke -> watchdog oturumu stalled ilan
     #         eder, is_running kapanir, UI'ya tek capture_stopped gider ────
     def test_blocked_read_watchdog_marks_stalled(self):

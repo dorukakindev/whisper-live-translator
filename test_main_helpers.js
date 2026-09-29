@@ -64,4 +64,31 @@ for (const name of ['will-navigate', 'will-redirect']) {
     }
 }
 assert.deepStrictEqual(popup({ url: 'http://localhost:5000/' }), { action: 'deny' });
+
+// ── preload.js: APP_TOKEN argv'den contextBridge'e tasinir ─────────────────
+// Electron yonetiminde backend HTML'e token gommedigi icin sayfanin tek
+// token kaynagi preload'un expose ettigi electronAPI.appToken'dir.
+const vm = require('vm');
+const fs = require('fs');
+const preloadSrc = fs.readFileSync(path.join(appDir, 'preload.js'), 'utf8');
+function runPreload(argv) {
+    const exposed = {};
+    const ctx = {
+        require: () => ({
+            contextBridge: { exposeInMainWorld: (name, obj) => { exposed[name] = obj; } },
+            ipcRenderer: { invoke() {}, on() {}, removeListener() {} },
+        }),
+        process: { argv, env: {} },
+        console,
+    };
+    vm.createContext(ctx);
+    vm.runInContext(preloadSrc, ctx);
+    return exposed.electronAPI || {};
+}
+assert.strictEqual(
+    runPreload(['electron', 'preload', '--whisper-app-token=tok-xyz']).appToken,
+    'tok-xyz', 'preload argv tokenini electronAPI.appToken olarak acamadi');
+assert.strictEqual(
+    runPreload(['electron', 'preload']).appToken,
+    '', 'argv tokensizken appToken bos olmali');
 console.log('main_helpers testleri gecti');
