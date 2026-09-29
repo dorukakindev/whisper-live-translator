@@ -256,7 +256,10 @@ function createWindow() {
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
-            preload: path.join(__dirname, 'preload.js')
+            preload: path.join(__dirname, 'preload.js'),
+            // Token renderer argv'siyle preload'a tasinir; backend HTML'e
+            // gomdugu icin `curl localhost:PORT/` ile calinamaz (bkz. _page_token).
+            additionalArguments: [`--whisper-app-token=${APP_TOKEN}`]
         },
         icon: path.join(__dirname, 'assets', 'icon.ico'),
         show: false
@@ -377,7 +380,8 @@ function createOverlayWindow() {
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
-            preload: path.join(__dirname, 'preload.js')
+            preload: path.join(__dirname, 'preload.js'),
+            additionalArguments: [`--whisper-app-token=${APP_TOKEN}`]
         }
     });
     overlayLocked = false;

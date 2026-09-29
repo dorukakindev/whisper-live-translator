@@ -5006,10 +5006,19 @@ def _shutdown_executors():
     _mic_executor.shutdown(wait=False)
 atexit.register(_shutdown_executors)
 
+def _page_token():
+    """HTML'e gomulen token. Electron ile spawn edildiysek (WHISPER_BACKEND_NONCE
+    env'i yalniz main.js veriyor) sayfaya token YAZILMAZ: preload.js argv'den
+    tokeni window.electronAPI.appToken olarak enjekte eder. Boylece ayni
+    makinedeki herhangi bir surec `curl localhost:5000/` cekip sayfadan
+    tokeni okuyamaz; standalone gelistirme (`python buyedektir.py`) icinse
+    eski davranis (token govdede) korunur."""
+    return '' if BACKEND_NONCE else APP_TOKEN
+
 @app.route('/')
 def index():
     """Ana sayfa"""
-    return render_template('index.html', app_token=APP_TOKEN)
+    return render_template('index.html', app_token=_page_token())
 
 @app.route('/overlay')
 def overlay():
@@ -5017,7 +5026,7 @@ def overlay():
     Electron main.js'te AYRI bir BrowserWindow bu route'u yukler; ana
     index.html'in tum ayar/favori/gecmis JS'ini TEKRAR ETMEZ — yalniz son
     transkript+ceviri+AI okunus onerisini gosteren minimal bir gorunum."""
-    return render_template('overlay.html', app_token=APP_TOKEN)
+    return render_template('overlay.html', app_token=_page_token())
 
 @app.route('/api/check_models', methods=['GET'])
 def check_models():
