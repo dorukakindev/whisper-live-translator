@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 14:45 — W11: watchdog stall pending-çeviri süpürmesi](docs/devir/2026-09-29-1445.md).
+Güncel devir notu: [2026-09-29 15:05 — W12: okunuş combining-dot merkezi temizlik](docs/devir/2026-09-29-1505.md).
+
+Önceki devir notu: [2026-09-29 14:45 — W11: watchdog stall pending-çeviri süpürmesi](docs/devir/2026-09-29-1445.md).
 
 Önceki devir notu: [2026-09-29 14:25 — W10: diarization sınırları (speaker_settings sapma fix)](docs/devir/2026-09-29-1425.md).
 
