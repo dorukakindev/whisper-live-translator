@@ -13,7 +13,10 @@ if exist ".venv\Scripts\python.exe" (
 ) else (
     echo UYARI: .venv bulunamadi, PATH'teki python kullaniliyor.
     echo Eksik modul hatasi alirsaniz: .venv\Scripts\python.exe -m pip install -r requirements.txt
-    where python >nul 2>nul
+    REM 'where python' Windows App Execution Alias stub'unu da bulur; stub
+    REM calistirildiginda Microsoft Store acar ve Python baslamaz. Gercek
+    REM calisabilirligi 'python --version' ile dogrula, yoksa py'ye dus.
+    python --version >nul 2>nul
     if not errorlevel 1 (
         python buyedektir.py
     ) else (

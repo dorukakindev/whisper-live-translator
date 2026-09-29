@@ -129,14 +129,21 @@ function updateOwnMicButton() {
     setCockpitValue('ownReplyStatus', altPttHeld ? 'Türkçe konuş. Bitir ve çevir düğmesine bas.' : 'Ses işleniyor; sonuç konuşma akışında da görünür.');
 }
 
-function showOwnMicResult(data) {
+function showOwnMicResult(data, restore = false) {
     if (data?.recording_id !== altPttRecordingId || _ownMicGeneration === null) return;
     if (!data?.success) {
         setCockpitValue('ownReplyStatus', data?.error || 'Ses işlenemedi. Tekrar dene.');
         return;
     }
     setCockpitValue('ownReplyStatus', 'Sesin çevrildi. Konuşma akışından okuma modunu açabilirsin.');
-    if (!data.romanized || !data.translation || _ownMicGeneration !== _replyGeneration) return;
+    if (!data.romanized || !data.translation) return;
+    if (_ownMicGeneration !== _replyGeneration) {
+        // Soket kopmasi reply panelini 'yeniden kuruluyor' diye sifirlar ve
+        // nesli arttirir; kaydin sahipligi hala bu sayfada oldugundan hydrate
+        // yolu guncel nesli sahiplenir. Canli emit'te bayat nesil hala reddedilir.
+        if (!restore) return;
+        _ownMicGeneration = _replyGeneration;
+    }
     const lang = String(data.target_lang || '').toLowerCase();
     if (lang !== document.getElementById('aiTargetLang').value) return;
     _ownMicGeneration = null;

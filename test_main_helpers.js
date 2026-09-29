@@ -76,7 +76,8 @@ function runPreload(argv) {
     const ctx = {
         require: () => ({
             contextBridge: { exposeInMainWorld: (name, obj) => { exposed[name] = obj; } },
-            ipcRenderer: { invoke() {}, on() {}, removeListener() {} },
+            ipcRenderer: { invoke() {}, on() {}, removeListener() {},
+            sendSync(channel) { sentChannels.push(channel); return 'tok-xyz'; } },
         }),
         process: { argv, env: {} },
         console,
@@ -85,10 +86,11 @@ function runPreload(argv) {
     vm.runInContext(preloadSrc, ctx);
     return exposed.electronAPI || {};
 }
-assert.strictEqual(
-    runPreload(['electron', 'preload', '--whisper-app-token=tok-xyz']).appToken,
-    'tok-xyz', 'preload argv tokenini electronAPI.appToken olarak acamadi');
+// Token senkron IPC ile gelir; argv artik tasinmaz (cmdline sizintisi).
+const sentChannels = [];
 assert.strictEqual(
     runPreload(['electron', 'preload']).appToken,
-    '', 'argv tokensizken appToken bos olmali');
+    'tok-xyz', 'preload IPC tokenini electronAPI.appToken olarak acamadi');
+assert.deepStrictEqual(sentChannels, ['get-app-token'],
+    'preload get-app-token kanalini sormali');
 console.log('main_helpers testleri gecti');

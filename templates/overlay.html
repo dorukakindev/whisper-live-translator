@@ -252,9 +252,14 @@
             lastTranscriptId = data.id;
             lastTranscriptText = data.text || '';
             lastTranscriptRevision = data.revision || 0;
+            // Bekleme etiketi yalniz backend'in bir ceviri durumu izledigi
+            // kayitlarda gosterilir; ceviri kapaliyken (status alani yok)
+            // sonsuza dek 'bekleniyor' kalan yapay bir etiket basilmaz.
             const translationHtml = data.translation
                 ? `<div class="translation-text">${escapeHtml(data.translation)}</div>`
-                : '<div class="translation-text translation-pending" role="status">Çeviri bekleniyor…</div>';
+                : (data.translation_status
+                    ? '<div class="translation-text translation-pending" role="status">Çeviri bekleniyor…</div>'
+                    : '');
             renderBody(`
                 <div class="transcript-text">${escapeHtml(lastTranscriptText)}</div>
                 ${translationHtml}

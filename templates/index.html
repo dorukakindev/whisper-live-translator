@@ -2653,6 +2653,12 @@
         let transcriptionTexts = {};  // Transcription metinlerini sakla
         const seenTranscriptionIds = new Set();
         let prunedTranscriptionId = -1;
+        // /api/clear aninda atanmis en yuksek id. Clear oncesi baslamis mic/PTT
+        // veya kuyrukta bekleyen bir kayit sonucu, soket sirasizligiyla clear'dan
+        // SONRA ulasirsa listeyi yeniden doldurmasin diye bu esigin altindaki
+        // id'ler her ekleme yolunda dusurulur. Backend restart'inda -1'e doner
+        // (yeni backend'in id'leri yeniden 1'den baslar; eski esik uygulanamaz).
+        let _clearedThroughId = -1;
         function mergeUniqueAnswerOptions(existing, incoming) {
             const merged = [];
             const seen = new Set();
@@ -3696,6 +3702,15 @@
             });
 
             // PTT ve hydration ayni kimlik/budama sozlesmesini kullanir.
+            socket.on('transcriptions_cleared', (data) => {
+                // Baska sekmenin/istemcinin clear'i: atanmis en yuksek id'ye
+                // kadar olan sonuclar bu sayfada da dusurulur.
+                if (!data) return;
+                if (data.instance_id && _backendInstanceId
+                        && data.instance_id !== _backendInstanceId) return;
+                _clearedThroughId = Math.max(_clearedThroughId, Number(data.cleared_through) || 0);
+            });
+
             socket.on('ptt_mic_result', data => {
                 // ptt_mic_result tum istemcilere yayilir: sonucu yalniz BU sayfanin
                 // baslattigi ve terminal sonuc bekleyen kayitlar (ownMicPendingIds)
@@ -3763,6 +3778,7 @@
                 transcriptionTexts = {};
                 seenTranscriptionIds.clear();
                 prunedTranscriptionId = -1;
+                _clearedThroughId = -1;
                 window._transcriptRevisions = {};
                 ownMicPendingIds.clear();  // eski backend'in kayitlari artik sonuc uretemez
                 resetSpeakerSummary();
@@ -4245,6 +4261,15 @@
                     // Backend arama/export icin 1000 kaydi tutabilir; DOM'a hepsini
                     // sirayla ekleyip her adimda budamak acilista O(n²) kasma
                     // yaratiyordu. Yalniz gorunebilir son dilimi render et.
+                    // Gorunur dilimin disindaki bekleyen mic kayitlari da
+                    // terminaldurumda olabilir: sadece son ~100 kayit DOM'a
+                    // girer, bu yuzden sahiplik kapanisi TAM liste uzerinde
+                    // ayrica taranir (aksi halde pending sonsuza dek takilir).
+                    for (const record of records) {
+                        if (record.recording_id && ownMicPendingIds.delete(record.recording_id)) {
+                            showOwnMicResult(record, true);
+                        }
+                    }
                     const visibleRecords = records.slice(-MAX_DOM_ITEMS);
                     for (const record of visibleRecords) {
                         if (generation !== _hydrationGeneration) return;
@@ -4272,11 +4297,11 @@
                 // kapat ve mic cevap panelini canli sonuc gibi geri kur.
                 if (restoring && data.recording_id
                         && ownMicPendingIds.delete(data.recording_id)) {
-                    showOwnMicResult(data);
+                    showOwnMicResult(data, true);
                 }
                 if (!restoring) clearPartialPreview();  // canli onizleme varsa PTT sonucunun ustunde kalmasin
 
-                if (Number(data.id) <= prunedTranscriptionId) return;
+                if (Number(data.id) <= prunedTranscriptionId || Number(data.id) <= _clearedThroughId) return;
                 const idKey = String(data.id);
                 if (seenTranscriptionIds.has(idKey)) return;
                 seenTranscriptionIds.add(idKey);
@@ -4336,6 +4361,7 @@
             }
             const list = document.getElementById('transcriptionList');
             const idKey = String(data.id);
+            if (Number(data.id) <= _clearedThroughId) return;
             if (seenTranscriptionIds.has(idKey)) {
                 if (data.translation || data.translation_status) {
                     const existing = Array.from(

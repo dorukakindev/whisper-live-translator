@@ -149,7 +149,10 @@ function main() {
         // sonrasi Turkce karakter kalmadiysa gorunur metin Ingilizce'dir
         // (or. 'Model · ${name}' -> 'Model · 1').
         if (!TR.test(probe)) { covered.push(s); continue; }
-        if (t(probe) !== probe) { covered.push(s); continue; }
+        // Kismi ceviri kapsamaz: sonuc hala Turkce iceriyorsa EN modda
+        // gorunur metin Turkce kalir; 'cevrildi' saymak leak'i maskeler.
+        const tr = t(probe);
+        if (tr !== probe && !TR.test(tr)) { covered.push(s); continue; }
         if (isCodeFragment(s)) { logs.push(s); continue; }
         if (isLogPrefix(s)) { logs.push(s); continue; }
         if (allowlist.has(s)) { known.push(s); continue; }

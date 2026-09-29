@@ -47,7 +47,7 @@ import time
 import json
 import requests
 from datetime import datetime
-from collections import deque, Counter
+from collections import deque, Counter, OrderedDict
 import re
 import unicodedata
 from functools import lru_cache
@@ -2670,7 +2670,11 @@ class WhisperWebTranscriber:
         # et. Bayrak KAYNAK BASINA tutulur ('renderer' hold ile 'global' toggle
         # bagimsizdir): bir kaynagin birakmasi diger kaynagin oturumunu
         # dusuremez; ptt_active = herhangi bir kaynak acik.
-        self._ptt_active_sources = set()
+        # OrderedDict: rastgele kaynak dizileri kumesi sinirsiz sisiremesin;
+        # kapasite asilinca en eski kaynak (FIFO) dusurulur. Gercekci akista
+        # en fazla ~2 kaynak olur (renderer + global).
+        self._ptt_active_sources = OrderedDict()
+        self.PTT_MAX_SOURCES = 16
         self._ptt_sequences = {}
         self._ptt_retired_clients = {}
         # Yakalama modu: 'system' = karsi tarafi dinle (sistem sesi, varsayilan),
@@ -2990,7 +2994,7 @@ class WhisperWebTranscriber:
         # Dogrudan bayrak yazan eski cagiricilar (oturum kapanisi, testler):
         # True = sentetik bir kaynak ac; False = tum kaynaklari kapat.
         if value:
-            self._ptt_active_sources.add('__direct__')
+            self._ptt_active_sources['__direct__'] = None
         else:
             self._ptt_active_sources.clear()
 
@@ -3847,9 +3851,13 @@ class WhisperWebTranscriber:
             for record in self.transcriptions:
                 if record.get('translation_status') in ('pending', 'translating'):
                     record['translation_status'] = 'skipped'
-                    socketio.emit('transcription_translation_status', {
-                        'id': record['id'], 'status': 'skipped',
-                        'revision': record.get('revision', 0)})
+                    try:
+                        socketio.emit('transcription_translation_status', {
+                            'id': record['id'], 'status': 'skipped',
+                            'revision': record.get('revision', 0)})
+                    except Exception:
+                        # Tek emit hatasi stop akisini yarida birakmaz.
+                        logger.debug('stop supurme emit hatasi atlandi')
             capture_thread = self.capture_thread
             transcribe_thread = self.transcribe_thread
 
@@ -3905,10 +3913,19 @@ class WhisperWebTranscriber:
                 # sonuclar yine de 'done' yazabilir (teslim edilmis sayilir).
                 for record in self.transcriptions:
                     if record.get('translation_status') in ('pending', 'translating'):
+                        # Kullanici duzeltmesi cevirisi yakalamadan bagimsiz
+                        # isler; cihaz arizasi onu 'skipped' diye isaretleyemez.
+                        if record.get('correction_translating'):
+                            continue
                         record['translation_status'] = 'skipped'
-                        socketio.emit('transcription_translation_status', {
-                            'id': record['id'], 'status': 'skipped',
-                            'revision': record.get('revision', 0)})
+                        try:
+                            socketio.emit('transcription_translation_status', {
+                                'id': record['id'], 'status': 'skipped',
+                                'revision': record.get('revision', 0)})
+                        except Exception:
+                            # Tek bir emit hatasi watchdog'un capture_stopped
+                            # yayinini atlatmamali; istemci zaten kopmus olabilir.
+                            logger.debug('stalled supurme emit hatasi atlandi')
             _record_health_error('capture_stalled')
             logger.error(
                 f"Ses cihazi {self.CAPTURE_STALL_S} saniyedir okuma dondurmedi; "
@@ -4877,7 +4894,15 @@ class WhisperWebTranscriber:
                 if record.get('id') == transcription_id:
                     if record.get('revision', 0) != transcript_revision:
                         return
+                    # Terminal durum geriye cevrilemez: watchdog 'skipped'
+                    # yazdiktan sonra sira gelen eski worker 'translating'e
+                    # dondurup kaydi guncel olmayan durumda birakmaz.
+                    if (status == 'translating'
+                            and record.get('translation_status') in ('skipped', 'done', 'failed')):
+                        return
                     record['translation_status'] = status
+                    if status in ('done', 'failed', 'skipped'):
+                        record.pop('correction_translating', None)
                     socketio.emit('transcription_translation_status', {
                         'id': transcription_id, 'status': status, 'revision': transcript_revision})
                     return
@@ -5374,9 +5399,11 @@ def push_to_talk():
         # timeout) hicbir zaman dusurulmez. Bayrak kaynak basina tutulur:
         # bir kaynagin birakmasi digerini (orn. global toggle) dusuremez.
         if active:
-            transcriber._ptt_active_sources.add(source)
+            transcriber._ptt_active_sources[source] = None
+            while len(transcriber._ptt_active_sources) > transcriber.PTT_MAX_SOURCES:
+                transcriber._ptt_active_sources.popitem(last=False)
         else:
-            transcriber._ptt_active_sources.discard(source)
+            transcriber._ptt_active_sources.pop(source, None)
         return jsonify({'success': True, 'ptt': transcriber.ptt_active})
 
 
@@ -5902,7 +5929,8 @@ def correct_transcription(transcript_id):
         except Exception:
             _record_health_error('correction_prepare_failed')
             return jsonify({'success': False, 'error': 'Çeviri hazırlanamadı. Metin değiştirilmedi; yeniden deneyin.'}), 503
-        record.update(text=text, revision=revision + 1, corrected=True, translation_status='pending')
+        record.update(text=text, revision=revision + 1, corrected=True,
+                      translation_status='pending', correction_translating=True)
         record.pop('translation', None)
         record.pop('romanized', None)
         for turn in transcriber.conversation_turns:
@@ -5986,7 +6014,12 @@ def clear_transcriptions():
         transcriber.stats['total_transcriptions'] = 0
         transcriber.context_buffer.clear()  # Context buffer'ı da temizle
         transcriber.conversation_turns.clear()  # AI cevap-baglami hafizasi da sifirlanir
-        socketio.emit('transcriptions_cleared', {'instance_id': INSTANCE_ID})
+        # cleared_through: su ana kadar atanmis en yuksek id. Bu esik sayesinde
+        # clear oncesi baslamis bir mic/PTT veya kuyrukta bekleyen kaydin sonucu
+        # gec ulasip listeyi yeniden dolduramaz (id esigi frontend tutar).
+        socketio.emit('transcriptions_cleared', {
+            'instance_id': INSTANCE_ID,
+            'cleared_through': transcriber._next_transcription_id})
         # Audio kuyruğunu temizle
         while not transcriber.audio_queue.empty():
             try:

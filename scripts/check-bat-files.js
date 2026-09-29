@@ -30,14 +30,16 @@ for (const p of bats) {
     const hasBom = buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF;
     if (hasBom) { console.error(`BASARISIZ: ${rel} — UTF-8 BOM var (ilk satir @echo off ile baslamaz)`); problems++; }
     const lines = text.split(/\r?\n/);
-    const crlf = (text.match(/\r\n/g) || []).length;
-    if (crlf < Math.max(1, lines.length - 2)) {
-        console.error(`BASARISIZ: ${rel} — LF-only (${crlf} CRLF); cmd if/for bloklari kirilabilir`);
+    // Tum satir sonlari CRLF olmali: tek bir 'cirpilmis' LF bile cmd'nin
+    // etiket/gotosunu bozabilir; karisik sonlar kapidan gecmemeli.
+    const bareLf = (text.match(/(?<!\r)\n/g) || []).length;
+    if (bareLf > 0) {
+        console.error(`BASARISIZ: ${rel} — ${bareLf} satir bare-LF ile bitiyor (CRLF zorunlu)`);
         problems++;
     }
     let depth = 0;
     for (const line of lines) {
-        const trimmed = line.replace(/^rem\b.*/i, '');
+        const trimmed = line.replace(/^\s*rem\b.*/i, '').replace(/^\s*::.*$/, '');
         for (const ch of trimmed) {
             if (ch === '(') depth++;
             if (ch === ')') depth--;

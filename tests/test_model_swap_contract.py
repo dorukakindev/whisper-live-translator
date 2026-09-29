@@ -13,6 +13,11 @@ import types
 import unittest
 from unittest.mock import patch
 
+# Test ortami: buyedektir import'u .env okumasina/anahtar dogrulamasina
+# bagli yan etki birakmasin (CI'da env tasinmamis olabilir).
+os.environ.setdefault('WHISPER_SKIP_DOTENV', '1')
+os.environ.setdefault('WHISPER_SKIP_API_VERIFY', '1')
+
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -56,7 +56,8 @@ const count = {textContent: '50'};
 const renderedItems = [];
 const hydrationList = {querySelector: () => null};
 const hydration = vm.createContext({
-    prunedTranscriptionId: -1, seenTranscriptionIds: new Set(), transcriptionTexts: {},
+    prunedTranscriptionId: -1, _clearedThroughId: -1,
+    seenTranscriptionIds: new Set(), transcriptionTexts: {},
     escapeHtml: String, escapeJsString: String, speakerDiarizationEnabled: false,
     showAlert() {}, clearPartialPreview() {}, filterVisibleTranscriptions() {},
     updateStats() {throw new Error('Gecmis yuklenirken sayac degismemeli');},
@@ -181,4 +182,71 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
     editor.value = 'son\\';
     assert.strictEqual(gloss.parseGlossaryEditor()[0].source, 'son\\');
     console.log('W9 glossary roundtrip regresyonlari gecti');
+}
+
+// R1) inceleme turu sozlesme kilitleri
+{
+    // cleared_through: /api/clear sonrasi gec gelen kayitlar dirilmemeli —
+    // socket handler'i var, her iki ekleme yolu da esigi kontrol eder,
+    // backend restart'inda esik sifirlanir.
+    assert(html.includes("socket.on('transcriptions_cleared'"),
+        'transcriptions_cleared socket handler eksik');
+    assert(html.includes('cleared_through'),
+        'cleared_through alani islenmiyor');
+    assert((html.match(/Number\(data\.id\) <= _clearedThroughId/g) || []).length >= 2,
+        'canli ve hydrate ekleme yollarinin ikisi de cleared_through denetlemeli');
+    assert(html.includes('_clearedThroughId = -1'),
+        'backend restart esik sifirlamasi eksik');
+
+    // overlay: ceviri kapali/bilinmiyorken sonsuz 'bekleniyor' etiketi basilmasin
+    const oStart = overlay.indexOf('const translationHtml = data.translation');
+    const oEnd = overlay.indexOf('renderBody(`', oStart);
+    assert(oStart >= 0 && oEnd > oStart, 'overlay translationHtml siniri yok');
+    const pendingSnippet = overlay.slice(oStart, oEnd);
+    assert(pendingSnippet.includes('data.translation_status'),
+        'overlay bekleme etiketi translation_status kosuluna bagli degil');
+
+    // showOwnMicResult: reconnect nesil degisiminde hydrate geri yuklemesi
+    // yeni nesli sahiplenir (restore=true); canli emit bayat nesli reddeder.
+    const cockpitSrc = fs.readFileSync(
+        path.join(__dirname, 'static/cockpit.js'), 'utf8');
+    const fnStart = cockpitSrc.indexOf('function showOwnMicResult');
+    const fnEnd = cockpitSrc.indexOf('\nfunction ', fnStart + 10);
+    assert(fnStart >= 0 && fnEnd > fnStart, 'showOwnMicResult siniri yok');
+    const fnCode = cockpitSrc.slice(fnStart, fnEnd);
+    const calls = [];
+    const mkCtx = (over) => vm.createContext(Object.assign({
+        altPttRecordingId: 'rid-1',
+        _ownMicGeneration: 3,
+        _replyGeneration: 7,   // reconnect invalidateReplyCockpit'i simule eder
+        setCockpitValue: (k, v) => calls.push(['status', k, v]),
+        selectReplyTarget: (...a) => calls.push(['target', ...a]),
+        renderReplyCockpit: (...a) => calls.push(['cockpit', ...a]),
+        getSelectedTargetLanguageLabel: () => 'Japonca',
+        document: {getElementById: id => ({value: 'ja', open: true})}
+    }, over));
+    const data = {recording_id: 'rid-1', success: true, id: 55,
+                  original: 'merhaba', translation: 'konnichiwa',
+                  romanized: 'kon-ni-çi-va', target_lang: 'ja'};
+
+    // restore=false + nesil uyusmazligi -> hic cagri yok (bayat emit reddi korunur)
+    calls.length = 0;
+    const ctxLive = mkCtx({});
+    vm.runInContext(fnCode, ctxLive);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', false)', ctxLive);
+    assert.strictEqual(calls.filter(c => c[0] === 'cockpit').length, 0,
+        'bayat nesil canli emit cockpit\'i ezdi');
+
+    // restore=true + ayni uyusmazlik -> nesil sahiplenir, panel kurulur
+    calls.length = 0;
+    const ctxRestore = mkCtx({});
+    vm.runInContext(fnCode, ctxRestore);
+    vm.runInContext('showOwnMicResult(' + JSON.stringify(data) + ', true)', ctxRestore);
+    assert.strictEqual(calls.filter(c => c[0] === 'cockpit').length, 1,
+        'hydrate geri yuklemesi reply panelini kuramadi');
+    assert.strictEqual(ctxRestore._ownMicGeneration, null,
+        'sahiplenilen nesil kapatilmadi');
+    assert.strictEqual(calls.filter(c => c[0] === 'target').length, 1,
+        'reply hedefi secilemedi');
+    console.log('R1 frontend sozlesme kilitleri gecti');
 }

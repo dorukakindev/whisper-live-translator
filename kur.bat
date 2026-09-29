@@ -44,17 +44,15 @@ if not defined PY_CMD (
 echo Python: %PY_CMD%
 
 REM --- 3. npm bagimliliklari ---
-if not exist node_modules (
-    echo.
-    echo [1/4] npm ci calisiyor...
-    call npm.cmd ci --no-audit --no-fund
-    if errorlevel 1 (
-        echo HATA: npm ci basarisiz oldu.
-        pause
-        exit /b 1
-    )
-) else (
-    echo [1/4] node_modules mevcut, atlanıyor.
+REM npm ci her kosuda calisir: var olan node_modules yarim/eski kalmis
+REM olabilir; 'npm ci' dizini silip package-lock'a gore temiz kurar.
+echo.
+echo [1/4] npm ci calisiyor...
+call npm.cmd ci --no-audit --no-fund
+if errorlevel 1 (
+    echo HATA: npm ci basarisiz oldu.
+    pause
+    exit /b 1
 )
 
 REM --- 4. .venv ---

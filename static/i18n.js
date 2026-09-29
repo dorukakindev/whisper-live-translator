@@ -521,6 +521,7 @@
         'Orijinal cümle': 'Original sentence',
         'Transkripsiyon geride kalıyor (GPU yoğun olabilir). Model panelinden "CPU kullan" seçeneğini deneyin.': 'Transcription is falling behind (the GPU may be busy). Try "Use CPU" in the model panel.',
         'Hızlı, düşünmeyen, ucuz': 'Fast, non-reasoning, cheap',
+        'Önerilen': 'Recommended',
         'Türkçe Okunuş:': 'Turkish Pronunciation:',
         'Karşı tarafın dili ayarlandı:': 'Other party language set:',
         'Çeviri alınamadı.': 'Could not translate.',
@@ -562,9 +563,15 @@
         const dash = value.match(/^(.+?) - (.+)$/);
         if (dash) {
             const right = EN[dash[2]] || translatePattern(dash[2]);
-            if (right && right !== dash[2]) return `${dash[1]} - ${right}`;
+            // Sol taraf da desen taşıyabilir ('model (Önerilen)'): yalniz sag
+            // tarafi cevirmek kompoze etiketi kismen Turkce birakirdi.
+            const left = EN[dash[1]] || translatePattern(dash[1]) || dash[1];
+            if ((right && right !== dash[2]) || left !== dash[1]) {
+                return `${left} - ${right || dash[2]}`;
+            }
         }
         const patterns = [
+            [/^(.+?) \(Önerilen\)$/, '$1 (Recommended)'],
             [/^(\d+)\/3 hazır$/, '$1/3 ready'],
             [/^(\d+) seçenek hazır$/, '$1 suggestions ready'],
             [/^(\d+) kayıt$/, '$1 records'],
