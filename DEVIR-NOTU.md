@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [docs/devir/2026-09-29-2303.md](docs/devir/2026-09-29-2303.md)
+Güncel devir notu: [2026-09-30 01:27 — güncel main denetimi, kurulum seçimi ve backend sahipliği düzeltmesi](docs/devir/2026-09-30-0127.md)
+
+Önceki devir notu: [docs/devir/2026-09-29-2303.md](docs/devir/2026-09-29-2303.md)
 
 Önceki devir notu: [docs/devir/2026-09-29-2258.md](docs/devir/2026-09-29-2258.md)
 
