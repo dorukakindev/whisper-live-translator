@@ -1,8 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-29 15:45 — W14: overlay stale-guard turu 2](docs/devir/2026-09-29-1545.md).
+Güncel devir notu: [docs/devir/2026-09-29-1605.md](docs/devir/2026-09-29-1605.md)
 
-Önceki devir notu: [2026-09-29 15:25 — W13: okuma modu + hazır kalıplar kapsamı](docs/devir/2026-09-29-1525.md).
+Önceki devir notu: [docs/devir/2026-09-29-1545.md](docs/devir/2026-09-29-1545.md)
 
 Önceki devir notu: [2026-09-29 15:05 — W12: okunuş combining-dot merkezi temizlik](docs/devir/2026-09-29-1505.md).
 
@@ -63,9 +63,9 @@ Güncel devir notu: [2026-09-29 15:45 — W14: overlay stale-guard turu 2](docs/
 
 Önceki devir notu: [2026-09-21 16:20 — derin eş-zamanlılık denetimi ve doğrulanmış düzeltmeler](docs/devir/2026-09-21-1620.md).
 
-Güncel devir notu: [2026-09-21 14:59 — Devin PTT yenileme değişikliği doğrulaması ve yarış düzeltmesi](docs/devir/2026-09-21-1459.md).
+Güncel devir notu: [docs/devir/2026-09-29-1605.md](docs/devir/2026-09-29-1605.md)
 
-Güncel devir notu: [2026-09-20 15:40 — GitHub eşitlemesi ve doğrulanmış bug düzeltmeleri](docs/devir/2026-09-20-1540.md).
+Güncel devir notu: [docs/devir/2026-09-29-1605.md](docs/devir/2026-09-29-1605.md)
 
 Önceki devir notu: [2026-09-20 14:16 — bug raporu ikinci doğrulamayla revize edildi (errata + doğrulanmış düzeltme listesi)](docs/devir/2026-09-20-1416.md).
 
@@ -79,7 +79,7 @@ Current handoff: [2026-09-16 19:42 - English feature walkthrough and Game Mode m
 
 Current handoff: [2026-09-16 18:27 - English public repository profile](docs/devir/2026-09-16-1827.md).
 
-Güncel devir notu: [2026-09-15 11:25 — dördüncü tur (fuzz/stres testleriyle hedefli bug avı)](docs/devir/2026-09-15-1125.md).
+Güncel devir notu: [docs/devir/2026-09-29-1605.md](docs/devir/2026-09-29-1605.md)
 
 Önceki devir notu: [2026-09-15 11:07 — üçüncü derin denetim turu (C-serisi bulgular)](docs/devir/2026-09-15-1107.md).
 
@@ -87,7 +87,7 @@ Güncel eşitleme notu: [2026-09-15 04:30 — yerel/GitHub doğrulaması](docs/d
 
 Yeni oturum ve format sonrası kurulum: [BASLANGIC.md](BASLANGIC.md)
 
-Güncel devir notu: [2026-09-14 14:50 — Oyun modu ve dengeli ses profili](docs/devir/2026-09-14-1450.md)
+Güncel devir notu: [docs/devir/2026-09-29-1605.md](docs/devir/2026-09-29-1605.md)
 
 ## Arşiv
 
