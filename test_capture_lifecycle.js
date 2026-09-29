@@ -631,6 +631,79 @@ app.whenReady().then(async () => {
         s.enAns === 'Suggest reply' && /Translate/.test(s.enTr || '')
         && s.trAns === 'Cevap öner', s);
 
+    // ── X1a) socket kopmasi sirasinda kacan ptt_mic_result: sonuc yayini
+    //         kaybolur ama kayit transcriptions snapshot'ina girmistir.
+    //         resync+hydrate bekleyen kaydi terminal saymali ve mic panelini
+    //         geri kurmali (yoksa pending sonsuza kalir + panel sessizce yok). ──
+    s = await run(`(async()=>{
+        const keep = window.fetch;
+        window.fetch = (url, opts) => {
+            if (String(url).startsWith('/api/transcriptions')) {
+                return {ok:true, json:async()=>({instance_id:_backendInstanceId,
+                    transcriptions:[{id:93001, source:'ptt',
+                        recording_id:window.__dropRecId, success:true,
+                        original:'kopuk sonuc', text:'kopuk sonuc',
+                        translation:'dropped result', romanized:'dropd rizalt',
+                        target_lang:'EN', timestamp:'12:03:00',
+                        date:'2026-09-29'}]})};
+            }
+            return keep(url, opts);
+        };
+        // Kayit baslat + birak -> pending'de (sonuc socket kopukken gelecekti)
+        document.getElementById('aiTargetLang').value = 'en';
+        startOwnReplyMic();
+        const idA = altPttRecordingId;
+        window.__dropRecId = idA;
+        await new Promise(r=>setTimeout(r,10));
+        finishAltPtt();
+        await new Promise(r=>setTimeout(r,10));
+        // ptt_mic_result KOPUK socket'te yayildi -> bu sayfa hic duymadi.
+        // AYNI instance resync'i: restart yolu pending'i bosaltmaz; bosluk
+        // ancak hydrate'in terminal-kayit toparlamasiyla kapanir.
+        window.__statusPayload = {capturing:false, model_loaded:true,
+            instance_id:_backendInstanceId, paused:false, session_id:null};
+        await resyncAfterReconnect();
+        window.fetch = keep;
+        const pending = ownMicPendingIds.has(idA);
+        const opts = document.getElementById('replyCockpitOptions');
+        return {pending, target: _replyTargetId,
+            line: !!document.querySelector('[data-transcription-id="93001"]'),
+            panel: opts ? opts.querySelectorAll('.reply-option-card').length : -1};
+    })()`);
+    step('X1a missed ptt_mic_result recovered on resync',
+        s.pending === false && s.line === true && s.target === 'mic-93001'
+        && s.panel >= 1, s);
+
+    // ── X1b) snapshot'taki baska istemcinin ptt kaydi pending'i karistirmaz:
+    //         yabanci recording_id bekleyen setimizde yok -> panel kapali kalir. ──
+    s = await run(`(async()=>{
+        const keep = window.fetch;
+        window.fetch = (url, opts) => {
+            if (String(url).startsWith('/api/transcriptions')) {
+                return {ok:true, json:async()=>({instance_id:_backendInstanceId,
+                    transcriptions:[{id:93002, source:'ptt',
+                        recording_id:'yabanci-rec', success:true,
+                        original:'baska sayfa', text:'baska sayfa',
+                        translation:'other page', romanized:'x',
+                        target_lang:'EN', timestamp:'12:03:30',
+                        date:'2026-09-29'}]})};
+            }
+            return keep(url, opts);
+        };
+        const cardsBefore = document.getElementById('replyCockpitOptions')
+            .querySelectorAll('.reply-option-card').length;
+        await resyncAfterReconnect();
+        window.fetch = keep;
+        return {foreignPending: ownMicPendingIds.has('yabanci-rec'),
+            cardsAfter: document.getElementById('replyCockpitOptions')
+                .querySelectorAll('.reply-option-card').length,
+            cardsBefore,
+            line: !!document.querySelector('[data-transcription-id="93002"]')};
+    })()`);
+    step('X1b foreign ptt snapshot cannot hijack pending/panel',
+        s.foreignPending === false && s.cardsAfter === s.cardsBefore
+        && s.line === true, s);
+
     await win.webContents.executeJavaScript('void 0');
     if (failures.length) {
         console.error('BASARISIZ:', failures.join(' | '));
