@@ -721,6 +721,9 @@
         for (const [element, values] of translatedAttributes) {
             if (!element.isConnected) continue;
             for (const [name, record] of Object.entries(values)) element.setAttribute(name, record.original);
+            // Saklamanin sahipligi burada biter: TR donusunden sonra uygulamanin
+            // yazdigi deger (eski ceviriye benzes bile) yeniden sahiplenilmesin.
+            delete element.__whisperI18nAttrRec;
         }
         translatedAttributes.clear();
         if (document.title === EN['Whisper Transkripsiyon + Çeviri Pro']) {

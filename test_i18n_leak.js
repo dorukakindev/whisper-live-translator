@@ -182,6 +182,28 @@ function test_detached_readd_retracks() {
     }
 }
 
+// --- Stash TR donusunden sonra uygulamanin degerini sahiplenmemeli ---
+// Restore'dan sonra uygulama attr'i eski cevirilmis degere set ederse, bir
+// sonraki EN gecisi saklamadan kayit diriltmemeli; yoksa TR donusu uygulamanin
+// yeni degerini eski orijinalle ezer.
+function test_stash_does_not_reclaim_app_value() {
+    const w = makeWorld('tr');
+    const el = element('BUTTON', w.body, { title: 'Kapat' });
+    w.body.childNodes.push(el);
+    w.i18n.setLanguage('en');
+    if (el.getAttribute('title') !== 'Close') throw new Error('ilk ceviri yok');
+    w.i18n.setLanguage('tr');
+    if (el.getAttribute('title') !== 'Kapat') throw new Error('restore yok');
+    // Uygulama TR'deyken attr'i bilincli olarak 'Close' yapiyor
+    el.setAttribute('title', 'Close');
+    w.i18n.setLanguage('en');
+    if (el.getAttribute('title') !== 'Close') throw new Error('EN degeri bozuldu');
+    w.i18n.setLanguage('tr');
+    if (el.getAttribute('title') !== 'Close') {
+        throw new Error(`uygulamanin degeri eski orijinalle ezildi: ${el.getAttribute('title')}`);
+    }
+}
+
 const tests = [
     test_removed_text_node_untracked,
     test_removed_element_attr_untracked,
@@ -189,6 +211,7 @@ const tests = [
     test_removal_then_readd_is_clean,
     test_moved_subtree_keeps_tracking,
     test_detached_readd_retracks,
+    test_stash_does_not_reclaim_app_value,
 ];
 let failed = 0;
 for (const t of tests) {
