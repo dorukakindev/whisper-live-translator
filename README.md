@@ -114,6 +114,8 @@ notepad .env
 npm start
 ```
 
+On Windows, `kur.bat` in the repository root runs the same setup steps automatically (npm, `.venv`, `pip`, `.env`); afterwards `başlat.bat` starts the app.
+
 ## Configuration
 
 | Variable | Required | Purpose |
