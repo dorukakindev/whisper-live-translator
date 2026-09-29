@@ -153,6 +153,36 @@ def authenticate_socket(auth=None):
         return False
 
 # Logging Setup
+class _SecretScrubFormatter(logging.Formatter):
+    """buyedektir.log makinede durur ve destek/paylasim icin kopyalanabilir;
+    hata mesajlarinin/traceback'lerin icine karismis secret-benzeri degerler
+    (API anahtarlari, bearer tokenlar, JWT, key=value parcaciklari) dosyaya
+    dusmemeli. Tum cikti (mesaj + exc_text) tek noktadan maskelenir; boylece
+    gelecekte eklenen log satirlari da otomatik korunur."""
+
+    _PATTERNS = [
+        # OpenAI/Anthropic (sk-..., sk-ant-...) ve benzeri prefix'li anahtarlar
+        (re.compile(r'\bsk-[A-Za-z0-9_\-]{8,}'), 'sk-***'),
+        # Hugging Face tokenlari
+        (re.compile(r'\bhf_[A-Za-z0-9]{8,}'), 'hf_***'),
+        # DeepL anahtarlari ':fx' ile biter
+        (re.compile(r'\b[0-9a-f]{8,}(?::[0-9a-f]{2,})?:fx\b', re.I), '***:fx'),
+        # JWT uc parcali imzali tokenlar
+        (re.compile(r'\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}'), '<jwt>'),
+        # Authorization: Bearer <token>
+        (re.compile(r'Bearer\s+[A-Za-z0-9._\-]{8,}', re.I), 'Bearer ***'),
+        # key=value / "key": "value" bicimindeki bilinen secret alanlari
+        (re.compile(r'((?:api[_-]?key|access[_-]?token|auth[_-]?token|app[_-]?token|secret|password|authorization|x-api-key)'
+                    r'["\']?\s*[:=]\s*["\']?)([^\s"\',}]{6,})', re.I), r'\1***'),
+    ]
+
+    def format(self, record):
+        out = super().format(record)
+        for rx, repl in self._PATTERNS:
+            out = rx.sub(repl, out)
+        return out
+
+
 def setup_logging():
     """Logging sistemi kur"""
     logger = logging.getLogger('buyedektir')
@@ -169,8 +199,8 @@ def setup_logging():
     ch = logging.StreamHandler(utf8_stdout)
     ch.setLevel(logging.INFO)
 
-    # Formatter
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    # Formatter (mesaj + traceback tek noktadan secret-taramali)
+    formatter = _SecretScrubFormatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     fh.setFormatter(formatter)
     ch.setFormatter(formatter)
 
