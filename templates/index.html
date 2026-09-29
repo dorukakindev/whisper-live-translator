@@ -3719,7 +3719,10 @@
                             const idKey = String(node.dataset.transcriptionId);
                             seenTranscriptionIds.delete(idKey);
                             delete transcriptionTexts[idKey];
-                            if (window._transcriptRevisions) delete window._transcriptRevisions[idKey];
+                            // Sahiplik kayitlari da dusurulur: rev-0 satir icin gec
+                            // gelen hata yaniti stillOwner'dan gecip gorunmeyen
+                            // satir adina alert basabiliyordu.
+                            dropTranscriptOwnership(idKey);
                             removedIds.add(idKey);
                             node.remove();
                         }
@@ -4249,6 +4252,9 @@
                 }
                 if (removedId && transcriptionTexts.hasOwnProperty(removedId)) {
                     delete transcriptionTexts[removedId];
+                }
+                if (removedId != null && typeof dropTranscriptOwnership === 'function') {
+                    dropTranscriptOwnership(removedId);
                 }
                 // Kullanici bilincli olarak bu eski mesaji sectiyse dock'taki
                 // cevap okunabilir kalir; yalniz yeni istek icin kaynak artik yoktur.

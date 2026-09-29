@@ -285,7 +285,7 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         querySelector: () => children[0] || null
     };
     const totalEl = {textContent: '3'};
-    const sideFx = {stats: 0, speaker: 0, cockpit: []};
+    const sideFx = {stats: 0, speaker: 0, cockpit: [], dropped: []};
     const clearedCtx = vm.createContext({
         socket: {on: (n, f) => { clearedHandlers[n] = f; }},
         _clearedThroughId: -1,
@@ -295,6 +295,7 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         seenTranscriptionIds: new Set(['1', '2', '5']),
         transcriptionTexts: {1: 'a', 2: 'b', 5: 'e'},
         window: {_transcriptRevisions: {1: 0, 2: 0, 5: 0}},
+        dropTranscriptOwnership: (id) => { sideFx.dropped.push(String(id)); },
         updateStats: () => { sideFx.stats++; totalEl.textContent = '250'; },
         resetSpeakerSummary: () => { sideFx.speaker++; },
         invalidateReplyCockpit: (m) => { sideFx.cockpit.push(m); },
@@ -321,6 +322,8 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
     assert.strictEqual(totalEl.textContent, '250',
         'sayac backend toplamiyla esitlenmedi');
     assert.strictEqual(sideFx.speaker, 1, 'konusmaci ozeti sifirlanmadi');
+    assert.deepStrictEqual(sideFx.dropped.sort(), ['1', '2'],
+        'silinen satirlarin istek sahipligi kayitlari dusurulmedi');
     assert.strictEqual(sideFx.cockpit.length, 0,
         'kalan satir hedefi dururken cockpit bosaltildi');
     assert.strictEqual(list.innerHTML, '',

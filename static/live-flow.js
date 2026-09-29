@@ -37,6 +37,24 @@ function transcriptNode(id) {
     return [...document.querySelectorAll('[data-transcription-id]')].find(el => el.dataset.transcriptionId === String(id));
 }
 
+// Satir silindiginde (temizleme/budama) veya metni degistiginde (duzeltme)
+// o satira ait istek sahipligi kayitlarini da dusurur. Kayit kalirsa:
+// - rev-0 satirlar icin gec gelen sonucun stillOwner kontrolu dogru cikar ve
+//   basari render'i sonucDiv guard'ina takilsa bile hata yolu kullaniciya
+//   hayalet alert basar (satir artik gorunmuyorken),
+// - _pendingAiRequests kaydi da id'ye gore dusurulur; requestId anahtarli
+//   girdi bu satir icin artik anlam tasimiyor.
+// _transcriptRevisions da burada temizlenir: satir yoksa revision'i da yok.
+function dropTranscriptOwnership(id) {
+    const idKey = String(id);
+    if (window._activeAnswerRequests) delete window._activeAnswerRequests[idKey];
+    if (window._activeTranslateRequests) delete window._activeTranslateRequests[idKey];
+    if (window._transcriptRevisions) delete window._transcriptRevisions[idKey];
+    for (const [requestId, pending] of Object.entries(window._pendingAiRequests || {})) {
+        if (String(pending.id) === idKey) delete window._pendingAiRequests[requestId];
+    }
+}
+
 function decorateTranscript(data) {
     if (!data || data.id == null) return;
     const item = transcriptNode(data.id);
@@ -94,12 +112,9 @@ function applyTranscriptCorrection(record) {
     const revision = Number(record.revision || 0);
     if (revision <= (window._transcriptRevisions[id] || 0)) return;
     preserveTranscriptPosition(() => {
+        dropTranscriptOwnership(id);
         window._transcriptRevisions[id] = revision;
         transcriptionTexts[id] = record.text;
-        for (const [requestId, pending] of Object.entries(window._pendingAiRequests || {})) {
-            if (String(pending.id) === id) delete window._pendingAiRequests[requestId];
-        }
-        if (window._activeAnswerRequests) delete window._activeAnswerRequests[id];
         const item = transcriptNode(id);
         if (item) {
             item.dataset.revision = String(revision);
