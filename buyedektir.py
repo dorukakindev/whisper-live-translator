@@ -716,7 +716,10 @@ _RU_CYRILLIC_TO_TR = {
 def _turkish_lower(text):
     """Okunus metnini kucuk harfe cevir (YALNIZ yabanci dil okunus normalizasyonu icin).
     ASCII 'I' -> 'i' (dotless 'ı' degil), noktali İ -> i. Turkce metne uygulanmaz."""
-    return text.translate(_TR_LOWER_MAP).lower()
+    # Ayrik 'i̇' (i + U+0307 birlestirme nokta) da tek i'ye indirilir:
+    # dil dallari bunu ayrica temizliyordu ama rehbersiz/varsayilan dallar
+    # noktayi okunus ciktisinda tasiyordu.
+    return text.translate(_TR_LOWER_MAP).lower().replace('i̇', 'i')
 
 def _strip_foreign_diacritics(text):
     """Aksanlı Latin harflerini sade harfe indir; Türkçe ç/ş/ğ/ı/ö/ü korunur."""
