@@ -966,6 +966,102 @@ class TranscriptRotationTests(unittest.TestCase):
             self.assertEqual(main, 'yeni satir\n')
 
 
+class GlossaryEdgeTests(unittest.TestCase):
+    """W9: terim sozlugu sinir degerleri — sanitize, atomik snapshot,
+    prompt formatlama, okunus override, /api/glossary sozlesmesi."""
+
+    def test_sanitize_rejects_non_list(self):
+        with self.assertRaises(ValueError):
+            b._sanitize_glossary_entries('tek-satir-degil')
+        self.assertEqual(b._sanitize_glossary_entries(None), [])
+        self.assertEqual(b._sanitize_glossary_entries([None, 'x', 3]), [])
+
+    def test_sanitize_collapses_whitespace_and_limits(self):
+        entries = b._sanitize_glossary_entries([{
+            'source': '  iki\n satir\tsekme  ',
+            'target': 't' * 500, 'pronunciation': 'p' * 500,
+            'lang': 'EN;', 'extra': 'yok'}])
+        self.assertEqual(len(entries), 1)
+        e = entries[0]
+        self.assertEqual(e['source'], 'iki satir sekme')
+        self.assertEqual(len(e['target']), b.GLOSSARY_FIELD_LIMITS['target'])
+        self.assertEqual(len(e['pronunciation']), b.GLOSSARY_FIELD_LIMITS['pronunciation'])
+        self.assertEqual(e['lang'], 'auto')  # 'EN;' gecersiz -> auto
+        self.assertNotIn('extra', e)
+
+    def test_sanitize_dedup_casefold_and_max(self):
+        entries = b._sanitize_glossary_entries(
+            [{'source': 'Merhaba'}, {'source': 'MERHABA'}, {'source': 'merhaba ', 'lang': 'en'}]
+            + [{'source': f'term-{i}'} for i in range(150)])
+        # ust siniri raw listeye uygulanir (ilk 100), sonra dedup: 'Merhaba'/'MERHABA'
+        # casefold birlesir, 'en' varyanti ayri anahtar olarak kalir -> 99
+        self.assertEqual(len(entries), 99)
+        self.assertEqual(entries[0]['source'], 'Merhaba')
+        self.assertEqual(entries[1]['lang'], 'en')  # ayri lang -> ayri anahtar
+
+    def test_snapshot_is_atomic_copy(self):
+        t = b.WhisperWebTranscriber.__new__(b.WhisperWebTranscriber)
+        t._glossary_lock = threading.Lock()
+        t._glossary_entries = []
+        t.set_glossary([{'source': 'a', 'target': 'b'}])
+        snap = t.get_glossary_snapshot()
+        snap[0]['source'] = 'DEGISTI'
+        self.assertEqual(t.get_glossary_snapshot()[0]['source'], 'a')
+
+    def test_format_prompt_filters_lang_and_empty(self):
+        entries = [
+            {'source': 'A', 'lang': 'en'},
+            {'source': 'B', 'lang': 'auto'},
+            {'source': 'C', 'lang': 'ja'}]
+        prompt = b._format_glossary_prompt(entries, target_lang='en')
+        self.assertIn('- A', prompt)
+        self.assertIn('- B', prompt)
+        self.assertNotIn('- C', prompt)
+        self.assertEqual(b._format_glossary_prompt([], 'en'), '')
+        self.assertNotIn('\n\n', b._format_glossary_prompt(
+            [{'source': 'x'}], 'en')[1:])  # header disinda bos satir yok
+
+    def test_exact_pronunciation_override_boundaries(self):
+        entries = [{'target': 'Merhaba, dunya!',
+                    'pronunciation': 'me-rha-ba', 'lang': 'en'}]
+        # override uygulanir ama dil kuraliyla normalize edilir (en: tire kirpilir)
+        self.assertEqual(
+            b._apply_exact_pronunciation_override('merhaba dunya', 'x', 'en', entries),
+            'me rha ba')
+        # noktalama-normalize esitlik (virgul/nokta yok sayilir)
+        self.assertEqual(
+            b._apply_exact_pronunciation_override('Merhaba, dunya!', 'x', 'en', entries),
+            'me rha ba')
+        # JA: tire korunur
+        ja_entries = [{'target': 'ohayo', 'pronunciation': 'o-ha-yo', 'lang': 'ja'}]
+        self.assertEqual(
+            b._apply_exact_pronunciation_override('ohayo', 'x', 'ja', ja_entries),
+            'o-ha-yo')
+        # dil uyusmazligi -> dokunma
+        self.assertEqual(
+            b._apply_exact_pronunciation_override('merhaba dunya', 'x', 'ja', entries), 'x')
+        # bos hedef -> dokunma
+        self.assertEqual(
+            b._apply_exact_pronunciation_override('x', 'x', 'en',
+                [{'target': '', 'pronunciation': 'p', 'lang': 'en'}]), 'x')
+
+    def test_glossary_route_contract(self):
+        c = _client()
+        r = c.post('/api/glossary', json={'entries': 'liste-degil'})
+        self.assertEqual(r.status_code, 400)
+        r = c.post('/api/glossary', json={'entries': [
+            {'source': 'term', 'target': 'karsi', 'pronunciation': 'oku', 'lang': 'en'}]})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()['count'], 1)
+        r = c.get('/api/glossary')
+        self.assertEqual(r.get_json()['entries'][0]['source'], 'term')
+        # bos liste -> temizle
+        r = c.post('/api/glossary', json={'entries': []})
+        self.assertEqual(r.get_json()['count'], 0)
+        self.assertEqual(b.transcriber.get_glossary_snapshot(), [])
+
+
 if __name__ == '__main__':
+
 
     unittest.main(verbosity=2)
