@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-30 02:31 — yerel main'in uzak main'e fast-forward eşitlemesi (PR #45–#49)](docs/devir/2026-09-30-0231.md)
+Güncel devir notu: [2026-09-30 03:48 — Y18: .env/secret git-katmani ve HTTP-serve yuzeyi regresyon kapilari](docs/devir/2026-09-30-0348.md)
+
+Önceki devir notu: [2026-09-30 02:31 — yerel main'in uzak main'e fast-forward eşitlemesi (PR #45–#49)](docs/devir/2026-09-30-0231.md)
 
 Önceki devir notu: [2026-09-30 02:11 — Y5: overlay reconnect capture-durumu senkronu](docs/devir/2026-09-30-0211.md)
 
