@@ -3641,6 +3641,18 @@ class WhisperWebTranscriber:
                 self.current_model = new_model
                 self.current_model_name = model_name
             del old_model
+            # del yalniz referansi dusurur: ctranslate2 nesnesi dongusel bir
+            # referans yakaladiysa RAM/VRAM asil serbest kalma GC'ye kalirdi.
+            # Deterministik iade icin GC + CUDA havuz temizligi (pyannote
+            # release() ile ayni kalip).
+            try:
+                import gc as _gc
+                _gc.collect()
+                import torch as _torch
+                if _torch.cuda.is_available():
+                    _torch.cuda.empty_cache()
+            except Exception:
+                pass
 
             socketio.emit('model_download_progress', {
                 'model': model_name,
