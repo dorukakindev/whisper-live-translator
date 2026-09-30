@@ -828,6 +828,60 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
             self.assertIn(second.get_json()['session_id'],
                           [s.get('session_id') for s in stopped])
 
+    # ── P9c) stall -> restart zinciri: ikinci oturum da bagimsiz stall
+    #         eder ve ucuncu start yine ilerler (watchdog oturum bazli) ──
+    def test_stall_restart_chain_recovers_twice(self):
+        g1, g2 = threading.Event(), threading.Event()
+        s1 = _FakeStream(read_gate=g1)
+        s2 = _FakeStream(read_gate=g2)
+        s3 = _FakeStream()
+        streams = [s1, s2, s3]
+        host = _fake_host(stream=None)
+
+        def _open(**_kw):
+            return streams.pop(0)
+        host.open = _open
+
+        events, emit_patch = _collect_emits()
+        try:
+            with emit_patch, patch.object(b.pyaudio, 'PyAudio',
+                                          return_value=host), \
+                    patch.object(self.t, 'CAPTURE_STALL_S', 0.4):
+                session_ids = []
+                r = self.client.post('/api/start', json={'device_id': 0})
+                self.assertTrue(r.get_json()['success'])
+                session_ids.append(r.get_json()['session_id'])
+                for i in range(2):  # iki kez: stall -> restart
+                    self.assertTrue(_wait_for(
+                        lambda: self.t._capture_stalled, timeout=5),
+                        f'{i + 1}. oturumda watchdog stall isaretlemedi')
+                    nxt = None
+                    for _ in range(50):
+                        nxt = self.client.post('/api/start',
+                                               json={'device_id': 0})
+                        if nxt.get_json().get('success'):
+                            break
+                        time.sleep(0.1)
+                    self.assertTrue(nxt and nxt.get_json()['success'],
+                                    f'{i + 1}. stall sonrasi restart reddedildi')
+                    sid = nxt.get_json()['session_id']
+                    self.assertGreater(sid, session_ids[-1],
+                                       'restart session_id artirmadi')
+                    session_ids.append(sid)
+                    self.assertTrue(self.t.is_running)
+                    # Yeni oturum kendi watchdog'u ile temiz basladi:
+                    # flag yeniden False (ikinci turda tekrar True'ya
+                    # donecek — sonraki dongu adimi onu dogrular).
+                self.assertEqual(len(session_ids), 3)
+                stopped = _by_name(events, 'capture_stopped')
+                stalled = [s for s in stopped if s.get('reason') == 'stalled']
+                self.assertGreaterEqual(len(stalled), 2,
+                                        'iki oturumda da stalled nedeni bekleniyor')
+        finally:
+            g1.set()
+            g2.set()
+            self.client.post('/api/stop')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
