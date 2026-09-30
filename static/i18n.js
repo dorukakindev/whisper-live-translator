@@ -616,7 +616,10 @@
             [/^Eşleşme bulunamadı \((\d+)\/(\d+)\)$/, 'No match found ($1/$2)'],
             [/^Karşı tarafın dili ayarlandı: (.+)$/, 'Other party language set: $1'],
             [/^(\d+) seçenek · (.+)$/, '$1 options · $2'],
-            [/^Öneri süresi (.+) ms$/, 'Suggestion time $1 ms']
+            [/^Öneri süresi (.+) ms$/, 'Suggestion time $1 ms'],
+            [/^(\d+) terim etkin\.$/, '$1 terms active.'],
+            [/^Kaydedilemedi: (.+)$/, 'Could not save: $1'],
+            [/^Sözlük başka bir pencerede güncellendi; kaydederseniz o değişikliklerin üzerine yazılır\.$/, 'The glossary was updated in another window; saving will overwrite those changes.']
         ];
         for (const [pattern, replacement] of patterns) {
             if (pattern.test(value)) return value.replace(pattern, replacement);

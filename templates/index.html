@@ -5743,6 +5743,9 @@
         // --- Terim/ceviri/okunus sozlugu: localStorage kalici kaynak, backend
         // ise o anki transkripsiyon ve AI istekleri icin dogrulanmis snapshot'tir. ---
         const GLOSSARY_KEY = 'whisperGlossaryV1';
+        // Editore son yansitilan metin: storage event'inde "kullanici yaziyor mu"
+        // ayrimi icin — kirli editore sessiz ezme yapilmaz.
+        let glossaryRenderedText = '';
         function loadGlossaryEntries() {
             try {
                 const entries = JSON.parse(whisperStorage.getItem(GLOSSARY_KEY));
@@ -5777,6 +5780,7 @@
                 editor.value = (entries || []).map(entry => [
                     entry.source || '', entry.target || '', entry.pronunciation || '', entry.lang || 'auto'
                 ].map(value => String(value).replaceAll('\\', '\\\\').replaceAll('|', '\\|')).join(' | ')).join('\n');
+                glossaryRenderedText = editor.value;
             }
             const count = document.getElementById('glossaryCount');
             if (count) count.textContent = entries && entries.length ? `(${entries.length})` : '';
@@ -5802,6 +5806,27 @@
                 if (notifyUser) showAlert(`Sözlük kaydedilemedi: ${error.message}`, 'error');
             }
         }
+        // Ayni origin'deki baska sekme/pencere sozlugu kaydettiginde (storage
+        // event'i yazan pencerede tetiklenmez — tam da ihtiyacimiz olan): editor
+        // kullanici tarafindan degistirilmemisse yeni listeyi sessizce yansit;
+        // kirliysa kaybolmasin diye durum satirinda uyar (bilincli uzerine yazar).
+        window.addEventListener('storage', (event) => {
+            if (event.key !== GLOSSARY_KEY) return;
+            const editor = document.getElementById('glossaryEditor');
+            if (!editor) return;
+            let incoming;
+            try {
+                incoming = JSON.parse(event.newValue || '[]');
+            } catch (e) { return; }
+            if (!Array.isArray(incoming)) return;
+            const status = document.getElementById('glossaryStatus');
+            if (editor.value === glossaryRenderedText) {
+                renderGlossaryEditor(incoming);
+                if (status) status.textContent = `${incoming.length} terim etkin.`;
+            } else if (status) {
+                status.textContent = 'Sözlük başka bir pencerede güncellendi; kaydederseniz o değişikliklerin üzerine yazılır.';
+            }
+        });
 
         // --- Kalıp cevaplar (favoriler): localStorage'da saklanır ---
         const FAVORITES_KEY = 'whisperFavorites';
