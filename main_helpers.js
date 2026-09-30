@@ -56,10 +56,36 @@ function restrictWindowNavigation(contents, appUrl) {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
 
+function createStoreWithRecovery(makeStore, configFilePath, warn) {
+    // Bozuk config.json (yarim yazim/crash/truncate) conf'un JSON.parse'ini
+    // SyntaxError'a dusurur; store=null kalirsa tum kalici ayarlar sessizce
+    // olur. Dosyayi .corrupt olarak koruyup bir kez yeniden dener — kullanici
+    // kaydini kaybetmeden yazabilir duruma geri doner. Hala olmuyorsa null
+    // dondurur (cagiran 'if (store)' guard'iyla devam eder).
+    try {
+        return makeStore();
+    } catch (firstError) {
+        try {
+            const fs = require('fs');
+            const cfg = configFilePath && configFilePath();
+            if (cfg && fs.existsSync(cfg)) {
+                const backup = cfg + '.corrupt';
+                try { fs.rmSync(backup, { force: true }); } catch (_) { /* eski kopya */ }
+                fs.renameSync(cfg, backup);
+                if (warn) warn(`Bozuk ayar dosyasi korundu (${path.basename(backup)}); varsayilanlarla devam.`);
+                return makeStore();
+            }
+        } catch (_) { /* kurtarma da basarisiz */ }
+        if (warn) warn(`electron-store kullanilamiyor: ${firstError && firstError.message}`);
+        return null;
+    }
+}
+
 module.exports = {
     isOwnedWhisperBackend,
     isExpectedBackendResponse,
     listeningPidFromNetstat,
     portListenCheckCommand,
     restrictWindowNavigation,
+    createStoreWithRecovery,
 };

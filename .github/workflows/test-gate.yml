@@ -132,7 +132,8 @@ jobs:
               test_game_overlay.js test_main_helpers.js \
               test_new_report_frontend.js test_third_frontend.js \
               test_i18n_runtime.js test_tts_contract.js test_i18n_leak.js \
-              test_translate_ownership.js test_ownership_sync.js test_dock_reattach.js; do
+              test_translate_ownership.js test_ownership_sync.js test_dock_reattach.js \
+              test_store_recovery.js; do
             echo "== $f"
             node "$f"
           done
@@ -198,7 +199,7 @@ jobs:
               'test_frontend_regressions.js','test_chat_lifecycle.js',
               'test_i18n_runtime.js','test_tts_contract.js','test_i18n_leak.js',
               'test_translate_ownership.js','test_ownership_sync.js',
-              'test_dock_reattach.js')) {
+              'test_dock_reattach.js','test_store_recovery.js')) {
             Write-Host "== $f"
             node $f
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

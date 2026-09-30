@@ -8,6 +8,7 @@ const {
     listeningPidFromNetstat,
     portListenCheckCommand,
     restrictWindowNavigation,
+    createStoreWithRecovery,
 } = require('./main_helpers');
 
 // Donanım hızlandırmayı kapat (GPU/CUDA çakışmalarını önlemek için)
@@ -27,14 +28,15 @@ process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled Rejection in Main Process at:', promise, 'reason:', reason);
 });
 
-let store;
-try {
-    const Store = require('electron-store');
-    store = new Store();
-} catch (e) {
-    console.warn('electron-store not available:', e.message);
-    store = null;
-}
+// Kalici ayarlar (pencere/overlay konumu): bozuk config.json'da (yarim
+// yazim/crash) Store kurucusu SyntaxError firlatir; dosyayi .corrupt olarak
+// koruyup bir kez yeniden dener, olmazsa null (cagirilar 'if (store)' ile
+// guard'li — uygulama kalici ayarsiz da calisir).
+let store = createStoreWithRecovery(
+    () => new (require('electron-store'))(),
+    () => path.join(app.getPath('userData'), 'config.json'),
+    (msg) => console.warn(msg),
+);
 
 let mainWindow;
 let overlayWindow;
