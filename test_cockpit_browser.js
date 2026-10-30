@@ -482,6 +482,21 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript(`whisperStorage.removeItem('controlsCollapsed'); document.body.classList.add('controls-collapsed'); document.body.classList.remove('light-mode'); window.scrollTo(0,0);`);
     await new Promise(resolve => setTimeout(resolve, 800));
     fs.writeFileSync(path.join(outputDir, '1440x900-empty.png'), (await win.webContents.capturePage()).toPNG());
+    const readinessChecks = await win.webContents.executeJavaScript(`(async () => {
+        updateSetupChecklist({model_loaded:true});
+        updateSetupChecklist({ai_key_status:'valid'});
+        updateSetupChecklist();
+        const partial = document.getElementById('setupModel').dataset.ready === 'true';
+        updateSetupChecklist({model_loaded:false});
+        const cleared = document.getElementById('setupModel').dataset.ready === 'false';
+        const oldFetch = window.fetch;
+        try {
+            window.fetch = async () => ({ok:true,json:async()=>({model_loaded:true,model_name:'tiny'})});
+            await refreshReadiness();
+            return {partial,cleared,refreshed:document.getElementById('setupModel').dataset.ready === 'true'};
+        } finally {window.fetch = oldFetch;}
+    })()`);
+    assert(Object.values(readinessChecks).every(Boolean), JSON.stringify(readinessChecks));
     const setupOpens = await win.webContents.executeJavaScript(`(() => {
         document.getElementById('setupModel').click();
         return !document.body.classList.contains('controls-collapsed') && document.activeElement.id === 'modelLoadBtn';

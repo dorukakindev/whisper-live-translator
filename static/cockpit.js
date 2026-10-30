@@ -183,7 +183,7 @@ async function refreshReadiness() {
     try {
         const response = await fetch('/api/status', {signal:controller.signal});
         if (!response.ok) throw new Error('Durum alınamadı');
-        updateReadiness(await response.json());
+        updateSetupChecklist(await response.json());
         setCockpitValue('readinessStatus', 'Eksik adımı açmak için ilgili düğmeye bas. Ses cihazının seçili olması ses sinyali alındığını doğrulamaz.');
     } catch (error) {
         _readinessSnapshot = {};
