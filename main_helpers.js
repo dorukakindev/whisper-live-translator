@@ -2,6 +2,47 @@
 
 const path = require('path');
 
+function restoreWindowBounds(savedState, displays, primaryDisplay, defaults) {
+    const state = savedState && typeof savedState === 'object' && !Array.isArray(savedState)
+        ? savedState : {};
+    const dimension = (value, fallback) => Number.isFinite(value) && value > 0
+        ? Math.round(value) : fallback;
+    const savedWidth = dimension(state.width, defaults.width);
+    const savedHeight = dimension(state.height, defaults.height);
+    const hasPosition = Number.isFinite(state.x) && Number.isFinite(state.y);
+    let area = primaryDisplay.workArea;
+    let overlap = 0;
+    // Negatif koordinatli ikinci ekran da gecerlidir. Ekran ayrildiysa ana
+    // ekrana don; kismen gorunen pencereyi en cok kesistigi alana sigdir.
+    if (hasPosition) {
+        for (const display of displays) {
+            const workArea = display.workArea;
+            const width = Math.max(0, Math.min(state.x + savedWidth, workArea.x + workArea.width)
+                - Math.max(state.x, workArea.x));
+            const height = Math.max(0, Math.min(state.y + savedHeight, workArea.y + workArea.height)
+                - Math.max(state.y, workArea.y));
+            if (width * height > overlap) {
+                area = workArea;
+                overlap = width * height;
+            }
+        }
+    }
+    const width = Math.min(area.width, Math.max(defaults.minWidth, savedWidth));
+    const height = Math.min(area.height, Math.max(defaults.minHeight, savedHeight));
+    const defaultX = area.x + Math.round((area.width - width) / 2);
+    const defaultY = Number.isFinite(defaults.bottomMargin)
+        ? area.y + area.height - height - defaults.bottomMargin
+        : area.y + Math.round((area.height - height) / 2);
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, Math.round(value)));
+    return {
+        width, height,
+        x: clamp(overlap > 0 ? state.x : defaultX, area.x, area.x + area.width - width),
+        y: clamp(overlap > 0 ? state.y : defaultY, area.y, area.y + area.height - height),
+        minWidth: Math.min(defaults.minWidth, area.width),
+        minHeight: Math.min(defaults.minHeight, area.height),
+    };
+}
+
 function normalizeCommandLine(value) {
     return String(value || '').replace(/\\/g, '/').toLowerCase();
 }
@@ -57,6 +98,7 @@ function restrictWindowNavigation(contents, appUrl) {
 }
 
 module.exports = {
+    restoreWindowBounds,
     isOwnedWhisperBackend,
     isExpectedBackendResponse,
     listeningPidFromNetstat,
