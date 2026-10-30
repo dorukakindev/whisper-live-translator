@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-10-30 22:49 — PR #67 main'e alındı; model yükleme sahipliği (PR #68)](docs/devir/2026-10-30-2249.md)
+Güncel devir notu: [2026-10-30 22:58 — PR #68 main'e alındı; konuşmacı adı kaydı (PR #69)](docs/devir/2026-10-30-2258.md)
+
+Önceki devir notu: [2026-10-30 22:49 — PR #67 main'e alındı; model yükleme sahipliği (PR #68)](docs/devir/2026-10-30-2249.md)
 
 Önceki devir notu: [2026-10-30 22:43 — PR #66 main'e alındı; model hazırlık göstergesi (PR #67)](docs/devir/2026-10-30-2243.md)
 
