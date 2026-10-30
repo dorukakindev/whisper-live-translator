@@ -29,6 +29,8 @@ const ctx = vm.createContext({
     BrowserWindow: function(opts) { options = opts; return fakeWindow; },
     globalShortcut: {register: () => true, unregister: key => calls.push(['unregister', key])},
     restrictWindowNavigation() {},
+    restoreWindowBounds: require('./main_helpers').restoreWindowBounds,
+    syncOverlayTrayState() {},
 });
 vm.runInContext(source.slice(source.indexOf('function setOverlayLocked('), source.indexOf("ipcMain.handle('overlay-control'")), ctx);
 vm.runInContext(source.slice(source.indexOf('function createOverlayWindow()'), source.indexOf('function toggleOverlayWindow()')), ctx);

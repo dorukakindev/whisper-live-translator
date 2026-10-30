@@ -8,6 +8,7 @@ const {
     listeningPidFromNetstat,
     portListenCheckCommand,
     restrictWindowNavigation,
+    restoreWindowBounds,
 } = require('./main_helpers');
 
 // Donanım hızlandırmayı kapat (GPU/CUDA çakışmalarını önlemek için)
@@ -40,6 +41,14 @@ let mainWindow;
 let overlayWindow;
 let overlayLocked = false;
 let overlayLockShortcut = false;
+
+function syncOverlayTrayState() {
+    const item = trayContextMenu?.getMenuItemById('mini-overlay');
+    if (!item) return;
+    item.checked = Boolean(overlayWindow && !overlayWindow.isDestroyed());
+    // Linux'ta MenuItem degisiklikleri icin menu yeniden tepsiye verilmeli.
+    if (tray) tray.setContextMenu(trayContextMenu);
+}
 
 function setOverlayLocked(locked) {
     if (!overlayWindow || overlayWindow.isDestroyed()) return false;
@@ -83,6 +92,7 @@ ipcMain.on('get-app-token', (event) => {
 });
 let pythonProcess;
 let tray;
+let trayContextMenu;
 let serverReady = false;
 let isQuitting = false;
 let pythonRestartCount = 0;   // crash-restart sonsuz dongusunu sinirla
@@ -256,22 +266,13 @@ function getPythonCommand() {
 }
 
 function createWindow() {
-    const savedWindowState = store ? store.get('windowState', {
-        width: 1400,
-        height: 900,
-        x: undefined,
-        y: undefined
-    }) : {
-        width: 1400,
-        height: 900,
-        x: undefined,
-        y: undefined
-    };
+    const savedWindowState = store ? store.get('windowState') : null;
+    const bounds = restoreWindowBounds(savedWindowState, screen.getAllDisplays(), screen.getPrimaryDisplay(), {
+        width: 1400, height: 900, minWidth: 800, minHeight: 600,
+    });
 
     mainWindow = new BrowserWindow({
-        ...savedWindowState,
-        minWidth: 800,
-        minHeight: 600,
+        ...bounds,
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
@@ -285,8 +286,23 @@ function createWindow() {
 
     restrictWindowNavigation(mainWindow.webContents, `http://localhost:${PORT}`);
 
-    // Save window state on close
+    // Simge durumunda/gizliyken isMaximized platforma gore degisebilir.
+    let windowIsMaximized = savedWindowState?.isMaximized === true;
+    mainWindow.on('maximize', () => { windowIsMaximized = true; });
+    mainWindow.on('unmaximize', () => { windowIsMaximized = false; });
+    // Buyutme gizli pencereyi de gosterir; ilk gosterime kadar beklet.
+    mainWindow.once('show', () => {
+        if (savedWindowState?.isMaximized === true) mainWindow.maximize();
+    });
+
+    // Tepsiye gizlemeden once normal boyutu ve buyutme durumunu kaydet.
     mainWindow.on('close', (event) => {
+        if (store) {
+            store.set('windowState', {
+                ...mainWindow.getNormalBounds(),
+                isMaximized: windowIsMaximized,
+            });
+        }
         // Tray varsa kapatma X'i pencereyi tepsiye gizler (uygulama arka planda
         // calismaya devam eder). Tray ikonu yuklenemediyse (createTray() basarisiz
         // olursa 'tray' hic atanmaz, bkz. asagidaki 'minimize' handler'iyla ayni
@@ -297,14 +313,6 @@ function createWindow() {
             mainWindow.hide();
         } else if (!isQuitting) {
             isQuitting = true;
-        }
-        if (store) {
-            store.set('windowState', {
-                width: mainWindow.getBounds().width,
-                height: mainWindow.getBounds().height,
-                x: mainWindow.getBounds().x,
-                y: mainWindow.getBounds().y
-            });
         }
     });
 
@@ -367,28 +375,18 @@ function createOverlayWindow() {
     if (overlayWindow && !overlayWindow.isDestroyed()) {
         setOverlayLocked(false);
         overlayWindow.showInactive();
+        syncOverlayTrayState();
         return;
     }
     overlayWindow = null;
 
-    const savedOverlayState = store ? store.get('overlayState', {
-        width: 520, height: 240, x: undefined, y: undefined
-    }) : { width: 520, height: 240, x: undefined, y: undefined };
-    const area = screen.getPrimaryDisplay().workArea;
-    const width = Math.min(area.width, Math.max(320, Number(savedOverlayState.width) || 520));
-    const height = Math.min(area.height, Math.max(220, Number(savedOverlayState.height) || 240));
-    // Ekran çıkarıldıysa pencere kaybolmasın; yalnız görünür kayıtlı konumu kullan.
-    const visible = screen.getAllDisplays().some(d => Number.isFinite(savedOverlayState.x)
-        && Number.isFinite(savedOverlayState.y) && savedOverlayState.x >= d.workArea.x
-        && savedOverlayState.y >= d.workArea.y && savedOverlayState.x + width <= d.workArea.x + d.workArea.width
-        && savedOverlayState.y + height <= d.workArea.y + d.workArea.height);
+    const savedOverlayState = store ? store.get('overlayState') : null;
+    const bounds = restoreWindowBounds(savedOverlayState, screen.getAllDisplays(), screen.getPrimaryDisplay(), {
+        width: 520, height: 240, minWidth: 320, minHeight: 220, bottomMargin: 48,
+    });
 
     overlayWindow = new BrowserWindow({
-        width, height,
-        x: visible ? savedOverlayState.x : area.x + Math.round((area.width - width) / 2),
-        y: visible ? savedOverlayState.y : area.y + area.height - height - 48,
-        minWidth: 320,
-        minHeight: 220,
+        ...bounds,
         frame: false,
         alwaysOnTop: true,
         transparent: true,
@@ -426,7 +424,9 @@ function createOverlayWindow() {
         overlayLockShortcut = false;
         overlayLocked = false;
         overlayWindow = null;
+        syncOverlayTrayState();
     });
+    syncOverlayTrayState();
 }
 
 function toggleOverlayWindow() {
@@ -830,14 +830,13 @@ function createTray() {
         },
         { type: 'separator' },
         {
+            id: 'mini-overlay',
             label: 'Mini Overlay Göster/Gizle',
             type: 'checkbox',
             checked: false,
-            click: (menuItem) => {
+            click: () => {
                 toggleOverlayWindow();
-                // Pencere kullanicinin X'e basmasiyla da kapanabilir; checkbox
-                // durumunu asil pencere varligina gore geri esitle.
-                menuItem.checked = !!overlayWindow;
+                syncOverlayTrayState();
             }
         },
         {
@@ -859,7 +858,8 @@ function createTray() {
         }
     ]);
 
-    tray.setContextMenu(contextMenu);
+    trayContextMenu = contextMenu;
+    syncOverlayTrayState();
 
     tray.on('click', () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;

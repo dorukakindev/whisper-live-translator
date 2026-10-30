@@ -26,6 +26,8 @@ app.whenReady().then(async () => {
         overlayLockShortcut: false, serverReady: true, PORT: server.address().port,
         APP_TOKEN: 'fixture-token',
         restrictWindowNavigation() {}, dialog: {showErrorBox() {throw Error('not ready');}}};
+    environment.restoreWindowBounds = require('./main_helpers').restoreWindowBounds;
+    environment.syncOverlayTrayState = () => {};
     const source = fs.readFileSync('main.js', 'utf8');
     const factory = new Function(...Object.keys(environment),
         source.slice(source.indexOf('function setOverlayLocked('), source.indexOf('let pythonProcess;')) +
