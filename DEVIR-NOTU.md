@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-10-30 22:21 — pencere konumu, büyütme ve overlay tepsi durumu (PR #65)](docs/devir/2026-10-30-2221.md)
+Güncel devir notu: [2026-10-30 22:36 — PR #65 main'e alındı; konuşmacı ve model yanıtları düzeltildi (PR #66)](docs/devir/2026-10-30-2236.md)
+
+Önceki devir notu: [2026-10-30 22:21 — pencere konumu, büyütme ve overlay tepsi durumu (PR #65)](docs/devir/2026-10-30-2221.md)
 
 Önceki çalışma dalındaki not: [2026-10-12 18:54 — API girdi sertleştirmesi; henüz main'e alınmadı](https://github.com/dorukakindev/whisper-live-translator/blob/devin/ara1-input-hardening/docs/devir/2026-10-12-1854.md)
 
