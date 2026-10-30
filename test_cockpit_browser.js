@@ -541,6 +541,20 @@ app.whenReady().then(async () => {
             const failedResetPreserved = Boolean(speakers['1'])
                 && document.querySelector('#speakersList .speaker-name-input')?.value === 'Test speaker'
                 && alerts.at(-1).type === 'error';
+            let finishName;
+            window.fetch = () => new Promise(resolve => {finishName = resolve;});
+            const savingName = updateSpeakerName('1','  New speaker  ');
+            const nameInputBusy = document.querySelector('#speakersList .speaker-name-input').disabled
+                && document.querySelector('#speakersList .speaker-name-input').value === 'New speaker'
+                && speakers['1'].name === 'Test speaker';
+            finishName({ok:false,status:500,json:async()=>({success:true})});
+            await savingName;
+            const nameRollback = document.querySelector('#speakersList .speaker-name-input').value === 'Test speaker'
+                && !document.querySelector('#speakersList .speaker-name-input').disabled;
+            window.fetch = async () => ({ok:true,json:async()=>({success:true})});
+            await updateSpeakerName('1','  New speaker  ');
+            const nameConfirmed = speakers['1'].name === 'New speaker'
+                && document.querySelector('#speakersList .speaker-name-input').value === 'New speaker';
             let finishReset, calls = 0;
             window.fetch = () => {calls++; return new Promise(resolve => {finishReset = resolve;});};
             const pendingReset = resetSpeakers();
@@ -584,7 +598,7 @@ app.whenReady().then(async () => {
             window.fetch = async () => {throw Error('fixture offline');};
             await checkInstalledModels();
             const modelErrorVisible = alerts.at(-1).type === 'error';
-            return {loadOwnership, loadRecovery, failedResetPreserved, buttonBusy, successfulReset, capturePreserved,
+            return {nameInputBusy, nameRollback, nameConfirmed, loadOwnership, loadRecovery, failedResetPreserved, buttonBusy, successfulReset, capturePreserved,
                 modelReady, modelMissing, modelErrorVisible};
         } finally {
             window.fetch = oldFetch; window.confirm = oldConfirm; showAlert = oldAlert;

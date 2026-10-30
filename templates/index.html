@@ -2698,6 +2698,7 @@
         let translationKeyAvailability = {};
         let speakerDiarizationEnabled = false;
         let speakers = {};
+        const _speakerNameRequests = new Map();
         let speakerColors = {};
         let nextColorIndex = 1;
         let _speakerResetInFlight = false;
@@ -3069,14 +3070,17 @@
             if (Object.keys(speakers).length > 0) {
                 let html = '';
                 for (const [id, speaker] of Object.entries(speakers)) {
+                    const pending = _speakerNameRequests.get(id);
+                    const saving = pending?.speaker === speaker;
+                    const displayName = saving ? pending.name : speaker.name;
                     html += `
                         <div class="speaker-item">
                             <div class="speaker-avatar speaker-${speaker.color}" style="background-color: var(--speaker${speaker.color});">
-                                ${escapeHtml(speaker.name.substring(0, 2).toUpperCase())}
+                                ${escapeHtml(displayName.substring(0, 2).toUpperCase())}
                             </div>
                             <div class="speaker-info">
                                 <input type="text" class="speaker-name-input"
-                                       value="${escapeHtml(speaker.name)}"
+                                       value="${escapeHtml(displayName)}" ${saving ? 'disabled' : ''}
                                        onchange="updateSpeakerName('${escapeJsString(id)}', this.value)"
                                        placeholder="İsim girin">
                                 <div class="speaker-count">${speaker.count} konuşma</div>
@@ -3095,23 +3099,44 @@
         }
 
         // Konuşmacı adını güncelle
-        function updateSpeakerName(speakerId, newName) {
-            if (speakers[speakerId]) {
-                speakers[speakerId].name = newName;
-
-                // Sunucuya gönder
-                fetch('/api/update_speaker_name', {
+        async function updateSpeakerName(speakerId, newName) {
+            const id = String(speakerId);
+            const speaker = speakers[id];
+            if (!speaker || _speakerNameRequests.get(id)?.speaker === speaker) return false;
+            // Python gibi Unicode kod noktalarini say; emojiyi ortadan bolme.
+            const name = typeof newName === 'string' ? Array.from(newName.trim()).slice(0, 80).join('') : '';
+            if (!name) {
+                renderSpeakerSummary();
+                showAlert('Konuşmacı adı kaydedilemedi', 'error');
+                return false;
+            }
+            const entry = {speaker, name, previous: speaker.name};
+            _speakerNameRequests.set(id, entry);
+            renderSpeakerSummary();
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            const ownsRequest = () => speakers[id] === speaker && _speakerNameRequests.get(id) === entry;
+            try {
+                const response = await fetch('/api/update_speaker_name', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ speaker_id: speakerId, name: newName })
-                }).then(r => {
-                    if (!r.ok) throw new Error('HTTP ' + r.status);
-                    return r.json();
-                }).then(data => {
-                    if (!data || !data.success) {
-                        showAlert('Konuşmacı adı kaydedilemedi', 'error');
-                    }
-                }).catch(() => showAlert('Bağlantı hatası: konuşmacı adı kaydedilemedi', 'error'));
+                    body: JSON.stringify({ speaker_id: id, name }),
+                    signal: controller.signal
+                });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const data = await response.json();
+                if (data?.success !== true) throw new Error('Konuşmacı adı kaydedilemedi');
+                if (!ownsRequest()) return false;
+                // Arada baska pencereden gelen daha yeni socket adini geri alma.
+                if (speaker.name === entry.previous || speaker.name === name) speaker.name = name;
+                return true;
+            } catch (_) {
+                if (ownsRequest()) showAlert('Konuşmacı adı kaydedilemedi', 'error');
+                return false;
+            } finally {
+                clearTimeout(timer);
+                if (_speakerNameRequests.get(id) === entry) _speakerNameRequests.delete(id);
+                if (speakers[id] === speaker) renderSpeakerSummary();
             }
         }
 
