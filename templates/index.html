@@ -2682,6 +2682,7 @@
         const MAX_DOM_ITEMS = 100;  // DOM'da maksimum item sayısı (performance için)
         let selectedModel = 'medium';
         let _modelCheckSerial = 0;
+        let _modelLoadInFlight = false;
         let modelStatus = {};
         let settings = {
             silence_duration: 1.2,
@@ -3369,7 +3370,13 @@
 
         // Model yükle
         async function loadSelectedModel() {
-            const modelEl = document.querySelector(`[data-model="${selectedModel}"]`);
+            if (_modelLoadInFlight) {
+                showAlert('Model zaten indiriliyor...', 'warning');
+                return;
+            }
+            // Secim istek surerken degisebilir; sonuc her zaman istenen modele aittir.
+            const requestedModel = selectedModel;
+            const modelEl = document.querySelector(`[data-model="${requestedModel}"]`);
             if (!modelEl) {
                 showAlert('Geçersiz model seçimi.', 'warning');
                 return;
@@ -3382,7 +3389,10 @@
 
             // Yukleme oncesinde baslayan kontrol eski secimi geri getiremesin.
             ++_modelCheckSerial;
-            showAlert(`${selectedModel} modeli yükleniyor...`, 'info');
+            _modelLoadInFlight = true;
+            const loadButton = document.getElementById('modelLoadBtn');
+            loadButton.disabled = true;
+            showAlert(`${requestedModel} modeli yükleniyor...`, 'info');
             modelEl.classList.add('downloading');
             document.getElementById('downloadProgress').classList.add('active');
 
@@ -3391,35 +3401,35 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        model: selectedModel,
+                        model: requestedModel,
                         use_cpu: document.getElementById('useCpuToggle').checked
                     })
                 });
 
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const data = await response.json();
 
-                if (data.success) {
-                    modelEl.classList.remove('downloading');
+                if (data.success === true) {
                     modelEl.classList.add('installed');
-                    document.getElementById('downloadProgress').classList.remove('active');
 
                     showAlert(data.gpu_fallback
-                        ? `${selectedModel} GPU'da yüklenemedi; CPU kullanılıyor`
-                        : `${selectedModel} modeli başarıyla yüklendi (${data.device})`,
+                        ? `${requestedModel} GPU'da yüklenemedi; CPU kullanılıyor`
+                        : `${requestedModel} modeli başarıyla yüklendi (${data.device})`,
                         data.gpu_fallback ? 'warning' : 'success');
-                    document.getElementById('statusText').textContent = `Hazır - ${selectedModel} (${data.device})`;
+                    document.getElementById('statusText').textContent = `Hazır - ${requestedModel} (${data.device})`;
                     document.getElementById('statusDot').className = 'status-dot inactive';
                     document.getElementById('startBtn').disabled = false;
-                    updateSetupChecklist({model_loaded: true, model_name: selectedModel});
+                    updateSetupChecklist({model_loaded: true, model_name: requestedModel});
                 } else {
-                    modelEl.classList.remove('downloading');
-                    document.getElementById('downloadProgress').classList.remove('active');
                     showAlert(`Model yüklenemedi: ${data.error}`, 'error');
                 }
             } catch (error) {
+                showAlert(`Hata: ${error.message}`, 'error');
+            } finally {
                 modelEl.classList.remove('downloading');
                 document.getElementById('downloadProgress').classList.remove('active');
-                showAlert(`Hata: ${error.message}`, 'error');
+                _modelLoadInFlight = false;
+                loadButton.disabled = false;
             }
         }
 

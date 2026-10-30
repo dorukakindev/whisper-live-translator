@@ -23,13 +23,14 @@ function deferred() {
 }
 function world(fetch) {
     const alerts = [], timers = new Map(), models = ['tiny', 'medium'].map(model => ({dataset: {model}, classList: classes(['installed'])}));
-    const elements = {resetSpeakersBtn: {disabled: false}, startBtn: {disabled: true}, statusText: {textContent: 'Dinleniyor'},
+    const elements = {modelLoadBtn: {disabled:false}, resetSpeakersBtn: {disabled: false}, startBtn: {disabled: true}, statusText: {textContent: 'Dinleniyor'},
         useCpuToggle: {checked: true}, downloadProgress: {classList: classes()}, statusDot: {className: '', classList: classes()},
         deviceSelect: {value:'0'}, setupModel: {dataset:{}}, setupDevice: {dataset:{}},
         setupAi: {dataset:{}}, setupStart: {dataset:{}}};
     let resetCount = 0, confirmations = 0, timerId = 0;
     const ctx = vm.createContext({
         _speakerResetInFlight: false, _modelCheckSerial: 0, isCapturing: false, selectedModel: 'medium',
+        _modelLoadInFlight: false,
         _setupModelLoaded: false, _lastAiKeyStatus: 'valid', updateReadiness() {},
         AbortController, fetch, console: {error() {}},
         setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); },
@@ -46,6 +47,46 @@ function world(fetch) {
 
 const cases = [];
 function test(name, fn) { cases.push([name, fn]); }
+
+test('Yukleme: beklerken secilen baska model basari sonucu gibi gosterilmez', async () => {
+    const pending = deferred();
+    const w = world(() => pending.promise);
+    const loading = w.ctx.loadSelectedModel();
+    w.ctx.selectModel('tiny');
+    pending.resolve(response({success:true,device:'cpu'}));
+    await loading;
+    assert(w.elements.statusText.textContent.includes('medium'), 'Yuklenmeyen model hazir gosterildi');
+    assert.strictEqual(w.ctx.selectedModel, 'tiny', 'Kullanicinin yeni secimi ezildi');
+    assert(w.alerts.some(a => a.type === 'success' && a.message.includes('medium')));
+});
+test('Yukleme: farkli modele tiklamak ikinci eszamanli istek baslatmaz', async () => {
+    const pending = deferred();
+    let calls = 0;
+    const w = world(() => {calls++; return pending.promise;});
+    const loading = w.ctx.loadSelectedModel();
+    assert.strictEqual(w.elements.modelLoadBtn.disabled, true);
+    w.ctx.selectModel('tiny');
+    const duplicate = w.ctx.loadSelectedModel();
+    assert.strictEqual(calls, 1);
+    pending.resolve(response({success:true,device:'cpu'}));
+    await Promise.all([loading, duplicate]);
+    assert.strictEqual(w.elements.modelLoadBtn.disabled, false);
+    assert(!w.elements.downloadProgress.classList.contains('active'));
+});
+test('Yukleme: HTTP/JSON/ag hatalari dugmeyi kurtarir ve sahte basari vermez', async () => {
+    for (const fetch of [async () => response({success:true,device:'cpu'},false),
+        async () => {throw Error('offline');}, async () => ({ok:true,json:async()=>{throw Error('JSON');}}),
+        async () => response({success:false,error:'fixture'})]) {
+        const w = world(fetch);
+        await w.ctx.loadSelectedModel();
+        assert(!w.alerts.some(a => a.type === 'success'));
+        assert.strictEqual(w.elements.modelLoadBtn.disabled,false);
+        assert(!w.elements.downloadProgress.classList.contains('active'));
+        w.ctx.fetch = async () => response({success:true,device:'cpu'});
+        await w.ctx.loadSelectedModel();
+        assert(w.alerts.some(a => a.type === 'success'));
+    }
+});
 
 test('Hazirlik: kismi AI/cihaz guncellemesi yuklu model bilgisini silmez', async () => {
     const w = world(async () => response({}));
