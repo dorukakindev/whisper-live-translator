@@ -1853,7 +1853,7 @@
                                 Henüz konuşmacı algılanmadı
                             </div>
                         </div>
-                        <button class="btn btn-secondary" onclick="resetSpeakers()"
+                        <button class="btn btn-secondary" id="resetSpeakersBtn" onclick="resetSpeakers()"
                             style="width: 100%; margin-top: 10px; font-size: 14px;">
                             <span>🔄</span> Konuşmacıları Sıfırla
                         </button>
@@ -2679,6 +2679,7 @@
         let _pageInitialized = false;
         const MAX_DOM_ITEMS = 100;  // DOM'da maksimum item sayısı (performance için)
         let selectedModel = 'medium';
+        let _modelCheckSerial = 0;
         let modelStatus = {};
         let settings = {
             silence_duration: 1.2,
@@ -2696,6 +2697,7 @@
         let speakers = {};
         let speakerColors = {};
         let nextColorIndex = 1;
+        let _speakerResetInFlight = false;
 
         // Context buffer sayacı
         let contextBufferSize = 0;
@@ -2972,16 +2974,33 @@
 
         // Konuşmacıları sıfırla
         async function resetSpeakers() {
+            if (_speakerResetInFlight) return false;
             if (!confirm('Tüm konuşmacı bilgileri sıfırlanacak. Emin misiniz?')) {
-                return;
+                return false;
             }
 
-            resetSpeakerSummary();
-
-            // Sunucuya gönder
-            await fetch('/api/reset_speakers', { method: 'POST' });
-
-            showAlert('Konuşmacılar sıfırlandı', 'info');
+            _speakerResetInFlight = true;
+            const button = document.getElementById('resetSpeakersBtn');
+            if (button) button.disabled = true;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            try {
+                const response = await fetch('/api/reset_speakers', { method: 'POST', signal: controller.signal });
+                const data = await response.json();
+                if (!response.ok || data?.success !== true) throw new Error('Konuşmacılar sıfırlanamadı');
+                // Sunucu onaylamadan yerel listeyi silme; hata halinde tekrar denenebilir.
+                resetSpeakerSummary();
+                showAlert('Konuşmacılar sıfırlandı', 'info');
+                return true;
+            } catch (error) {
+                console.error('Konuşmacı sıfırlama hatası:', error);
+                showAlert('Konuşmacılar sıfırlanamadı. Bağlantıyı kontrol edip tekrar deneyin.', 'error');
+                return false;
+            } finally {
+                clearTimeout(timer);
+                _speakerResetInFlight = false;
+                if (button) button.disabled = false;
+            }
         }
 
         // Konuşmacı listesini güncelle
@@ -3359,6 +3378,8 @@
                 return;
             }
 
+            // Yukleme oncesinde baslayan kontrol eski secimi geri getiremesin.
+            ++_modelCheckSerial;
             showAlert(`${selectedModel} modeli yükleniyor...`, 'info');
             modelEl.classList.add('downloading');
             document.getElementById('downloadProgress').classList.add('active');
@@ -3401,25 +3422,40 @@
 
         // Yüklü modelleri kontrol et
         async function checkInstalledModels() {
+            const serial = ++_modelCheckSerial;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
             try {
-                const response = await fetch('/api/check_models');
+                const response = await fetch('/api/check_models', { signal: controller.signal });
+                if (!response.ok) throw new Error('Model listesi alınamadı');
                 const data = await response.json();
-
-                data.installed.forEach(model => {
-                    const modelEl = document.querySelector(`[data-model="${model}"]`);
-                    if (modelEl) {
-                        modelEl.classList.add('installed');
-                    }
-                });
-
-                // Eğer yüklü model varsa otomatik seç
-                if (data.current_model) {
-                    selectModel(data.current_model);
-                    document.getElementById('statusText').textContent = `Hazır - ${data.current_model}`;
-                    document.getElementById('startBtn').disabled = false;
+                if (serial !== _modelCheckSerial) return false;
+                const options = Array.from(document.querySelectorAll('.model-option'));
+                const current = options.find(el => el.dataset.model === data?.current_model);
+                if (!Array.isArray(data?.installed) || !data.installed.every(model => typeof model === 'string')
+                        || (data.current_model != null && typeof data.current_model !== 'string')
+                        || (data.current_model && !current)) {
+                    throw new Error('Model listesi alınamadı');
                 }
+
+                const installed = new Set(data.installed);
+                options.forEach(el => el.classList.toggle('installed', installed.has(el.dataset.model)));
+
+                // Kurulu dosya listesi canli yakalamanin durumunu degistirmemeli.
+                if (!isCapturing) {
+                    if (current) selectModel(current.dataset.model);
+                    document.getElementById('statusText').textContent = current
+                        ? `Hazır - ${current.dataset.model}` : 'Model seçin ve yükleyin';
+                    document.getElementById('startBtn').disabled = !current;
+                }
+                return true;
             } catch (error) {
+                if (serial !== _modelCheckSerial) return false;
                 console.error('Model kontrolü başarısız:', error);
+                showAlert('Model listesi alınamadı. Bağlantıyı kontrol edip tekrar deneyin.', 'error');
+                return false;
+            } finally {
+                clearTimeout(timer);
             }
         }
 

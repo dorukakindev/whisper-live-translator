@@ -511,6 +511,55 @@ app.whenReady().then(async () => {
         return {on,off};
     })()`);
     assert(modeChecks.on && modeChecks.off, JSON.stringify(modeChecks));
+    const settingsChecks = await win.webContents.executeJavaScript(`(async () => {
+        const oldFetch = window.fetch, oldConfirm = window.confirm, oldAlert = showAlert;
+        const wasCapturing = isCapturing;
+        const alerts = [];
+        showAlert = (message, type) => alerts.push({message, type});
+        window.confirm = () => true;
+        try {
+            speakers = {'1': {name:'Test speaker', count:1, color:1}};
+            speakerColors = {'1':1};
+            renderSpeakerSummary();
+            window.fetch = async () => ({ok:false, json:async()=>({success:true})});
+            await resetSpeakers();
+            const failedResetPreserved = Boolean(speakers['1'])
+                && document.querySelector('#speakersList .speaker-name-input')?.value === 'Test speaker'
+                && alerts.at(-1).type === 'error';
+            let finishReset, calls = 0;
+            window.fetch = () => {calls++; return new Promise(resolve => {finishReset = resolve;});};
+            const pendingReset = resetSpeakers();
+            const buttonBusy = document.getElementById('resetSpeakersBtn').disabled;
+            await resetSpeakers();
+            finishReset({ok:true, json:async()=>({success:true})});
+            await pendingReset;
+            const successfulReset = Object.keys(speakers).length === 0
+                && !document.getElementById('resetSpeakersBtn').disabled && calls === 1;
+            isCapturing = true;
+            document.getElementById('startBtn').disabled = true;
+            document.getElementById('statusText').textContent = 'Dinleniyor';
+            window.fetch = async () => ({ok:true, json:async()=>({installed:['tiny'], current_model:'tiny'})});
+            await checkInstalledModels();
+            const capturePreserved = document.getElementById('startBtn').disabled
+                && document.getElementById('statusText').textContent === 'Dinleniyor';
+            isCapturing = false;
+            await checkInstalledModels();
+            const modelReady = selectedModel === 'tiny' && !document.getElementById('startBtn').disabled
+                && !document.querySelector('[data-model="medium"]').classList.contains('installed');
+            window.fetch = async () => ({ok:true, json:async()=>({installed:[], current_model:null})});
+            await checkInstalledModels();
+            const modelMissing = document.getElementById('startBtn').disabled;
+            window.fetch = async () => {throw Error('fixture offline');};
+            await checkInstalledModels();
+            const modelErrorVisible = alerts.at(-1).type === 'error';
+            return {failedResetPreserved, buttonBusy, successfulReset, capturePreserved,
+                modelReady, modelMissing, modelErrorVisible};
+        } finally {
+            window.fetch = oldFetch; window.confirm = oldConfirm; showAlert = oldAlert;
+            isCapturing = wasCapturing;
+        }
+    })()`);
+    assert(Object.values(settingsChecks).every(Boolean), JSON.stringify(settingsChecks));
     let overlay = fs.readFileSync(path.join(__dirname, 'templates', 'overlay.html'), 'utf8');
     overlay = overlay.replace('<script src="/static/socket.io.min.js"></script>', '<script>window.overlayEvents={};function io(){return {on(name,fn){overlayEvents[name]=fn;}};}</script>');
     for (const name of ['runtime-safety.js', 'html-utils.js', 'i18n.js']) overlay = overlay.replace(`<script src="/static/${name}"></script>`, `<script>${fs.readFileSync(path.join(__dirname,'static',name),'utf8')}</script>`);
