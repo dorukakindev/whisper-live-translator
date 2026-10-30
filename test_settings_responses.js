@@ -24,10 +24,13 @@ function deferred() {
 function world(fetch) {
     const alerts = [], timers = new Map(), models = ['tiny', 'medium'].map(model => ({dataset: {model}, classList: classes(['installed'])}));
     const elements = {resetSpeakersBtn: {disabled: false}, startBtn: {disabled: true}, statusText: {textContent: 'Dinleniyor'},
-        useCpuToggle: {checked: true}, downloadProgress: {classList: classes()}, statusDot: {className: ''}};
+        useCpuToggle: {checked: true}, downloadProgress: {classList: classes()}, statusDot: {className: '', classList: classes()},
+        deviceSelect: {value:'0'}, setupModel: {dataset:{}}, setupDevice: {dataset:{}},
+        setupAi: {dataset:{}}, setupStart: {dataset:{}}};
     let resetCount = 0, confirmations = 0, timerId = 0;
     const ctx = vm.createContext({
         _speakerResetInFlight: false, _modelCheckSerial: 0, isCapturing: false, selectedModel: 'medium',
+        _setupModelLoaded: false, _lastAiKeyStatus: 'valid', updateReadiness() {},
         AbortController, fetch, console: {error() {}},
         setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); },
         confirm() { confirmations++; return true; }, resetSpeakerSummary() { resetCount++; },
@@ -36,12 +39,36 @@ function world(fetch) {
             querySelector: selector => models.find(m => selector === `[data-model="${m.dataset.model}"]`) || null},
     });
     vm.runInContext(part('        async function resetSpeakers()', '        // Konuşmacı listesini güncelle'), ctx);
+    vm.runInContext(part('        function updateSetupChecklist(', '        function applyRuntimeSettings('), ctx);
     vm.runInContext(part('        function selectModel(', '        // Ses cihazlarını yükle'), ctx);
     return {ctx, alerts, timers, models, elements, get resets() {return resetCount;}, get confirmations() {return confirmations;}};
 }
 
 const cases = [];
 function test(name, fn) { cases.push([name, fn]); }
+
+test('Hazirlik: kismi AI/cihaz guncellemesi yuklu model bilgisini silmez', async () => {
+    const w = world(async () => response({}));
+    w.ctx.updateSetupChecklist({model_loaded:true});
+    w.ctx.updateSetupChecklist({ai_key_status:'valid'});
+    w.ctx.updateSetupChecklist();
+    assert.strictEqual(w.elements.setupModel.dataset.ready, 'true');
+    assert.strictEqual(w.elements.setupStart.dataset.ready, 'true');
+    w.elements.statusDot.classList.add('active');
+    w.ctx.updateSetupChecklist({model_loaded:false});
+    assert.strictEqual(w.elements.setupModel.dataset.ready, 'false', 'Eski aktif nokta sunucu model durumunu ezdi');
+});
+test('Hazirlik: model yukleme ve model listesi sonucu ayni gostergeleri gunceller', async () => {
+    const w = world(async () => response({success:true, device:'cpu'}));
+    await w.ctx.loadSelectedModel();
+    assert.strictEqual(w.elements.setupModel.dataset.ready, 'true');
+    w.ctx.fetch = async () => response({installed:[], current_model:null});
+    await w.ctx.checkInstalledModels();
+    assert.strictEqual(w.elements.setupModel.dataset.ready, 'false');
+    w.ctx.fetch = async () => response({installed:['tiny'], current_model:'tiny'});
+    await w.ctx.checkInstalledModels();
+    assert.strictEqual(w.elements.setupStart.dataset.ready, 'true');
+});
 
 test('Reset: HTTP/JSON/ag hatasinda liste korunur, basari bildirimi gosterilmez', async () => {
     for (const fetch of [async () => response({success: true}, false), async () => response({success: false}),

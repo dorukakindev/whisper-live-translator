@@ -2518,7 +2518,10 @@
             if (warning) warning.classList.remove('visible');
         }
 
+        let _setupModelLoaded = false;
         function updateSetupChecklist(status = {}) {
+            // AI/cihaz gibi kismi guncellemeler son onaylanan model bilgisini silmesin.
+            if (typeof status.model_loaded === 'boolean') _setupModelLoaded = status.model_loaded;
             if (typeof updateReadiness === 'function') updateReadiness(status);
             const set = (id, ready, readyText, pendingText) => {
                 const el = document.getElementById(id);
@@ -2526,8 +2529,7 @@
                 el.dataset.ready = String(Boolean(ready));
                 el.textContent = `${ready ? 'Hazır — ' : 'Gerekli — '}${ready ? readyText : pendingText}`;
             };
-            const modelReady = Boolean(status.model_loaded)
-                || document.getElementById('statusDot')?.classList.contains('active');
+            const modelReady = _setupModelLoaded;
             const deviceReady = Boolean(document.getElementById('deviceSelect')?.value);
             const aiState = String(status.ai_key_status || _lastAiKeyStatus);
             set('setupModel', modelReady, 'model yüklü', 'model seç ve yükle');
@@ -3408,6 +3410,7 @@
                     document.getElementById('statusText').textContent = `Hazır - ${selectedModel} (${data.device})`;
                     document.getElementById('statusDot').className = 'status-dot inactive';
                     document.getElementById('startBtn').disabled = false;
+                    updateSetupChecklist({model_loaded: true, model_name: selectedModel});
                 } else {
                     modelEl.classList.remove('downloading');
                     document.getElementById('downloadProgress').classList.remove('active');
@@ -3440,6 +3443,7 @@
 
                 const installed = new Set(data.installed);
                 options.forEach(el => el.classList.toggle('installed', installed.has(el.dataset.model)));
+                updateSetupChecklist({model_loaded: Boolean(current), model_name: current?.dataset.model || ''});
 
                 // Kurulu dosya listesi canli yakalamanin durumunu degistirmemeli.
                 if (!isCapturing) {

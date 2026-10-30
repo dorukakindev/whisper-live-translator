@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-10-30 22:36 — PR #65 main'e alındı; konuşmacı ve model yanıtları düzeltildi (PR #66)](docs/devir/2026-10-30-2236.md)
+Güncel devir notu: [2026-10-30 22:43 — PR #66 main'e alındı; model hazırlık göstergesi (PR #67)](docs/devir/2026-10-30-2243.md)
+
+Önceki devir notu: [2026-10-30 22:36 — PR #65 main'e alındı; konuşmacı ve model yanıtları düzeltildi (PR #66)](docs/devir/2026-10-30-2236.md)
 
 Önceki devir notu: [2026-10-30 22:21 — pencere konumu, büyütme ve overlay tepsi durumu (PR #65)](docs/devir/2026-10-30-2221.md)
 
