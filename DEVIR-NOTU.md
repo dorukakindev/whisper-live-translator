@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-10-30 23:07 — PR #69 main'e alındı; dışa aktarma doğrulaması (PR #70)](docs/devir/2026-10-30-2307.md)
+Güncel devir notu: [2026-10-30 23:15 — PR #70 main birleştirmesi ve yerel eşitleme](docs/devir/2026-10-30-2315.md)
+
+Önceki devir notu: [2026-10-30 23:07 — PR #69 main'e alındı; dışa aktarma doğrulaması (PR #70)](docs/devir/2026-10-30-2307.md)
 
 Önceki devir notu: [2026-10-30 22:58 — PR #68 main'e alındı; konuşmacı adı kaydı (PR #69)](docs/devir/2026-10-30-2258.md)
 
