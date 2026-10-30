@@ -1,6 +1,10 @@
 # Devir notları
 
-Güncel devir notu: [2026-09-30 02:31 — yerel main'in uzak main'e fast-forward eşitlemesi (PR #45–#49)](docs/devir/2026-09-30-0231.md)
+Güncel devir notu: [2026-10-30 22:21 — pencere konumu, büyütme ve overlay tepsi durumu (PR #65)](docs/devir/2026-10-30-2221.md)
+
+Önceki çalışma dalındaki not: [2026-10-12 18:54 — API girdi sertleştirmesi; henüz main'e alınmadı](https://github.com/dorukakindev/whisper-live-translator/blob/devin/ara1-input-hardening/docs/devir/2026-10-12-1854.md)
+
+Önceki devir notu: [2026-09-30 02:31 — yerel main'in uzak main'e fast-forward eşitlemesi (PR #45–#49)](docs/devir/2026-09-30-0231.md)
 
 Önceki devir notu: [2026-09-30 02:11 — Y5: overlay reconnect capture-durumu senkronu](docs/devir/2026-09-30-0211.md)
 
