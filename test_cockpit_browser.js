@@ -606,6 +606,42 @@ app.whenReady().then(async () => {
         }
     })()`);
     assert(Object.values(settingsChecks).every(Boolean), JSON.stringify(settingsChecks));
+    const exportChecks = await win.webContents.executeJavaScript(`(async () => {
+        const oldFetch=window.fetch, oldAlert=showAlert, oldCreate=document.createElement;
+        const oldUrl=URL.createObjectURL;
+        let lastBlob, filename='', clicks=0;
+        const alerts=[];
+        showAlert=(message,type)=>alerts.push({message,type});
+        URL.createObjectURL=blob=>{lastBlob=blob;return oldUrl.call(URL,blob);};
+        document.createElement=function(tag,...args){
+            const el=oldCreate.call(document,tag,...args);
+            if(tag==='a') el.click=()=>{clicks++;filename=el.download;};
+            return el;
+        };
+        try {
+            window.fetch=async()=>({ok:false,status:500,json:async()=>({transcriptions:[{text:'fixture'}]})});
+            await downloadTranscriptions();
+            const rejected=clicks===0 && alerts.at(-1).type==='error'
+                && !alerts.at(-1).message.includes('İndirilecek kayıt yok');
+            document.getElementById('exportFormat').value='srt';
+            window.fetch=async()=>({ok:true,json:async()=>({transcriptions:[
+                {text:'Bir'}, {text:'İkinci kayıt',start_seconds:null,end_seconds:null}]})});
+            await downloadTranscriptions();
+            const validSrt=(await lastBlob.text()).includes('00:00:03,000 --> 00:00:05,500');
+            let finish;
+            window.fetch=()=>new Promise(resolve=>{finish=resolve;});
+            document.getElementById('exportFormat').value='txt';
+            const pending=downloadTranscriptions();
+            document.getElementById('exportFormat').value='json';
+            finish({ok:true,json:async()=>({transcriptions:[{text:'Türkçe ı ş ğ'}]})});
+            await pending;
+            const formatPreserved=filename.endsWith('.txt') && (await lastBlob.text()).includes('Türkçe ı ş ğ');
+            return {rejected,validSrt,formatPreserved};
+        } finally {
+            window.fetch=oldFetch;showAlert=oldAlert;document.createElement=oldCreate;URL.createObjectURL=oldUrl;
+        }
+    })()`);
+    assert(Object.values(exportChecks).every(Boolean),JSON.stringify(exportChecks));
     let overlay = fs.readFileSync(path.join(__dirname, 'templates', 'overlay.html'), 'utf8');
     overlay = overlay.replace('<script src="/static/socket.io.min.js"></script>', '<script>window.overlayEvents={};function io(){return {on(name,fn){overlayEvents[name]=fn;}};}</script>');
     for (const name of ['runtime-safety.js', 'html-utils.js', 'i18n.js']) overlay = overlay.replace(`<script src="/static/${name}"></script>`, `<script>${fs.readFileSync(path.join(__dirname,'static',name),'utf8')}</script>`);

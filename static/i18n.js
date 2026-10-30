@@ -297,6 +297,7 @@
         'Konuşmacı tanıma için Hugging Face token gerekli': 'Hugging Face token required for speaker diarization',
         'Konuşmacı:': 'Speaker:',
         'Konuşmacılar sıfırlandı': 'Speakers reset',
+        'Kayıtlar indirilemedi. Bağlantıyı kontrol edip tekrar deneyin.': 'Transcripts could not be downloaded. Check your connection and try again.',
         'Konuşmacılar sıfırlanamadı': 'Speakers could not be reset',
         'Konuşmacılar sıfırlanamadı. Bağlantıyı kontrol edip tekrar deneyin.': 'Speakers could not be reset. Check your connection and try again.',
         'Konuşmalarda ara': 'Search conversations',

@@ -4772,14 +4772,28 @@
 
         // Transcription'ları indir
         async function downloadTranscriptions() {
-            // Tüm oturumu backend'den al (DOM yalnizca son ~100 ogeyi tutar)
+            // Indirme basladiktan sonra degisen secim dosyanin bicimini degistirmesin.
+            const requestedFormat = document.getElementById('exportFormat')?.value;
+            const format = ['txt', 'json', 'srt'].includes(requestedFormat) ? requestedFormat : 'txt';
+            // DOM'daki ~100 ogeyle sinirlama; kayitlari backend'den al.
             let txs = [];
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
             try {
-                const r = await fetch('/api/transcriptions');
+                const r = await fetch('/api/transcriptions', {signal: controller.signal});
+                if (!r.ok) throw new Error('HTTP ' + r.status);
                 const d = await r.json();
-                txs = Array.isArray(d.transcriptions) ? d.transcriptions : [];
+                if (!Array.isArray(d?.transcriptions) || !d.transcriptions.every(t =>
+                    t && typeof t === 'object' && !Array.isArray(t) && typeof t.text === 'string')) {
+                    throw new Error('Invalid transcript response');
+                }
+                txs = d.transcriptions;
             } catch (e) {
                 console.error('Transkript indirme hatasi:', e);
+                showAlert('Kayıtlar indirilemedi. Bağlantıyı kontrol edip tekrar deneyin.', 'error');
+                return;
+            } finally {
+                clearTimeout(timer);
             }
             if (!txs.length) {
                 showAlert('İndirilecek kayıt yok', 'error');
@@ -4790,7 +4804,6 @@
             // Electron hedefi Windows; Not Defteri'nde satırların tek satır
             // görünmemesi için Windows satır sonunu kullan.
             const NL = '\r\n';
-            const format = document.getElementById('exportFormat')?.value || 'txt';
             let content = '';
             let mime = 'text/plain;charset=utf-8';
             if (format === 'json') {
@@ -4809,9 +4822,15 @@
                     const s = Math.floor((ms % 60000) / 1000);
                     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`;
                 };
+                // Number(null/bos string/false) sifir verir; bunlar olculmus zaman degildir.
+                const measuredTime = value => {
+                    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return NaN;
+                    const seconds = Number(value);
+                    return Number.isFinite(seconds) && seconds >= 0 ? seconds : NaN;
+                };
                 content = txs.map((t, index) => {
-                    const measuredStart = Number(t.start_seconds);
-                    const measuredEnd = Number(t.end_seconds);
+                    const measuredStart = measuredTime(t.start_seconds);
+                    const measuredEnd = measuredTime(t.end_seconds);
                     const start = Number.isFinite(measuredStart) ? measuredStart : index * 3;
                     const end = Number.isFinite(measuredEnd) && measuredEnd > start
                         ? measuredEnd : start + 2.5;
