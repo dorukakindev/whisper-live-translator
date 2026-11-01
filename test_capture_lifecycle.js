@@ -772,6 +772,31 @@ app.whenReady().then(async () => {
         return {...${stateJs},instance:_backendInstanceId};
     })()`);
     step('H5 delayed status cannot overwrite new socket start', s.capturing && s.sessionId === 100003 && s.instance !== 'obsolete-instance', s);
+    s = await run(`(async () => {
+        const keep=window.fetch; let release,historyRequests=0;
+        window.fetch=(url,opts)=>url==='/api/status'
+            ? new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,capturing:true,session_id:100003})});})
+            : String(url).startsWith('/api/transcriptions')
+                ? (historyRequests++,Promise.resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,transcriptions:[{id:94001,text:'missed offline',timestamp:'12:05',revision:0}]})}))
+                : keep(url,opts);
+        const syncing=resyncAfterReconnect();
+        socket._events.capture_stopped({session_id:100003});
+        release();await syncing;window.fetch=keep;
+        return {...${stateJs},historyRequests,recovered:!!document.querySelector('[data-transcription-id="94001"]')};
+    })()`);
+    step('H6 lifecycle race preserves stop and recovers missed history', !s.capturing && s.stopDisabled && !s.timerActive && s.historyRequests === 1 && s.recovered, s);
+    s = await run(`(async () => {
+        const keep=window.fetch;let release,historyRequests=0;
+        window.fetch=(url,opts)=>url==='/api/status'
+            ? new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,capturing:true,session_id:100004})});})
+            : String(url).startsWith('/api/transcriptions') ? (historyRequests++,keep(url,opts)) : keep(url,opts);
+        const syncing=resyncAfterReconnect();
+        socket._events.disconnect();
+        const alerts=window.__alerts.length;
+        release();await syncing;window.fetch=keep;
+        return {...${stateJs},historyRequests,alertsUnchanged:window.__alerts.length===alerts};
+    })()`);
+    step('H7 status after disconnect cannot resurrect listening UI', !s.capturing && !s.timerActive && s.statusText.includes('Bağlantı koptu') && s.historyRequests === 0 && s.alertsUnchanged, s);
     await run(`endCaptureSession(null,null)`);
 
     await win.webContents.executeJavaScript('void 0');

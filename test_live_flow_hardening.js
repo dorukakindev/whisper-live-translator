@@ -16,11 +16,28 @@ vm.runInContext(between(html,'        async function resyncAfterReconnect()', ' 
  assert.equal(ctx.isCapturing,true,'status must apply without waiting for history');
  ctx._captureLifecycleGeneration++;ctx.isCapturing=false;ctx.historyResolve();await task;
  assert.equal(ctx.isCapturing,false,'late history cannot resurrect stopped capture');
+ ctx.hydrateTranscriptions=async()=>{};
  let resolveStatus;ctx.fetch=()=>new Promise(resolve=>resolveStatus=resolve);
  const stale=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=true;ctx._captureSessionId=9;
  resolveStatus({json:async()=>({instance_id:'old',capturing:false})});await stale;
  assert.equal(ctx._backendInstanceId,'fx','obsolete status cannot clear new backend/list');
  assert.equal(ctx._captureSessionId,9);
+ let recovered=0;ctx.hydrateTranscriptions=async()=>{recovered++;};
+ const historyRace=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=false;
+ resolveStatus({json:async()=>({instance_id:'fx',capturing:true,session_id:9})});await historyRace;
+ assert.equal(recovered,1,'lifecycle race must still recover missed transcript history');
+ assert.equal(ctx.isCapturing,false);
+ const disconnected=ctx.resyncAfterReconnect();
+ const disconnectCode=between(html,"            socket.on('disconnect', () => {", "            socket.on('model_download_progress'");
+ const disconnect=vm.createContext({_resyncRequestGeneration:ctx._resyncRequestGeneration,
+ socket:{on:(name,fn)=>{if(name==='disconnect')ctx.disconnectHandler=fn;}},_socketConnected:true,
+ document:{getElementById:()=>null},cancelCaptureStartRetries(){},updateStatus(){},stopTimer(){},
+ clearPartialPreview(){},invalidateReplyCockpit(){},invalidateAiChat(){},updateCockpitStatus(){},showAlert(){}});
+ vm.runInContext(disconnectCode,disconnect);ctx.disconnectHandler();
+ ctx._resyncRequestGeneration=disconnect._resyncRequestGeneration;
+ resolveStatus({json:async()=>({instance_id:'fx',capturing:true,session_id:10})});await disconnected;
+ assert.equal(ctx.isCapturing,false,'status after disconnect cannot restart capturing UI');
+ assert.equal(recovered,1,'disconnected request cannot initiate history recovery');
  console.log('PASS reconnect status/history lifecycle ownership');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 const speakerFixture={require,console,process};

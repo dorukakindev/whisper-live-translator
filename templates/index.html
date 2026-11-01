@@ -3761,6 +3761,7 @@
             // Backend cokerse/yeniden baslarsa (main.js otomatik restart eder) UI'yi
             // "Dinleniyor" yalanında bırakma: durumu ve sayaci hemen dusur.
             socket.on('disconnect', () => {
+                _resyncRequestGeneration++;
                 _socketConnected = false;
                 const connectionState = document.getElementById('connectionState');
                 if (connectionState) {
@@ -4013,7 +4014,11 @@
                 return;  // sunucu henuz tam hazir degil; bir sonraki 'connect' tekrar dener
             }
 
-            if (request !== _resyncRequestGeneration || lifecycle !== _captureLifecycleGeneration) return;
+            if (request !== _resyncRequestGeneration) return;
+            // Yakalama olayı yalnız eski durum snapshot'ını geçersiz kılar.
+            // Geçmiş kendi instance/clear nesliyle korunur; kaçırılan satırları
+            // durum geri sarılmadan tamamlayabilir.
+            if (lifecycle !== _captureLifecycleGeneration) return hydrateTranscriptions();
             const previousInstanceId = _backendInstanceId;
             const backendRestarted = Boolean(
                 previousInstanceId && st.instance_id && previousInstanceId !== st.instance_id
