@@ -99,6 +99,26 @@ function fixtureHtml() {
             out.r6_cockpit_filled = document.getElementById('replyCockpitOptions')
                 .textContent.includes('konniçiva');
             out.r6_no_fetch = true; // fetch stub'i her seyi yakalardi; cagri yoksa true kalir
+            // --- R7: gerçek DOM düğmeleri ortak TTS sahipliğini kapatır ---
+            const nativeSynth = window.speechSynthesis, nativeAlert = showAlert;
+            const spoken = [], alerts = []; let cancellations = 0;
+            Object.defineProperty(window, 'speechSynthesis', {configurable:true, value:{
+                getVoices:()=>[], cancel:()=>{cancellations++;}, speak:utter=>spoken.push(utter)
+            }});
+            showAlert=(...args)=>alerts.push(args);
+            speakText('First', 'en');
+            openReadingMode('okunus', 'Second', 'anlam', 'en');
+            spoken[0].onerror({error:'synthesis-failed'});
+            out.r7_open_stops = cancellations === 2 && alerts.length === 0;
+            speakText('Second', 'en');
+            document.querySelector('#readingOverlay .reading-audio-actions button:last-child').click();
+            spoken[1].onerror({error:'synthesis-failed'});
+            out.r7_button_stops = cancellations === 4 && alerts.length === 0;
+            speakText('Third', 'en'); closeReadingMode();
+            spoken[2].onerror({error:'synthesis-failed'});
+            out.r7_close_stops = cancellations === 6 && alerts.length === 0;
+            Object.defineProperty(window, 'speechSynthesis', {configurable:true, value:nativeSynth});
+            showAlert=nativeAlert;
         } catch (err) {
             out.error = String(err && err.stack || err);
         }
@@ -123,7 +143,8 @@ app.whenReady().then(async () => {
         'r2_max','r2_min','r2_persist','r2_bad_input',
         'r3_esc_closed','r3_focus_back','r3b_backdrop',
         'r4_wraps','r5_ja_count','r5_empty_msg',
-        'r6_target','r6_panel_closed','r6_cockpit_filled'];
+        'r6_target','r6_panel_closed','r6_cockpit_filled',
+        'r7_open_stops','r7_button_stops','r7_close_stops'];
     let failed = 0;
     for (const key of expected) {
         const val = res[key];

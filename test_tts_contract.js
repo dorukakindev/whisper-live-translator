@@ -1,6 +1,7 @@
 // TTS 'Sesli dinle' sozlesmesi — bayat ses listesi, ust uste binme, dil esleme.
 const fs = require('fs');
 const vm = require('vm');
+const assert = require('assert');
 const path = require('path');
 
 const HTML = fs.readFileSync(path.join(__dirname, 'templates', 'index.html'), 'utf8');
@@ -110,6 +111,67 @@ function test_rate_clamped() {
     if (h.spoken[1].rate !== 0.5) throw new Error(`rate alt sinir: ${h.spoken[1].rate}`);
 }
 
+function test_regional_and_case_insensitive_voice_matching() {
+    const british={lang:'en-GB'}, american={lang:'en-us'};
+    const h=makeCtx([british,american]);
+    h.ctx.speakText('Hello','en');
+    assert.strictEqual(h.spoken[0].voice,american, 'exact locale must win regardless of case');
+    const fallback=makeCtx([american]);
+    fallback.ctx.speakText('Hello','en_GB');
+    assert.strictEqual(fallback.spoken[0]?.voice,american, 'regional request may use the same language family');
+    assert.equal(fallback.alerts.length,0);
+}
+
+function test_missing_new_voice_stops_previous_speech() {
+    const h=makeCtx([{lang:'en-US'}]);
+    h.ctx.speakText('Old','en');
+    h.ctx.speakText('New','el');
+    assert.equal(h.cancelCount,2);
+    assert.equal(h.spoken.length,1);
+}
+
+function test_current_engine_failure_is_visible_but_cancellation_is_silent() {
+    const h=makeCtx([]);
+    h.ctx.speakText('One','en');
+    assert.equal(typeof h.spoken[0].onerror,'function');
+    h.spoken[0].onerror({error:'synthesis-failed'});
+    assert.equal(h.alerts.length,1);
+    h.ctx.speakText('Two','en');
+    h.spoken[1].onerror({error:'interrupted'});
+    assert.equal(h.alerts.length,1);
+}
+
+function test_stale_callbacks_and_explicit_stop_cannot_report_errors() {
+    const h=makeCtx([]);
+    h.ctx.speakText('One','en'); h.ctx.speakText('Two','en');
+    assert.equal(typeof h.spoken[0].onerror,'function');
+    h.spoken[0].onerror({error:'synthesis-failed'});
+    h.spoken[0].onend();
+    assert.equal(h.alerts.length,0);
+    h.spoken[1].onerror({error:'synthesis-failed'});
+    assert.equal(h.alerts.length,1, 'old completion must not erase the current owner');
+    h.ctx.speakText('Three','en');
+    h.ctx.stopSpeech();
+    h.spoken[2].onerror({error:'synthesis-failed'});
+    assert.equal(h.alerts.length,1);
+}
+
+function test_synchronous_cancel_callback_is_stale_before_new_speech() {
+    const h=makeCtx([]);
+    h.ctx.speakText('One','en');
+    h.speechSynthesis.cancel=()=>h.spoken[0].onerror({error:'synthesis-failed'});
+    h.ctx.speakText('Two','en');
+    assert.equal(h.alerts.length,0);
+    assert.equal(h.spoken.length,2);
+}
+
+function test_synchronous_engine_failure_does_not_escape() {
+    const h=makeCtx([]);
+    h.speechSynthesis.speak=()=>{throw Error('synthetic engine failure');};
+    assert.doesNotThrow(()=>h.ctx.speakText('One','en'));
+    assert.equal(h.alerts.length,1);
+}
+
 const tests = [
     test_stale_voice_list_refresh,
     test_cancel_before_every_speak,
@@ -119,6 +181,12 @@ const tests = [
     test_empty_voice_list_defers_to_browser,
     test_matched_voice_is_bound,
     test_rate_clamped,
+    test_regional_and_case_insensitive_voice_matching,
+    test_missing_new_voice_stops_previous_speech,
+    test_current_engine_failure_is_visible_but_cancellation_is_silent,
+    test_stale_callbacks_and_explicit_stop_cannot_report_errors,
+    test_synchronous_engine_failure_does_not_escape,
+    test_synchronous_cancel_callback_is_stale_before_new_speech,
 ];
 let failed = 0;
 for (const t of tests) {
