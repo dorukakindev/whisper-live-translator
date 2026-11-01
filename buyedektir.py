@@ -4384,8 +4384,10 @@ class WhisperWebTranscriber:
                 self._enqueue_audio(audio, session_id, capture_generation, metadata)
 
             while self.is_running and self._session_id == session_id:
+                reading_audio = False
                 try:
                     if capture_generation != self._result_generation:
+                        stream_resampler.reset()
                         recent_pauses.clear()
                         self._capture_phase = 'listening'
                         audio_buffer = []
@@ -4401,12 +4403,15 @@ class WhisperWebTranscriber:
                     # Boylece kullanici beklemedeyken Ctrl ile istedigi parcayi dinleyip
                     # cevirebilir. PTT yokken normal davranis: sesi al ve at.
                     if self.is_paused and not self.ptt_active and not prev_ptt:
+                        stream_resampler.reset()
                         capture_epoch += 1
                         recent_pauses.clear()
                         self._capture_phase = 'paused'
                         # Okuma hatasi ortak sayac/backoff yoluna gitmeli;
                         # yutulursa kopuk cihazda bekleme %100 CPU dongusu olur.
+                        reading_audio = True
                         stream.read(read_frames, exception_on_overflow=False)
+                        reading_audio = False
                         source_samples += read_frames
                         consecutive_errors = 0
                         self._last_capture_read = time.monotonic()
@@ -4420,7 +4425,9 @@ class WhisperWebTranscriber:
                         silence_counter = 0
                         self.flush_now = False
                         continue
+                    reading_audio = True
                     data = stream.read(read_frames, exception_on_overflow=False)
+                    reading_audio = False
                     source_samples += read_frames
                     source_end = capture_offset + source_samples / float(rate)
                     consecutive_errors = 0  # basarili okuma: hata sayacini sifirla
@@ -4645,9 +4652,25 @@ class WhisperWebTranscriber:
                                 self.last_emit_time = current_time
                 
                 except Exception as e:
+                    with self._lifecycle_lock:
+                        if session_id != self._session_id or not self.is_running:
+                            break
+                        self._utterance_seq += 1
+                        self._last_partial_time = 0.0
+                    # Kesinti oncesi birikimi ayri teslim et; iki taraftaki
+                    # kisileri/metni tek kesintisiz cumle gibi birlestirme.
+                    buffered = ptt_buffer if prev_ptt else audio_buffer
+                    if buffered and reading_audio:
+                        enqueue_segment(np.concatenate(buffered),
+                                        capture_offset + source_samples / float(rate),
+                                        protected=prev_ptt)
+                    audio_buffer = []
+                    ptt_buffer = []
+                    prev_ptt = False
+                    pre_speech.clear()
+                    recent_pauses.clear()
+                    silence_counter = 0
                     capture_epoch += 1
-                    if "Input overflowed" in str(e):
-                        continue
                     consecutive_errors += 1
                     # Okuma hatasi veri surekliligini bozdu; resample kuyrugu
                     # bayat ornekle beslenmesin.
