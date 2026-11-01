@@ -19,7 +19,9 @@ vm.runInContext(between(html,'        async function resyncAfterReconnect()', ' 
  ctx.hydrateTranscriptions=async()=>{};
  let resolveStatus;ctx.fetch=()=>new Promise(resolve=>resolveStatus=resolve);
  const stale=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=true;ctx._captureSessionId=9;
- resolveStatus({json:async()=>({instance_id:'old',capturing:false})});await stale;
+ resolveStatus({json:async()=>({instance_id:'old',capturing:false})});
+ ctx.fetch=async()=>({json:async()=>({instance_id:'fx',capturing:false})});await stale;
+ ctx.fetch=()=>new Promise(resolve=>resolveStatus=resolve);
  assert.equal(ctx._backendInstanceId,'fx','obsolete status cannot clear new backend/list');
  assert.equal(ctx._captureSessionId,9);
  let recovered=0;ctx.hydrateTranscriptions=async()=>{recovered++;};
@@ -38,7 +40,17 @@ vm.runInContext(between(html,'        async function resyncAfterReconnect()', ' 
  resolveStatus({json:async()=>({instance_id:'fx',capturing:true,session_id:10})});await disconnected;
  assert.equal(ctx.isCapturing,false,'status after disconnect cannot restart capturing UI');
  assert.equal(recovered,1,'disconnected request cannot initiate history recovery');
- console.log('PASS reconnect status/history lifecycle ownership');
+ let statusCalls=0,configRestores=0,epochHistory=0;
+ Object.assign(ctx,{_backendInstanceId:'epoch-A',_pageInitialized:true,_configSyncedInstanceId:'epoch-A',
+ _hydrationGeneration:0,seenTranscriptionIds:new Set(),ownMicPendingIds:new Set(),EMPTY_STATE_HTML:'empty',
+ invalidateTranscriptSearch(){},resetSpeakerSummary(){},restoreRuntimeSettings(){configRestores++;},
+ hydrateTranscriptions:async()=>{assert.equal(ctx._backendInstanceId,'epoch-B');epochHistory++;},
+ fetch:()=>{statusCalls++;return statusCalls===1?new Promise(resolve=>resolveStatus=resolve):Promise.resolve({json:async()=>({instance_id:'epoch-B',capturing:false})});}});
+ const epochRace=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=true;ctx._captureSessionId=1;
+ resolveStatus({json:async()=>({instance_id:'epoch-B',capturing:false})});await epochRace;
+ assert.equal(ctx._backendInstanceId,'epoch-B');assert.equal(epochHistory,1);assert.equal(configRestores,1);
+ assert.equal(ctx._captureSessionId,1);assert.equal(ctx.isCapturing,true);assert(statusCalls<=2);
+ console.log('PASS reconnect lifecycle/history/disconnect and restarted epoch ownership');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 const speakerFixture={require,console,process};
 vm.runInNewContext(fs.readFileSync('test_speaker_turns.js','utf8')+'\nglobalThis.fixture={world};',speakerFixture);

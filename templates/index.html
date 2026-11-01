@@ -4015,10 +4015,20 @@
             }
 
             if (request !== _resyncRequestGeneration) return;
-            // Yakalama olayı yalnız eski durum snapshot'ını geçersiz kılar.
-            // Geçmiş kendi instance/clear nesliyle korunur; kaçırılan satırları
-            // durum geri sarılmadan tamamlayabilir.
-            if (lifecycle !== _captureLifecycleGeneration) return hydrateTranscriptions();
+            // Yakalama olayıyla yarışan farklı epoch'u en fazla bir kez doğrula.
+            // Eski HTTP yanıtı yeni listemizi silemez; gerçek restart da geçmişi
+            // önceki instance kimliğine kilitlemez.
+            if (lifecycle !== _captureLifecycleGeneration && _backendInstanceId
+                    && st.instance_id && st.instance_id !== _backendInstanceId) {
+                try {
+                    st = await fetch('/api/status', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+                        ? {signal: AbortSignal.timeout(10000)} : {}).then(r => r.json());
+                } catch (e) {
+                    console.error('Sunucu kimliği doğrulama hatası:', e);
+                    return;
+                }
+                if (request !== _resyncRequestGeneration) return;
+            }
             const previousInstanceId = _backendInstanceId;
             const backendRestarted = Boolean(
                 previousInstanceId && st.instance_id && previousInstanceId !== st.instance_id
@@ -4053,6 +4063,8 @@
                 _configSyncedInstanceId = st.instance_id;
                 restoreRuntimeSettings();
             }
+
+            if (lifecycle !== _captureLifecycleGeneration) { await history; return; }
 
             if (typeof renderDiscordCaptureState === 'function') renderDiscordCaptureState(st);
             if (st.capturing) {
