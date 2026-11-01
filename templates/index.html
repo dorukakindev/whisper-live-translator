@@ -5132,7 +5132,8 @@
         function filterVisibleTranscriptions(query) {
             invalidateTranscriptSearch();
 
-            const q = query.trim().toLowerCase();
+            const fold = value => String(value).normalize('NFC').toLowerCase().replace(/i\u0307/g, 'i').replace(/\u0131/g, 'i');
+            const q = fold(query.trim());
             const items = document.querySelectorAll('#transcriptionList .transcription-item[data-transcription-id]');
             items.forEach(item => {
                 if (!q) {
@@ -5147,7 +5148,7 @@
                 let hay = String(transcriptionTexts[id] || '');
                 const trDiv = item.querySelector('.transcription-translation');
                 if (trDiv) hay += ' ' + trDiv.textContent;
-                item.style.display = hay.toLowerCase().includes(q) ? '' : 'none';
+                item.style.display = fold(hay).includes(q) ? '' : 'none';
             });
         }
 
@@ -5159,6 +5160,8 @@
             const generation = ++_searchGeneration;
             const results = document.getElementById('transcriptSearchResults');
             if (!results) return;
+            results.style.display = 'none';
+            results.innerHTML = '';
             const q = query.trim();
             const date = document.getElementById('transcriptDateFilter')?.value || '';
             const speaker = document.getElementById('transcriptSpeakerFilter')?.value.trim() || '';
@@ -5168,20 +5171,29 @@
             }
 
             let txs = [];
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
             try {
                 const params = new URLSearchParams({ limit: '5000' });
                 if (q) params.set('q', q);
                 if (date) params.set('date', date);
                 if (speaker) params.set('speaker', speaker);
-                const r = await fetch('/api/transcriptions?' + params.toString());
+                const r = await fetch('/api/transcriptions?' + params.toString(), {signal: controller.signal});
+                if (!r.ok) throw new Error('HTTP ' + r.status);
                 const d = await r.json();
                 if (generation !== _searchGeneration) return;
-                txs = Array.isArray(d.transcriptions) ? d.transcriptions : [];
+                if (!Array.isArray(d?.transcriptions) || !d.transcriptions.every(t =>
+                    t && typeof t === 'object' && !Array.isArray(t) && typeof t.text === 'string')) {
+                    throw new Error('Invalid transcript response');
+                }
+                txs = d.transcriptions;
             } catch (e) {
                 if (generation !== _searchGeneration) return;
                 console.error('Transkript arama hatasi:', e);
                 showAlert('Arama sırasında bağlantı hatası', 'error');
                 return;
+            } finally {
+                clearTimeout(timer);
             }
 
             const matches = txs;
