@@ -16,9 +16,9 @@ Projenin asıl kullanım ortamı Windows'tur (`D:\Whisper Local`). Ubuntu'da gel
 
 - **Her PR'da Windows etkisi ayrıca değerlendirilir:** `install.bat` / `start.bat` akışı (repo tarafındaki karşılığı kök `kur.bat` + `başlat.bat`; diğer araçlar `diger-baslaticilar/`), Windows yolları, PowerShell/cmd davranışı, dosya seçici (file picker), UTF-8/Türkçe karakterler ve varsa GPU/CUDA bağımlılıkları kontrol edilir.
 - Normal Windows açılışı `start.bat` (repo'da `başlat.bat`) üzerindendir; yalnız `npm start` testi bunu doğrulamaz. İlk kurulum `install.bat` karşılığı kök `kur.bat` üzerindendir.
-- Yalnızca değişen alanlara yönelik testler çalıştırılır; görev başına gereksiz yere tam test paketi koşulmaz. Windows CI sonucu beklenir.
+- Yalnızca değişen alanlara yönelik testler çalıştırılır; görev başına gereksiz yere tam test paketi koşulmaz. Yayın kapısı ilgili yerel Windows testleri, kaynak güvenliği taraması ve kod incelemesidir. GitHub Actions/Windows CI sonucu beklenmez; otomatik Actions tetiklemeleri kapalıdır.
 - Ubuntu Electron testi; gerçek Windows arayüzü, DPI, GPU, DRM veya kullanıcı-hesabı doğrulaması yerine geçmez. Doğrulanamayan sınırlar PR açıklamasında açıkça yazılır.
-- Güncel `master` (bu repo'da `main`) üzerinden ayrı dal + PR açılır; kendi PR'ı merge edilmez — kullanıcı inceleyip Windows makineye taşır.
+- Güncel `master` (bu repo'da `main`) üzerinden ayrı dal + PR açılır. Kullanıcı main'e alma yetkisi verdiyse yerel doğrulama ve kod incelemesi sonrasında PR güvenle merge edilip yerel main eşitlenir; Actions sonucu aranmaz. Force push veya doğrulanmamış başarı iddiası yapılmaz.
 - Değişen dosyalar, test sonuçları, Windows'a özgü riskler ve doğrulanmamış sınırlar devir notuna yazılır.
 - Gerçek profil, API anahtarı ve kişisel veriler testlerde veya commit'lerde kullanılmaz.
 

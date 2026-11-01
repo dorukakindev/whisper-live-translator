@@ -41,6 +41,78 @@ async function toggleGameMode() {
     }
 }
 
+// Discord profili yalnız sunucunun onayladığı durumdan çizilir.
+let _discordModeEnabled = false;
+let _discordModeBusy = false;
+let _discordRevision = -1;
+let _discordInstance = null;
+const _discordRetiredInstances = new Set();
+let _discordCapture = null;
+function discordCaptureMode() {
+    return _discordCapture?.capturing ? _discordCapture.capture_mode
+        : document.getElementById('captureModeSelect')?.value || 'system';
+}
+function renderDiscordCaptureState(state) {
+    if (!state || typeof state.capturing !== 'boolean') return;
+    if (state.capturing && !['system', 'mic'].includes(state.capture_mode)) return;
+    _discordCapture = {capturing:state.capturing, capture_mode:state.capture_mode};
+    renderDiscordMode();
+}
+
+function renderDiscordMode(snapshot) {
+    if (typeof snapshot?.discord_mode === 'boolean') {
+        const instance = snapshot.instance_id;
+        const revision = snapshot.discord_revision;
+        // Eski HTTP/socket yanıtı aynı süreçte yeni tercihi, eski süreç de
+        // yeniden başlatılmış backend'in sıfırlanan sayacını ezemez.
+        const versioned = typeof instance === 'string' && Number.isInteger(revision) && revision >= 0;
+        const knownInstance = typeof _backendInstanceId !== 'undefined' ? _backendInstanceId : null;
+        if (versioned && (!knownInstance || knownInstance === instance) && !_discordRetiredInstances.has(instance)) {
+            if (instance !== _discordInstance) {
+                if (_discordInstance) _discordRetiredInstances.add(_discordInstance);
+                _discordInstance = instance; _discordRevision = -1;
+            }
+            if (revision >= _discordRevision) {
+                _discordRevision = revision; _discordModeEnabled = snapshot.discord_mode;
+            }
+        } else if (!versioned && !_discordInstance) _discordModeEnabled = snapshot.discord_mode;
+    }
+    const button = document.getElementById('discordModeBtn');
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(_discordModeEnabled));
+    button.textContent = _discordModeEnabled ? 'Discord modu açık' : 'Discord modu';
+    const mic = discordCaptureMode() === 'mic';
+    const status = document.getElementById('discordModeStatus');
+    if (status) status.textContent = !_discordModeEnabled
+        ? 'Botsuz sistem sesi profili; normal ayarların korunur.'
+        : mic ? 'Discord modu açık; mikrofonda etkin değil.'
+        : _discordCapture?.capturing
+        ? 'Sistem sesi: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.'
+        : 'Sonraki sistem sesi kaydı: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.';
+}
+async function toggleDiscordMode() {
+    if (_discordModeBusy) return;
+    const button = document.getElementById('discordModeBtn');
+    if (!button) return;
+    _discordModeBusy = true;
+    button.disabled = true; button.setAttribute('aria-busy', 'true');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+        const response = await fetch('/api/discord_mode', {method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({enabled:!_discordModeEnabled}), signal:controller.signal});
+        const data = await response.json();
+        if (!response.ok || !data.success || typeof data.settings?.discord_mode !== 'boolean') throw new Error('Discord modu değiştirilemedi.');
+        applyRuntimeSettings(data.settings);
+    } catch (error) {
+        showAlert(error.name === 'AbortError' ? 'İstek zaman aşımına uğradı; modu kontrol edip tekrar dene.' : 'Discord modu değiştirilemedi.', 'error');
+        void hydrateRuntimeSettings();
+    } finally {
+        clearTimeout(timeout); _discordModeBusy = false;
+        button.disabled = false; button.removeAttribute('aria-busy');
+    }
+}
+
 async function openGameOverlay() {
     if (!window.electronAPI?.overlayControl) {
         showAlert('Oyun çeviri kutusunu masaüstü uygulamasından açabilirsin.', 'info');

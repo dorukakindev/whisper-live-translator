@@ -61,6 +61,8 @@ py -3.12 -m venv .venv
 
 ## Her düzeltmeden sonra çalışma ve GitHub sırası
 
+Kullanıcının 2026-11-01 tarihli kararı: GitHub Actions kullanılmıyor; otomatik push/PR tetiklemeleri kapalıdır. Windows CI bekleme şartı yoktur. İlgili yerel Windows testleri, kod incelemesi ve kaynak güvenliği taraması yayın kapısıdır. Kullanıcı main entegrasyonunu yetkilendirdiğinde bu kontrollerle normal merge yapılır ve yerel/uzak HEAD eşitliği doğrulanır. Actions ödeme/harcama limitlerini veya ücretli hesap ayarlarını değiştirme.
+
 1. Başlangıç HEAD kimliğini kaydet. `git fetch origin` ile uzak durumu öğren. Yeni dal gerekiyorsa `codex/` öneki kullan; mevcut dalı neden olmadan değiştirme. Başka çalışmaların üzerine yazma, force push veya yıkıcı reset yapma.
 2. Kök nedeni belirle, küçük ve ilgili değişikliği yap. Hata için anlamlı regresyon testi ekle; yalnız uygulama ayrıntısını tekrar eden testler üretme.
 3. Değişikliğe uygun kontrolleri çalıştır:

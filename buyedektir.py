@@ -2894,6 +2894,13 @@ class WhisperWebTranscriber:
         # istediginde True yapilir; capture dongusu o ana kadarki sesi hemen kuyruga koyar.
         self.flush_now = False
         self.audio_queue = queue.Queue(maxsize=5)
+        # Kuyruk numpy dizisi kalir; zaman damgalari ayri ve en fazla 5 girdidir.
+        self._audio_enqueued_at = {}
+        self._pressure_metrics = {
+            'dropped_audio_count': 0, 'dropped_audio_seconds': 0.0,
+            'asr_rtf': None, 'asr_ms': None, 'queue_wait_ms': None,
+            'processing_ms': None,
+        }
         self.capture_thread = None
         self.transcribe_thread = None
         self._watchdog_thread = None
@@ -3171,6 +3178,8 @@ class WhisperWebTranscriber:
         self._settings_lock = threading.RLock()
         self.silence_duration = DEFAULTS['silence_duration']
         self.game_mode = False
+        self.discord_mode = False
+        self._discord_revision = 0
         self.adaptive_silence = True
         self.translation_context = True
         self._audio_test_active = False
@@ -3830,6 +3839,9 @@ class WhisperWebTranscriber:
         with self._settings_lock:
             return {
             'game_mode': self.game_mode,
+            'discord_mode': getattr(self, 'discord_mode', False),
+            'discord_revision': getattr(self, '_discord_revision', 0),
+            'instance_id': INSTANCE_ID,
             'silence_duration': self.silence_duration,
             'adaptive_silence': self.adaptive_silence,
             'translation_context': self.translation_context,
@@ -3840,6 +3852,8 @@ class WhisperWebTranscriber:
     def get_capture_profile(self):
         """Oyun profili normal ayarları değiştirmez; mikrofonu etkilemez."""
         with self._settings_lock:
+            if getattr(self, 'discord_mode', False) and self.capture_mode == 'system':
+                return {'silence': 0.45, 'adaptive': False, 'max_utterance': 4.0}
             gaming = self.game_mode and self.capture_mode == 'system'
             return {
                 'silence': 0.9 if gaming else self.silence_duration,
@@ -3930,6 +3944,7 @@ class WhisperWebTranscriber:
                 self.audio_queue.get_nowait()
         except queue.Empty:
             pass
+        getattr(self, '_audio_enqueued_at', {}).clear()
 
     def _close_active_audio_stream(self, expected_stream=None):
         """Sahiplenilmis akisi bir kez kapat; canli read'i disaridan kesme.
@@ -4028,6 +4043,9 @@ class WhisperWebTranscriber:
             # Onceki oturumdan kalan ses chunk'larini temizle (stale audio sizmasin)
             self._drain_audio_queue()
 
+            if hasattr(self, '_pressure_metrics'):
+                for key in self._pressure_metrics:
+                    self._pressure_metrics[key] = 0 if key.startswith('dropped_') else None
             self._session_id += 1
             session_id = self._session_id
             self.is_paused = False
@@ -4310,6 +4328,7 @@ class WhisperWebTranscriber:
                 socketio.emit('capture_started', {
                     'device': device_info['name'] if device_info else 'Varsayılan',
                     'status': 'active',
+                    'capture_mode': self.capture_mode,
                     'session_id': session_id
                 })
                 if handshake is not None:
@@ -4527,7 +4546,8 @@ class WhisperWebTranscriber:
                         # audio_queue.empty() kontrolu: bekleyen bir final varsa onizleme
                         # atlanir (final her zaman onceliklidir).
                         if (self.partial_enabled and not self._partial_inflight
-                                and self.audio_queue.empty()):
+                                and self.audio_queue.empty()
+                                and not self._partial_under_pressure()):
                             _pnow = time.time()
                             if (_pnow - self._last_partial_time >= self._partial_interval_current
                                     and len(audio_buffer) * chunk_seconds >= 0.8):
@@ -4753,10 +4773,18 @@ class WhisperWebTranscriber:
         while True:
             try:
                 self.audio_queue.put_nowait(audio)
+                stamps = getattr(self, '_audio_enqueued_at', None)
+                if stamps is not None:
+                    stamps[id(audio)] = time.monotonic()
                 break
             except queue.Full:
                 try:
-                    self.audio_queue.get_nowait()
+                    old_audio = self.audio_queue.get_nowait()
+                    getattr(self, '_audio_enqueued_at', {}).pop(id(old_audio), None)
+                    metrics = getattr(self, '_pressure_metrics', None)
+                    if metrics is not None:
+                        metrics['dropped_audio_count'] += 1
+                        metrics['dropped_audio_seconds'] += len(old_audio) / float(self.RATE)
                     dropped = True
                 except queue.Empty:
                     continue
@@ -4770,6 +4798,23 @@ class WhisperWebTranscriber:
                 except Exception:
                     logger.warning('Ses kuyrugu uyarisi iletilemedi')
 
+    def get_pressure_snapshot(self):
+        """Yalniz sayisal tani; ses/metin/kimlik disariya cikmaz."""
+        with self._lifecycle_lock:
+            with self.audio_queue.mutex:
+                queued_seconds = sum(len(a) for a in self.audio_queue.queue) / float(self.RATE)
+            metrics = dict(getattr(self, '_pressure_metrics', {}))
+            metrics['queued_audio_seconds'] = round(queued_seconds, 3)
+            metrics['dropped_audio_seconds'] = round(metrics.get('dropped_audio_seconds', 0.0), 3)
+            metrics['overloaded'] = queued_seconds >= 4.0 or (metrics.get('asr_rtf') or 0) >= 1.0
+            return metrics
+
+    def _partial_under_pressure(self):
+        """Final calisirken ya da son final gercek zamana yetisemezken onizlemeyi atla."""
+        return (getattr(self, 'discord_mode', False) and self.capture_mode == 'system'
+                and (getattr(self, '_asr_active', False)
+                     or (getattr(self, '_pressure_metrics', {}).get('asr_rtf') or 0) >= 1.0))
+
     def _transcribe_audio(self, session_id):
         """Transcription, çeviri ve konuşmacı tanıma thread'i"""
         while (self.is_running or not self.audio_queue.empty()) and self._session_id == session_id:
@@ -4778,6 +4823,8 @@ class WhisperWebTranscriber:
                 # Kuyruktan alınan ses ile nesli birlikte yakala; araya clear giremesin.
                 with self._lifecycle_lock:
                     audio_data = self.audio_queue.get_nowait()
+                    dequeued_at = time.monotonic()
+                    enqueued_at = getattr(self, '_audio_enqueued_at', {}).pop(id(audio_data), dequeued_at)
                     result_generation = self._result_generation
                     self._asr_active = True
 
@@ -4842,6 +4889,15 @@ class WhisperWebTranscriber:
                             or not self.is_running):
                         continue
                     self._record_latency('asr', asr_elapsed_ms)
+                    duration = len(audio_data) / float(self.RATE)
+                    metrics = getattr(self, '_pressure_metrics', None)
+                    if metrics is not None:
+                        metrics.update(
+                            asr_rtf=round(asr_elapsed_ms / 1000.0 / max(duration, 0.001), 3),
+                            asr_ms=round(asr_elapsed_ms, 1),
+                            queue_wait_ms=round(max(0.0, dequeued_at - enqueued_at) * 1000.0, 1),
+                            processing_ms=round(max(0.0, time.monotonic() - enqueued_at) * 1000.0, 1),
+                        )
                 
                 full_text = _join_transcription_segments(segments)
 
@@ -5091,7 +5147,8 @@ class WhisperWebTranscriber:
                 return
             if utterance_seq != self._utterance_seq:
                 return  # cumle bu arada finalize edildi/iptal oldu; transcribe'a girme
-            if self._final_model_pending.is_set() or not self.audio_queue.empty():
+            if (self._final_model_pending.is_set() or not self.audio_queue.empty()
+                    or self._partial_under_pressure()):
                 self._partial_model_busy_skips += 1
                 return
             audio_float = audio_data.astype(np.float32) / 32768.0
@@ -5108,7 +5165,8 @@ class WhisperWebTranscriber:
             try:
                 if session_id != self._session_id or utterance_seq != self._utterance_seq:
                     return
-                if self._final_model_pending.is_set() or not self.audio_queue.empty():
+                if (self._final_model_pending.is_set() or not self.audio_queue.empty()
+                    or self._partial_under_pressure()):
                     self._partial_model_busy_skips += 1
                     return
                 # vad_filter=False: onizleme hizli olsun; ses zaten konusma segmenti.
@@ -5427,6 +5485,20 @@ def game_mode():
         snapshot = transcriber.get_settings_snapshot()
     socketio.emit('settings_updated', snapshot)
     return jsonify({'success': True, 'settings': snapshot})
+
+@app.route('/api/discord_mode', methods=['POST'])
+def discord_mode():
+    data = request.get_json(silent=True)
+    enabled = data.get('enabled') if isinstance(data, dict) else None
+    if not isinstance(enabled, bool):
+        return jsonify({'success': False, 'error': 'Discord modu açık/kapalı değeri gerekli.'}), 400
+    with transcriber._lifecycle_lock, transcriber._settings_lock:
+        transcriber.discord_mode = enabled
+        transcriber._discord_revision = getattr(transcriber, '_discord_revision', 0) + 1
+        snapshot = transcriber.get_settings_snapshot()
+    socketio.emit('settings_updated', snapshot)
+    return jsonify({'success': True, 'settings': snapshot})
+
 
 @app.route('/api/hf_token', methods=['POST'])
 def hf_token():
@@ -6366,6 +6438,7 @@ def get_stats():
     with transcriber._lifecycle_lock:
         stats['pipeline'] = {
             'capturing': transcriber.is_running, 'paused': transcriber.is_paused,
+            'capture_mode': transcriber.capture_mode,
             'capture_phase': transcriber._capture_phase,
             'asr_active': transcriber._asr_active,
             'silence_seconds': round(transcriber._effective_silence, 2),
@@ -6373,6 +6446,7 @@ def get_stats():
             'translation_active': sum(r.get('translation_status') == 'translating' for r in transcriber.transcriptions),
             'audio_queue': transcriber.audio_queue.qsize(),
         }
+    stats['pressure'] = transcriber.get_pressure_snapshot()
     stats['speaker'] = transcriber.diarizer.diagnostics_snapshot()
     stats['performance'] = {
         'partial_interval_s': state['partial_interval_s'],
@@ -6421,12 +6495,8 @@ def clear_transcriptions():
         socketio.emit('transcriptions_cleared', {
             'instance_id': INSTANCE_ID,
             'cleared_through': transcriber._next_transcription_id})
-        # Audio kuyruğunu temizle
-        while not transcriber.audio_queue.empty():
-            try:
-                transcriber.audio_queue.get_nowait()
-            except Exception:
-                break
+        # Audio kuyruğunu ve yan zaman damgalarini birlikte temizle.
+        transcriber._drain_audio_queue()
         # Oturum token sayacini da sifirla; yoksa UI temizlense bile bir sonraki AI
         # cagrisinda eski kumulatif toplam tekrar gosterilirdi.
         resp = getattr(transcriber, 'openai_responder', None)

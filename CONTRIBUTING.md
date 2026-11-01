@@ -27,6 +27,8 @@ The codebase and existing comments are primarily Turkish. Match surrounding code
 
 ## Validation
 
+GitHub Actions is optional and manual-only. Merges rely on relevant local Windows validation, code review and source safety checks; an Actions result is not a release prerequisite. Describe exact local evidence and unverified hardware/provider limits in the PR.
+
 ```powershell
 .venv\Scripts\python.exe -m py_compile buyedektir.py
 .venv\Scripts\python.exe -m pyflakes buyedektir.py

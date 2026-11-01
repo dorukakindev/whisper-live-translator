@@ -526,6 +526,26 @@ app.whenReady().then(async () => {
         return {on,off};
     })()`);
     assert(modeChecks.on && modeChecks.off, JSON.stringify(modeChecks));
+    const discordChecks = await win.webContents.executeJavaScript(`(async () => {
+        const oldFetch=window.fetch, oldApi=window.electronAPI;
+        const mode=document.getElementById('captureModeSelect'); const previousMode=mode.value;
+        try {
+            window.electronAPI=undefined;
+            window.fetch=async (_url,options)=>({ok:true,json:async()=>({success:true,settings:{discord_mode:JSON.parse(options.body).enabled}})});
+            renderDiscordMode({discord_mode:false});
+            mode.value='system'; await toggleDiscordMode();
+            const on=document.getElementById('discordModeBtn').getAttribute('aria-pressed')==='true';
+            syncSilenceSlider(); const fixed=document.getElementById('silenceDuration').disabled;
+            mode.value='mic'; syncSilenceSlider();
+            const inactive=!document.getElementById('silenceDuration').disabled && /mikrofonda etkin değil|inactive for microphone/.test(document.getElementById('discordModeStatus').textContent);
+            renderAudioPressure({queued_audio_seconds:2.3,asr_rtf:1.4,dropped_audio_count:2,dropped_audio_seconds:3,overloaded:true});
+            const pressure=document.getElementById('audioPressureMetrics').textContent.includes('1.40') && !document.getElementById('audioPressureAdvice').hidden;
+            await toggleDiscordMode();
+            const off=document.getElementById('discordModeBtn').getAttribute('aria-pressed')==='false';
+            return {on,fixed,inactive,pressure,off};
+        } finally {window.fetch=oldFetch;window.electronAPI=oldApi;mode.value=previousMode;syncSilenceSlider();}
+    })()`);
+    assert(Object.values(discordChecks).every(Boolean), JSON.stringify(discordChecks));
     const settingsChecks = await win.webContents.executeJavaScript(`(async () => {
         const oldFetch = window.fetch, oldConfirm = window.confirm, oldAlert = showAlert;
         const wasCapturing = isCapturing;

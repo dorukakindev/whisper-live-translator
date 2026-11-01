@@ -8,6 +8,19 @@
     const supported = new Set(['en', 'tr']);
 
     const EN = Object.freeze({
+        'Sonraki sistem sesi kaydı: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.': 'Next system audio capture: fixed 0.45 s silence, up to 4 s speech. Takes priority over the game profile.',
+        "Discord modu": "Discord mode",
+        "Discord modu açık": "Discord mode on",
+        "Botsuz sistem sesi profili; normal ayarların korunur.": "Bot-free system audio profile; your normal settings are preserved.",
+        "Discord modu açık; mikrofonda etkin değil.": "Discord mode on; inactive for microphone capture.",
+        "Sistem sesi: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.": "System audio: fixed 0.45 s silence, up to 4 s speech. Takes priority over the game profile.",
+        "Discord modu değiştirilemedi.": "Could not change Discord mode.",
+        "Discord modu: 0,45 sn sabit bekleme, en fazla 4 sn konuşma; normal ayarların korunur.": "Discord mode: fixed 0.45 s silence, up to 4 s speech; your normal settings are preserved.",
+        "Ses işleme yetişemiyor. GPU/CUDA durumunu kontrol et veya daha küçük bir model seç. Model otomatik değiştirilmez.": "Audio processing cannot keep up. Check GPU/CUDA availability or choose a smaller model. The model is never changed automatically.",
+        "Kuyruk (aktif ses hariç)": "Queue (excluding active audio)",
+        "Atlanan ses": "Dropped audio",
+        "Ses yükü ölçümü bekleniyor.": "Waiting for audio load measurements.",
+
         "Konuşmacıyı düzelt": "Correct speaker",
         "Konuşmacı kaydedilemedi.": "Could not save speaker.",
         "İptal": "Cancel",
