@@ -48,16 +48,18 @@ async function runCase(fetchImpl, timerImpl) {
     const modelAlerts = [];
     const modelCard = {classList:{add(){},remove(){},contains(){return false;}}};
     const modelNodes = {
+        modelLoadBtn:{disabled:false},
         useCpuToggle:{checked:false}, downloadProgress:{classList:{add(){},remove(){}}},
         statusText:{textContent:''}, statusDot:{className:''}, startBtn:{disabled:true}
     };
     const modelCtx = vm.createContext({
-        selectedModel:'small', JSON, console,
+        selectedModel:'small', _modelLoadInFlight:false, _modelCheckSerial:0, JSON, console,
+        updateSetupChecklist:status=>assert.strictEqual(status.model_name,'small'),
         document:{
             querySelector:selector => selector === '[data-model="small"]' ? modelCard : null,
             getElementById:id => modelNodes[id]
         },
-        fetch:async()=>({json:async()=>({success:true,device:'cpu'})}),
+        fetch:async()=>({ok:true,json:async()=>({success:true,device:'cpu'})}),
         showAlert:(message,type)=>modelAlerts.push({message,type})
     });
     vm.runInContext(html.slice(modelStart, modelEnd), modelCtx);
@@ -65,6 +67,8 @@ async function runCase(fetchImpl, timerImpl) {
     assert(modelAlerts.some(a=>a.type==='success' && a.message.includes('small')),
         'model yukleme basarisi request kimliginden bagimsiz olmali');
     assert.strictEqual(modelNodes.startBtn.disabled,false);
+    assert.strictEqual(modelNodes.modelLoadBtn.disabled,false);
+    assert.strictEqual(modelCtx._modelLoadInFlight,false);
 
     const empty = await runCase(async () => ({json:async()=>({success:true,options:[]})}));
     assert.strictEqual(empty.renders.length,1,'bos basarili yanit render yoluna gitmeli');
