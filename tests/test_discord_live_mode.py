@@ -16,7 +16,7 @@ SOURCE = Path(__file__).resolve().parents[1] / 'buyedektir.py'
 TREE = ast.parse(SOURCE.read_text(encoding='utf-8'))
 CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == 'WhisperWebTranscriber')
 NAMES = {'get_capture_profile', 'get_settings_snapshot', '_enqueue_audio_unlocked', '_drain_audio_queue', 'get_pressure_snapshot', '_partial_under_pressure', '_capture_audio', '_find_quiet_split_index', '_transcribe_audio'}
-NS = dict(np=np, deque=deque, queue=queue, time=time, logger=logging.getLogger(__name__), socketio=types.SimpleNamespace(emit=lambda *a: None))
+NS = dict(INSTANCE_ID='discord-test-instance', np=np, deque=deque, queue=queue, time=time, logger=logging.getLogger(__name__), socketio=types.SimpleNamespace(emit=lambda *a: None))
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(name='Subject', bases=[], keywords=[], body=[n for n in CLASS.body if isinstance(n, ast.FunctionDef) and n.name in NAMES], decorator_list=[])], type_ignores=[])), str(SOURCE), 'exec'), NS)
 
 class DiscordLiveTests(unittest.TestCase):
@@ -74,7 +74,15 @@ class DiscordLiveTests(unittest.TestCase):
         result = client.post('/api/discord_mode', json={'enabled': False})
         self.assertEqual(result.status_code, 200)
         self.assertFalse(result.json['settings']['discord_mode'])
-        self.assertEqual(events[-1], ('settings_updated', result.json['settings']))
+        self.assertEqual(result.json['settings']['discord_revision'], 1)
+        self.assertEqual(result.json['settings']['instance_id'], 'discord-test-instance')
+        newer = client.post('/api/discord_mode', json={'enabled': True})
+        self.assertEqual(newer.json['settings']['discord_revision'], 2)
+        self.assertTrue(newer.json['settings']['discord_mode'])
+        client.post('/api/discord_mode', json={'enabled': False})
+        self.assertEqual(events[-1][0], 'settings_updated')
+        self.assertEqual(events[-1][1], self.t.get_settings_snapshot())
+        self.assertEqual(events[-1][1]['discord_revision'], 3)
         self.assertEqual(self.t.get_capture_profile()['max_utterance'], 10.)
 
     def test_partial_yields_to_final_and_slow_asr(self):

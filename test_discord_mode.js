@@ -29,6 +29,52 @@ ctx.applyRuntimeSettings=s=>ctx.renderDiscordMode(s);
  ctx.renderDiscordMode({discord_mode:true});ctx.syncSilenceSlider();assert(node('silenceDuration').disabled);assert.equal(ctx.settings.silence_duration,1.2);
  node('captureModeSelect').value='mic';ctx.syncSilenceSlider();assert(!node('silenceDuration').disabled);
  node('captureModeSelect').value='system';ctx.renderDiscordMode({discord_mode:false});ctx.syncSilenceSlider();assert(!node('silenceDuration').disabled);assert.equal(ctx.settings.silence_duration,1.2);
+ // Pencereler: geç HTTP yanıtı yeni socket durumunu geri çeviremez.
+ ctx.renderDiscordMode({discord_mode:true,discord_revision:1,instance_id:'epoch-a'});
+ ctx.renderDiscordMode({discord_mode:false,discord_revision:2,instance_id:'epoch-a'});
+ ctx.renderDiscordMode({discord_mode:true,discord_revision:1,instance_id:'epoch-a'});
+ assert.equal(node('discordModeBtn').attrs['aria-pressed'],'false');
+ ctx.renderDiscordMode({discord_mode:true,discord_revision:0,instance_id:'epoch-b'});
+ assert.equal(node('discordModeBtn').attrs['aria-pressed'],'true');
+ ctx.renderDiscordMode({discord_mode:false,discord_revision:3,instance_id:'epoch-a'});
+ assert.equal(node('discordModeBtn').attrs['aria-pressed'],'true');
+ // İkinci gerçek pencere aynı socket yayınlarını alır; A'nın geciken HTTP'si yalnız A'ya gelir.
+ const secondButton={attrs:{},setAttribute(k,v){this.attrs[k]=v;}};
+ const second=vm.createContext({document:{getElementById:id=>id==='discordModeBtn'?secondButton:null,addEventListener(){}},window:{}});
+ vm.runInContext(fs.readFileSync('static/cockpit.js','utf8'),second);
+ for(const settings of [{discord_mode:true,discord_revision:1,instance_id:'epoch-c'},{discord_mode:false,discord_revision:2,instance_id:'epoch-c'}]) {
+   ctx.renderDiscordMode(settings);second.renderDiscordMode(settings);
+ }
+ ctx.renderDiscordMode({discord_mode:true,discord_revision:1,instance_id:'epoch-c'});
+ assert.equal(secondButton.attrs['aria-pressed'],'false');assert.equal(node('discordModeBtn').attrs['aria-pressed'],'false');
+ ctx._backendInstanceId='epoch-d';
+ ctx.renderDiscordMode({discord_mode:true,discord_revision:0,instance_id:'epoch-d'});
+ ctx.renderDiscordMode({discord_mode:false,discord_revision:999,instance_id:'unknown-old'});
+ assert.equal(node('discordModeBtn').attrs['aria-pressed'],'true');
+ // Aktif başka pencerenin sistem kaydı yerel sonraki mikrofon seçimini geçersiz kılar.
+ node('captureModeSelect').value='mic';
+ ctx.renderDiscordCaptureState({capturing:true,capture_mode:'system'});
+ assert(!node('discordModeStatus').textContent.includes('mikrofonda etkin değil'));
+ node('captureModeSelect').value='system';ctx.renderDiscordCaptureState({capturing:true,capture_mode:'mic'});
+ assert(node('discordModeStatus').textContent.includes('mikrofonda etkin değil'));
+ ctx.renderDiscordCaptureState({capturing:false,capture_mode:'mic'});
+ assert(node('discordModeStatus').textContent.includes('Sonraki sistem sesi kaydı'));
+ // GET veya JSON hiç tamamlanmasa da başarısız POST düğmeyi kilitlemez.
+ ctx.hydrateRuntimeSettings=()=>{hydrated++;return new Promise(()=>{});};
+ fail=true;await ctx.toggleDiscordMode();assert(!node('discordModeBtn').disabled);
+ // Gerçek hydrate fonksiyonu: yanıt ve JSON sonsuza dek beklese de 10 sn sınırı var.
+ for (const pendingJson of [false,true]) {
+   let abortTimer, aborted=false, applied=0;
+   const recovery=vm.createContext({AbortController, console:{error(){}},
+     setTimeout(fn,ms){assert.equal(ms,10000);abortTimer=fn;return 1;},clearTimeout(){},
+     applyRuntimeSettings(){applied++;},
+     fetch:(_url,options)=>{options.signal.addEventListener('abort',()=>aborted=true);return pendingJson ? Promise.resolve({json:()=>new Promise(()=>{})}) : new Promise(()=>{});}
+   });
+   const from=html.indexOf('        async function hydrateRuntimeSettings()');
+   vm.runInContext(html.slice(from,html.indexOf('        function focusSetupTarget(',from)),recovery);
+   const recovering=recovery.hydrateRuntimeSettings();await Promise.resolve();abortTimer();await recovering;
+   assert(aborted);assert.equal(applied,0);
+ }
  const i18n=fs.readFileSync('static/i18n.js','utf8');
  for(const text of ['Discord modu açık; mikrofonda etkin değil.','Kuyruk (aktif ses hariç)','Atlanan ses','Discord modu değiştirilemedi.']) assert(i18n.includes(JSON.stringify(text)+': '),text);
  console.log('Discord modu: sunucu durumu, tarayıcı, çift tıklama, hata/zaman aşımı ve baskı metrikleri geçti');

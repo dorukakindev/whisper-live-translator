@@ -3179,6 +3179,7 @@ class WhisperWebTranscriber:
         self.silence_duration = DEFAULTS['silence_duration']
         self.game_mode = False
         self.discord_mode = False
+        self._discord_revision = 0
         self.adaptive_silence = True
         self.translation_context = True
         self._audio_test_active = False
@@ -3839,6 +3840,8 @@ class WhisperWebTranscriber:
             return {
             'game_mode': self.game_mode,
             'discord_mode': getattr(self, 'discord_mode', False),
+            'discord_revision': getattr(self, '_discord_revision', 0),
+            'instance_id': INSTANCE_ID,
             'silence_duration': self.silence_duration,
             'adaptive_silence': self.adaptive_silence,
             'translation_context': self.translation_context,
@@ -4325,6 +4328,7 @@ class WhisperWebTranscriber:
                 socketio.emit('capture_started', {
                     'device': device_info['name'] if device_info else 'Varsayılan',
                     'status': 'active',
+                    'capture_mode': self.capture_mode,
                     'session_id': session_id
                 })
                 if handshake is not None:
@@ -5490,6 +5494,7 @@ def discord_mode():
         return jsonify({'success': False, 'error': 'Discord modu açık/kapalı değeri gerekli.'}), 400
     with transcriber._lifecycle_lock, transcriber._settings_lock:
         transcriber.discord_mode = enabled
+        transcriber._discord_revision = getattr(transcriber, '_discord_revision', 0) + 1
         snapshot = transcriber.get_settings_snapshot()
     socketio.emit('settings_updated', snapshot)
     return jsonify({'success': True, 'settings': snapshot})
@@ -6433,6 +6438,7 @@ def get_stats():
     with transcriber._lifecycle_lock:
         stats['pipeline'] = {
             'capturing': transcriber.is_running, 'paused': transcriber.is_paused,
+            'capture_mode': transcriber.capture_mode,
             'capture_phase': transcriber._capture_phase,
             'asr_active': transcriber._asr_active,
             'silence_seconds': round(transcriber._effective_silence, 2),

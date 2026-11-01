@@ -8,6 +8,7 @@
     const supported = new Set(['en', 'tr']);
 
     const EN = Object.freeze({
+        'Sonraki sistem sesi kaydı: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.': 'Next system audio capture: fixed 0.45 s silence, up to 4 s speech. Takes priority over the game profile.',
         "Discord modu": "Discord mode",
         "Discord modu açık": "Discord mode on",
         "Botsuz sistem sesi profili; normal ayarların korunur.": "Bot-free system audio profile; your normal settings are preserved.",
