@@ -119,12 +119,22 @@ def set_browser_security_headers(response):
     return response
 
 
+def _app_token_matches(supplied):
+    """HTTP ve soket ayni sabit-zamanli, Unicode guvenli denetimi kullanir."""
+    if not isinstance(supplied, str):
+        return False
+    try:
+        return hmac.compare_digest(supplied.encode('utf-8'), APP_TOKEN.encode('utf-8'))
+    except UnicodeError:
+        return False
+
+
 @app.before_request
 def require_local_app_token():
     """Harici surecler hassas localhost API'lerini okuyamasin veya degistiremesin."""
     if request.path.startswith('/api/') and request.method != 'OPTIONS':
         supplied = request.headers.get('X-Whisper-Token', '')
-        if not hmac.compare_digest(supplied, APP_TOKEN):
+        if not _app_token_matches(supplied):
             return jsonify({'success': False, 'error': 'Yetkisiz istek'}), 403
         if (request.method not in ('GET', 'HEAD') and request.is_json
                 and not isinstance(request.get_json(silent=True), dict)):
@@ -148,8 +158,8 @@ socketio = SocketIO(app, cors_allowed_origins=allowed_origins, async_mode='threa
 @socketio.on('connect')
 def authenticate_socket(auth=None):
     """Canli konusma olaylarini yalniz uygulama istemcilerine ac."""
-    supplied = str(auth.get('token') or '') if isinstance(auth, dict) else ''
-    if not hmac.compare_digest(supplied, APP_TOKEN):
+    supplied = auth.get('token') if isinstance(auth, dict) else None
+    if not _app_token_matches(supplied):
         return False
 
 # Logging Setup
@@ -274,7 +284,8 @@ def _append_line_locked(path, line):
             else:
                 # Tum hedefler kilitliyse yeni konusmayi sessizce atma.
                 logger.warning('Transkript rotasyonu engellendi; metin korunuyor ancak boyut siniri uygulanamadi')
-    with open(path, "a", encoding="utf-8") as f:
+    # Bayt siniri hesabiyla ayni LF baytlarini yaz; Windows CRLF eklemesin.
+    with open(path, "a", encoding="utf-8", newline='\n') as f:
         f.write(line)
 
 def _append_transcript(line):
@@ -321,17 +332,21 @@ def _load_transcript_state():
     if not os.path.exists(TRANSCRIPT_STATE_FILE):
         return []
     try:
-        with open(TRANSCRIPT_STATE_FILE, 'r', encoding='utf-8') as f:
+        # Kesilen son UTF-8 satiri saglam onceki kayitlari engellemesin.
+        with open(TRANSCRIPT_STATE_FILE, 'rb') as f:
             lines = f.readlines()[-8000:]
     except OSError:
         return []
     cut = 0
     for idx, line in enumerate(lines):
-        if line.strip() == '{"clear": true}':
+        if line.strip() == b'{"clear": true}':
             cut = idx + 1
     by_id = {}
     for line in lines[cut:]:
-        line = line.strip()
+        try:
+            line = line.decode('utf-8').strip()
+        except UnicodeError:
+            continue
         if not line.startswith('{'):
             continue
         try:
@@ -4597,6 +4612,7 @@ class WhisperWebTranscriber:
                     if transcription.get('id') == transcription_id:
                         transcription['speaker_id'] = speaker_id
                         transcription['speaker_name'] = speaker_name
+                        _append_transcript_state(transcription)
                         socketio.emit('speaker_identified', {
                             'id': transcription_id,
                             'speaker_id': speaker_id,
@@ -6338,9 +6354,9 @@ def generate_ai_response():
         return jsonify({'success': False, 'error': 'Geçersiz cevap uzunluğu'}), 400
 
     allowed_target_langs = set(transcriber._LANG_INITIAL_PROMPTS) | {'auto', 'tr'}
-    if mode not in {'answer', 'translate', 'translate_dual'}:
+    if not isinstance(mode, str) or mode not in {'answer', 'translate', 'translate_dual'}:
         return jsonify({'success': False, 'error': 'Geçersiz AI modu'}), 400
-    if tone not in {'resmi', 'gunluk', 'arkadasca'}:
+    if not isinstance(tone, str) or tone not in {'resmi', 'gunluk', 'arkadasca'}:
         return jsonify({'success': False, 'error': 'Geçersiz cevap tonu'}), 400
     if not isinstance(text, str) or not text.strip():
         return jsonify({'success': False, 'error': 'Metin gerekli'}), 400
