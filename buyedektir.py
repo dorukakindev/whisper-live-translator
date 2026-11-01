@@ -5226,7 +5226,8 @@ class WhisperWebTranscriber:
             if (result_generation is not None
                     and result_generation != self._result_generation):
                 return
-            if session_id != self._session_id or self.current_model is None:
+            if (session_id != self._session_id or self.current_model is None
+                    or not self.is_running or not self.partial_enabled or self.is_paused):
                 return
             if utterance_seq != self._utterance_seq:
                 return  # cumle bu arada finalize edildi/iptal oldu; transcribe'a girme
@@ -5246,7 +5247,10 @@ class WhisperWebTranscriber:
                 self._partial_model_busy_skips += 1
                 return
             try:
-                if session_id != self._session_id or utterance_seq != self._utterance_seq:
+                if (session_id != self._session_id or utterance_seq != self._utterance_seq
+                        or not self.is_running or not self.partial_enabled or self.is_paused
+                        or (result_generation is not None
+                            and result_generation != self._result_generation)):
                     return
                 if (self._final_model_pending.is_set() or not self.audio_queue.empty()
                     or self._partial_under_pressure()):
@@ -5268,14 +5272,6 @@ class WhisperWebTranscriber:
                 self._model_lock.release()
                 model_lock_acquired = False
             partial_elapsed_ms = (time.perf_counter() - partial_started) * 1000.0
-            self._record_latency('partial', partial_elapsed_ms)
-            partial_budget = self._adapt_partial_budget(partial_elapsed_ms)
-            if not text or session_id != self._session_id:
-                return
-            if utterance_seq != self._utterance_seq:
-                return  # transcribe surerken cumle finalize oldu; bayat onizlemeyi yayma
-            if self._is_likely_hallucination(text):
-                return
             # Session kontrolu ile emit'i lifecycle kilidi altinda tek islem yap:
             # kontrol ile emit arasinda stop/start session_id'yi degistiremesin.
             with self._lifecycle_lock:
@@ -5283,7 +5279,12 @@ class WhisperWebTranscriber:
                         or utterance_seq != self._utterance_seq
                         or (result_generation is not None
                             and result_generation != self._result_generation)
-                        or not self.is_running):
+                        or not self.is_running or not self.partial_enabled or self.is_paused):
+                    return
+                # Eski is yeni oturumun hiz butcesini de degistiremesin.
+                self._record_latency('partial', partial_elapsed_ms)
+                partial_budget = self._adapt_partial_budget(partial_elapsed_ms)
+                if not text or self._is_likely_hallucination(text):
                     return
                 normalized_text = text.replace("  ", " ").strip()
                 stable_text, draft_text = self._update_partial_parts(
@@ -5798,11 +5799,13 @@ def stop_capture():
 def pause_capture():
     """Beklet/Devam: giriş sesini al/durdur. Oturum ve threadler canlı kalır.
     body: {paused: true|false}"""
-    data = request.json or {}
+    data = request.get_json()
+    if not isinstance(data, dict) or type(data.get('paused', True)) is not bool:
+        return jsonify({'success': False, 'error': 'paused boolean olmalı'}), 400
     with transcriber._lifecycle_lock:
         if not transcriber.is_running:
             return jsonify({'success': False, 'error': 'Yakalama aktif degil'}), 409
-        transcriber.is_paused = bool(data.get('paused', True))
+        transcriber.is_paused = data.get('paused', True)
         if transcriber.is_paused:
             # Beklemede capture dongusu normal buffer'i bosaltir. Daha once burada
             # kalan flush bayragi basari donmesine ragmen sesi sessizce kaybediyordu.
@@ -6623,12 +6626,16 @@ def ai_response_toggle():
 def partial_toggle():
     """Canli kismi transkripsiyon (onizleme) aç/kapat. Yavas donanimda final'i
     bekletmesin diye kullanici kapatabilir."""
-    data = request.json or {}
-    with transcriber._settings_lock:
-        transcriber.partial_enabled = bool(data.get('enabled', True))
+    data = request.get_json()
+    if not isinstance(data, dict) or type(data.get('enabled', True)) is not bool:
+        return jsonify({'success': False, 'error': 'enabled boolean olmalı'}), 400
+    # Kapatma yaniti ile son onizleme teslimi ayni sinirda siralansin.
+    with transcriber._lifecycle_lock, transcriber._settings_lock:
+        transcriber.partial_enabled = data.get('enabled', True)
+        enabled = transcriber.partial_enabled
         snapshot = transcriber.get_settings_snapshot()
     socketio.emit('settings_updated', snapshot)
-    return jsonify({'success': True, 'enabled': transcriber.partial_enabled})
+    return jsonify({'success': True, 'enabled': enabled})
 
 @app.route('/api/cheap_mode', methods=['POST'])
 def cheap_mode():

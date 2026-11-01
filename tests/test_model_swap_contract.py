@@ -55,6 +55,7 @@ def _fresh_transcriber(test):
         'session_id': t._session_id,
         'utterance_seq': t._utterance_seq,
         'skips': t._partial_model_busy_skips,
+        'is_running': t.is_running,
     }
     test.addCleanup(_restore, t, saved)
     return t
@@ -66,6 +67,7 @@ def _restore(t, saved):
     t._session_id = saved['session_id']
     t._utterance_seq = saved['utterance_seq']
     t._partial_model_busy_skips = saved['skips']
+    t.is_running = saved['is_running']
 
 
 class ModelSwapContractTests(unittest.TestCase):
@@ -134,6 +136,7 @@ class ModelSwapContractTests(unittest.TestCase):
         t.current_model = _StubWhisperModel()
         sid = 7
         t._session_id = sid
+        t.is_running = True
         skips_before = t._partial_model_busy_skips
         audio = np.zeros(16000, dtype=np.int16)
         with t._model_lock:
