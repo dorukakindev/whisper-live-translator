@@ -2510,12 +2510,16 @@ class SpeakerDiarizer:
                 except OSError:
                     pass
     
-    def identify_speaker(self, audio_data, sample_rate=16000):
+    def identify_speaker(self, audio_data, sample_rate=16000, ownership=None):
         """Klip etiketlerini ses vektoruyle gorusme kimliklerine esle."""
         pipeline = self.pipeline
         if not self.enabled or not self.is_ready or pipeline is None:
             return None, None
-        with self._profile_lock:
+        # Sahiplik is gonderildigi andan gelir; executor beklerken yeni nesle gecemez.
+        owner_lock = ownership[0] if ownership else threading.RLock()
+        with owner_lock, self._profile_lock:
+            if ownership and (not ownership[1]() or ownership[2] != self._profile_generation):
+                return None, None
             profile_generation = self._profile_generation
         started = time.monotonic()
         outcome = 'unknown'
@@ -2535,6 +2539,10 @@ class SpeakerDiarizer:
             if 'return_embeddings' in inspect.signature(apply).parameters:
                 options['return_embeddings'] = True
             with self._inference_lock, torch.inference_mode():
+                with owner_lock, self._profile_lock:
+                    if (profile_generation != self._profile_generation
+                            or (ownership and not ownership[1]())):
+                        return None, None
                 output = pipeline(
                     {"waveform": audio_tensor, "sample_rate": sample_rate}, **options)
             if isinstance(output, tuple) and len(output) == 2:
@@ -2570,8 +2578,10 @@ class SpeakerDiarizer:
                     label = next(iter(active))
                     clean[label] = clean.get(label, 0.) + end - start
             needs_save = False
-            with self._profile_lock:
-                if (profile_generation != self._profile_generation
+            # Uzun inference kilit disindadir; merkez/ad mutasyonu lifecycle ile atomiktir.
+            with owner_lock, self._profile_lock:
+                if ((ownership and not ownership[1]())
+                        or profile_generation != self._profile_generation
                         or not self.enabled or pipeline is not self.pipeline):
                     return None, None
                 mapping = self._speaker_tracker.match(dict(zip(labels, embeddings)), clean)
@@ -2600,9 +2610,10 @@ class SpeakerDiarizer:
             return None, None
         finally:
             elapsed = round((time.monotonic() - started) * 1000, 2)
-            with self._profile_lock:
+            with owner_lock, self._profile_lock:
                 # Reset/kapatma oncesi baslayan is yeni donemin olcumunu kirletmez.
-                if (profile_generation == self._profile_generation
+                if ((not ownership or ownership[1]())
+                        and profile_generation == self._profile_generation
                         and pipeline is self.pipeline and self.enabled):
                     metrics = self._inference_metrics
                     metrics['failed' if outcome == 'failed' else 'completed'] += 1
@@ -2896,7 +2907,9 @@ class WhisperWebTranscriber:
         self.audio_queue = queue.Queue(maxsize=5)
         # Kuyruk numpy dizisi kalir; zaman damgalari ayri ve en fazla 5 girdidir.
         self._audio_enqueued_at = {}
+        self._audio_metadata = {}
         self._pressure_metrics = {
+            'coalesced_audio_count': 0, 'coalesced_call_count': 0,
             'dropped_audio_count': 0, 'dropped_audio_seconds': 0.0,
             'asr_rtf': None, 'asr_ms': None, 'queue_wait_ms': None,
             'processing_ms': None,
@@ -3945,6 +3958,7 @@ class WhisperWebTranscriber:
         except queue.Empty:
             pass
         getattr(self, '_audio_enqueued_at', {}).clear()
+        getattr(self, '_audio_metadata', {}).clear()
 
     def _close_active_audio_stream(self, expected_stream=None):
         """Sahiplenilmis akisi bir kez kapat; canli read'i disaridan kesme.
@@ -4045,7 +4059,7 @@ class WhisperWebTranscriber:
 
             if hasattr(self, '_pressure_metrics'):
                 for key in self._pressure_metrics:
-                    self._pressure_metrics[key] = 0 if key.startswith('dropped_') else None
+                    self._pressure_metrics[key] = 0 if key.startswith(('dropped_', 'coalesced_')) else None
             self._session_id += 1
             session_id = self._session_id
             self.is_paused = False
@@ -4334,6 +4348,10 @@ class WhisperWebTranscriber:
                 if handshake is not None:
                     handshake['event'].set()
             
+            # Kaynak zamanini okunan orneklerden kur; ASR/kuyruk beklemesi etkilemez.
+            source_samples = 0
+            capture_epoch = 0
+            capture_offset = max(0.0, time.monotonic() - (getattr(self, '_session_monotonic_start', None) or time.monotonic()))
             audio_buffer = []
             silence_counter = 0
             ptt_buffer = []      # push-to-talk sirasinda biriken ses
@@ -4360,6 +4378,11 @@ class WhisperWebTranscriber:
             signal_samples = 0
             MAX_CONSECUTIVE_ERRORS = 50
 
+            def enqueue_segment(audio, end_seconds, protected=False):
+                metadata = {'start_seconds': max(0., end_seconds - len(audio) / float(self.RATE)),
+                            'end_seconds': end_seconds, 'protected': protected, 'timeline': capture_epoch}
+                self._enqueue_audio(audio, session_id, capture_generation, metadata)
+
             while self.is_running and self._session_id == session_id:
                 try:
                     if capture_generation != self._result_generation:
@@ -4378,11 +4401,13 @@ class WhisperWebTranscriber:
                     # Boylece kullanici beklemedeyken Ctrl ile istedigi parcayi dinleyip
                     # cevirebilir. PTT yokken normal davranis: sesi al ve at.
                     if self.is_paused and not self.ptt_active and not prev_ptt:
+                        capture_epoch += 1
                         recent_pauses.clear()
                         self._capture_phase = 'paused'
                         # Okuma hatasi ortak sayac/backoff yoluna gitmeli;
                         # yutulursa kopuk cihazda bekleme %100 CPU dongusu olur.
                         stream.read(read_frames, exception_on_overflow=False)
+                        source_samples += read_frames
                         consecutive_errors = 0
                         self._last_capture_read = time.monotonic()
                         # Beklet sirasinda normal birikimi temizle ("Simdi Gonder" de
@@ -4396,6 +4421,8 @@ class WhisperWebTranscriber:
                         self.flush_now = False
                         continue
                     data = stream.read(read_frames, exception_on_overflow=False)
+                    source_samples += read_frames
+                    source_end = capture_offset + source_samples / float(rate)
                     consecutive_errors = 0  # basarili okuma: hata sayacini sifirla
                     self._last_capture_read = time.monotonic()
                     if (capture_generation != self._result_generation
@@ -4446,7 +4473,7 @@ class WhisperWebTranscriber:
                         if len(ptt_buffer) * chunk_seconds >= self.MAX_PTT_S:
                             full_ptt = np.concatenate(ptt_buffer)
                             ptt_buffer = []
-                            self._enqueue_audio(full_ptt, session_id, capture_generation)
+                            enqueue_segment(full_ptt, source_end, protected=True)
                             socketio.emit('voice_activity', {'status': 'processing'})
                             logger.info(f"[ptt] {self.MAX_PTT_S:.0f}sn asildi, zorla bolundu")
                         continue
@@ -4458,7 +4485,7 @@ class WhisperWebTranscriber:
                             full_ptt = np.concatenate(ptt_buffer)
                             ptt_buffer = []
                             if ptt_seconds > 0.3:  # kazara dokunmalari ele
-                                self._enqueue_audio(full_ptt, session_id, capture_generation)
+                                enqueue_segment(full_ptt, source_end - len(audio_array) / float(self.RATE), protected=True)
                                 socketio.emit('voice_activity', {'status': 'processing'})
                         continue
 
@@ -4469,7 +4496,7 @@ class WhisperWebTranscriber:
                         audio_buffer.append(audio_array)
                         full_audio = np.concatenate(audio_buffer)
                         if len(full_audio) / float(self.RATE) > 0.2:  # cok kisa/bos degilse
-                            self._enqueue_audio(full_audio, session_id, capture_generation)
+                            enqueue_segment(full_audio, source_end)
                             socketio.emit('voice_activity', {'status': 'processing'})
                             logger.info(f"[flush] manuel gonderim: {len(full_audio)/float(self.RATE):.1f}sn")
                         self._utterance_seq += 1
@@ -4528,7 +4555,7 @@ class WhisperWebTranscriber:
                             tail = audio_buffer[split_idx:]
                             if to_send:
                                 full_audio = np.concatenate(to_send)
-                                self._enqueue_audio(full_audio, session_id, capture_generation)
+                                enqueue_segment(full_audio, source_end - sum(len(c) for c in tail) / float(self.RATE))
                                 socketio.emit('voice_activity', {'status': 'processing'})
                                 logger.info(
                                     f"[max-utterance] {max_utterance:.0f}sn asildi; "
@@ -4595,7 +4622,7 @@ class WhisperWebTranscriber:
                                 total_duration = len(audio_buffer) * chunk_seconds
                                 if total_duration > 0.2:
                                     full_audio = np.concatenate(audio_buffer)
-                                    self._enqueue_audio(full_audio, session_id, capture_generation)
+                                    enqueue_segment(full_audio, source_end)
 
                                     # Throttled emit
                                     current_time = time.time()
@@ -4618,6 +4645,7 @@ class WhisperWebTranscriber:
                                 self.last_emit_time = current_time
                 
                 except Exception as e:
+                    capture_epoch += 1
                     if "Input overflowed" in str(e):
                         continue
                     consecutive_errors += 1
@@ -4758,45 +4786,89 @@ class WhisperWebTranscriber:
         finally:
             self._diarize_slot.release()
     
-    def _enqueue_audio(self, audio, session_id=None, result_generation=None):
+    def _enqueue_audio(self, audio, session_id=None, result_generation=None, metadata=None):
         """Sıfırlama ile kuyruğa ekleme tek atomik sınırı paylaşır."""
         with self._lifecycle_lock:
             if ((session_id is not None and session_id != self._session_id)
                     or (result_generation is not None
                         and result_generation != self._result_generation)):
                 return
-            self._enqueue_audio_unlocked(audio)
+            if metadata is not None:
+                metadata = dict(metadata, session_id=session_id, generation=result_generation)
+            self._enqueue_audio_unlocked(audio, metadata)
 
-    def _enqueue_audio_unlocked(self, audio):
-        """En yeni sesi koru; tuketici dolu/bos kontrolu arasinda ilerleyebilir."""
-        dropped = False
+    def _enqueue_audio_unlocked(self, audio, metadata=None):
+        """Discord'da bekleyen sesi 8 sn ile sinirla; yeni uzun klip ve PTT korunur."""
+        stamps = self._audio_enqueued_at
+        contexts = getattr(self, '_audio_metadata', None)
+        if contexts is None:
+            contexts = self._audio_metadata = {}
+        now = time.monotonic()
+        slot_limit = self.audio_queue.maxsize or float('inf')
+        discord = getattr(self, 'discord_mode', False) and self.capture_mode == 'system'
+        clips = []
         while True:
             try:
-                self.audio_queue.put_nowait(audio)
-                stamps = getattr(self, '_audio_enqueued_at', None)
-                if stamps is not None:
-                    stamps[id(audio)] = time.monotonic()
+                clips.append(self.audio_queue.get_nowait())
+            except queue.Empty:
                 break
-            except queue.Full:
-                try:
-                    old_audio = self.audio_queue.get_nowait()
-                    getattr(self, '_audio_enqueued_at', {}).pop(id(old_audio), None)
-                    metrics = getattr(self, '_pressure_metrics', None)
-                    if metrics is not None:
-                        metrics['dropped_audio_count'] += 1
-                        metrics['dropped_audio_seconds'] += len(old_audio) / float(self.RATE)
-                    dropped = True
-                except queue.Empty:
-                    continue
-        if dropped:
-            now = time.monotonic()
-            if now - self.last_lag_warn_time >= self.LAG_WARN_INTERVAL:
-                self.last_lag_warn_time = now
-                logger.warning('Ses kuyrugu doldu; eski ses yerine yeni ses alindi')
-                try:
-                    socketio.emit('transcription_lagging', {})
-                except Exception:
-                    logger.warning('Ses kuyrugu uyarisi iletilemedi')
+        # Yalniz zaten kuyrukta bulunan kesintisiz kisa klipler birlesir.
+        pressure = len(clips) >= slot_limit or (
+            discord and sum(len(c) for c in clips) + len(audio) > 8 * self.RATE)
+        if discord and pressure:
+            index = 0
+            while index + 1 < len(clips):
+                left, right = clips[index:index + 2]
+                lm, rm = contexts.get(id(left)), contexts.get(id(right))
+                compatible = (lm and rm and not lm.get('protected') and not rm.get('protected')
+                    and lm.get('session_id') == rm.get('session_id')
+                    and lm.get('generation') == rm.get('generation')
+                    and lm.get('timeline') == rm.get('timeline')
+                    and abs(lm['end_seconds'] - rm['start_seconds']) <= 1. / self.RATE
+                    and len(left) + len(right) <= 4 * self.RATE)
+                if compatible:
+                    merged = np.concatenate((left, right))
+                    contexts[id(merged)] = dict(lm, end_seconds=rm['end_seconds'])
+                    stamps[id(merged)] = min(stamps.pop(id(left), now), stamps.pop(id(right), now))
+                    contexts.pop(id(left), None)
+                    contexts.pop(id(right), None)
+                    clips[index:index + 2] = [merged]
+                    for key in ('coalesced_audio_count', 'coalesced_call_count'):
+                        self._pressure_metrics[key] = self._pressure_metrics.get(key, 0) + 1
+                    break
+                index += 1
+        clips.append(audio)
+        stamps[id(audio)] = now
+        if metadata is not None:
+            contexts[id(audio)] = metadata
+        dropped = False
+        while len(clips) > slot_limit or (
+                discord and sum(len(c) for c in clips) > 8 * self.RATE and len(clips) > 1):
+            # Yeni gelen en uzun klip kesilmez; PTT baska ses tarafindan atilmaz.
+            candidates = [i for i, c in enumerate(clips[:-1])
+                          if not discord or not contexts.get(id(c), {}).get('protected')]
+            if not candidates:
+                # PTT saniye butcesinden muaftir; bellek yine bes kliple sinirlidir.
+                if len(clips) <= slot_limit:
+                    break
+                candidates = [len(clips) - 1]
+            old = clips.pop(candidates[0])
+            stamps.pop(id(old), None)
+            contexts.pop(id(old), None)
+            self._pressure_metrics['dropped_audio_count'] += 1
+            self._pressure_metrics['dropped_audio_seconds'] += len(old) / float(self.RATE)
+            dropped = True
+            if not clips:
+                break
+        for clip in clips:
+            self.audio_queue.put_nowait(clip)
+        if dropped and now - self.last_lag_warn_time >= self.LAG_WARN_INTERVAL:
+            self.last_lag_warn_time = now
+            logger.warning('Ses kuyrugu butcesi asildi; atlanan ses sayaca eklendi')
+            try:
+                socketio.emit('transcription_lagging', {})
+            except Exception:
+                logger.warning('Ses kuyrugu uyarisi iletilemedi')
 
     def get_pressure_snapshot(self):
         """Yalniz sayisal tani; ses/metin/kimlik disariya cikmaz."""
@@ -4804,6 +4876,9 @@ class WhisperWebTranscriber:
             with self.audio_queue.mutex:
                 queued_seconds = sum(len(a) for a in self.audio_queue.queue) / float(self.RATE)
             metrics = dict(getattr(self, '_pressure_metrics', {}))
+            metrics['audio_budget_seconds'] = 8.0 if getattr(self, 'discord_mode', False) and self.capture_mode == 'system' else None
+            metrics.setdefault('coalesced_audio_count', 0)
+            metrics.setdefault('coalesced_call_count', 0)
             metrics['queued_audio_seconds'] = round(queued_seconds, 3)
             metrics['dropped_audio_seconds'] = round(metrics.get('dropped_audio_seconds', 0.0), 3)
             metrics['overloaded'] = queued_seconds >= 4.0 or (metrics.get('asr_rtf') or 0) >= 1.0
@@ -4825,6 +4900,7 @@ class WhisperWebTranscriber:
                     audio_data = self.audio_queue.get_nowait()
                     dequeued_at = time.monotonic()
                     enqueued_at = getattr(self, '_audio_enqueued_at', {}).pop(id(audio_data), dequeued_at)
+                    audio_metadata = getattr(self, '_audio_metadata', {}).pop(id(audio_data), {})
                     result_generation = self._result_generation
                     self._asr_active = True
 
@@ -4970,9 +5046,9 @@ class WhisperWebTranscriber:
                     translation_request['conversation_context'] = self._translation_context_unlocked(self._next_transcription_id)
 
                     # Transcription kaydet
-                    segment_end = max(
-                        0.0, time.monotonic() - (self._session_monotonic_start or time.monotonic())
-                    )
+                    segment_end = audio_metadata.get('end_seconds', max(
+                        0.0, enqueued_at - (self._session_monotonic_start or enqueued_at)
+                    ))
                     transcription = {
                         'id': self._next_transcription_id,
                         'revision': 0,
@@ -4980,7 +5056,7 @@ class WhisperWebTranscriber:
                         'text': full_text,
                         'timestamp': datetime.now().strftime('%H:%M:%S'),
                         'date': datetime.now().strftime('%Y-%m-%d'),
-                        'start_seconds': round(max(0.0, segment_end - dur), 3),
+                        'start_seconds': round(audio_metadata.get('start_seconds', max(0.0, segment_end - dur)), 3),
                         'end_seconds': round(segment_end, 3),
                         'confidence': info.language_probability if hasattr(info, 'language_probability') else None,
                         # Whisper'in dil tahminini script analiziyle dogrula/duzelt
@@ -5061,6 +5137,12 @@ class WhisperWebTranscriber:
                             socketio.emit('transcription_translation_status', {
                                 'id': transcription['id'], 'status': 'failed',
                                 'revision': transcription.get('revision', 0)})
+                    with self.diarizer._profile_lock if hasattr(self.diarizer, '_profile_lock') else threading.RLock():
+                        diar_profile_generation = getattr(self.diarizer, '_profile_generation', None)
+                    diar_ownership = (self._lifecycle_lock,
+                        lambda sid=session_id, gen=result_generation: (
+                            self.is_running and self._session_id == sid and self._result_generation == gen),
+                        diar_profile_generation)
                     self._lifecycle_lock.release()
                     commit_lock_held = False
 
@@ -5082,6 +5164,7 @@ class WhisperWebTranscriber:
                                     self.diarizer.identify_speaker,
                                     audio_data,
                                     self.RATE,
+                                    ownership=diar_ownership,
                                 )
                                 diar_future.add_done_callback(
                                     lambda future,

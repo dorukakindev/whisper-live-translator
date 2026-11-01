@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -89,14 +90,26 @@ class CompleteAuditTests(unittest.TestCase):
         env['run_case']('ja', 'test', 'arkadasca')
         self.assertEqual(client.environ_base['HTTP_X_WHISPER_TOKEN'], 'synthetic-token')
 
-    def test_queue_full_then_consumer_empty_keeps_new_audio(self):
+    def test_queue_mutation_is_serialized_with_consumer(self):
         t = b.transcriber
-        q = Mock()
-        q.put_nowait.side_effect = [queue.Full, None]
-        q.get_nowait.side_effect = queue.Empty
+        q = queue.Queue(maxsize=1)
+        q.put('old')
+        ready = threading.Event()
+        consumed = []
+        def consume():
+            ready.set()
+            with t._lifecycle_lock:
+                consumed.append(q.get_nowait())
         with patch.object(t, 'audio_queue', q):
-            t._enqueue_audio('new')
-        self.assertEqual(q.put_nowait.call_count, 2)
+            with t._lifecycle_lock:
+                worker = threading.Thread(target=consume)
+                worker.start()
+                self.assertTrue(ready.wait(1))
+                t._enqueue_audio_unlocked('new')
+                self.assertFalse(consumed)
+            worker.join(timeout=1)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(consumed, ['new'])
 
     def test_queue_drops_oldest_and_warns(self):
         t = b.transcriber

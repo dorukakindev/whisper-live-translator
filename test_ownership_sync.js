@@ -48,6 +48,7 @@ function loadLiveFlow(extra) {
         showPartialPreview: () => {}, clearPartialPreview: () => {},
         appendInlineTranslationToItem: () => {},
         updateTranscriptTranslationStatus: () => {},
+        applySpeakerIdentification: () => {},
         updateTranscriptFollow: () => {},
         updateStats: () => {},
         resetSpeakerSummary: () => {},

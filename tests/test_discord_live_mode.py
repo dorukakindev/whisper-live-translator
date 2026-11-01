@@ -47,6 +47,7 @@ class DiscordLiveTests(unittest.TestCase):
         self.t.capture_mode = 'mic'
         self.assertEqual(self.t.get_capture_profile(), dict(silence=2., adaptive=True, max_utterance=25))
     def test_queue_seconds_drop_counts_and_arrays_stay_unwrapped(self):
+        self.t.discord_mode = False
         clips = [bytearray(16000 * n) for n in range(1, 7)]
         for clip in clips:
             self.t._enqueue_audio_unlocked(clip)
@@ -98,10 +99,60 @@ class DiscordLiveTests(unittest.TestCase):
         self.t.capture_mode = 'mic'
         self.assertFalse(self.t._partial_under_pressure())
 
+
+    def test_discord_sample_budget_keeps_latest_long_clip(self):
+        for seconds in (3, 3, 3):
+            self.t._enqueue_audio_unlocked(np.zeros(16000 * seconds, dtype=np.int16))
+        self.assertEqual(self.t.get_pressure_snapshot()['queued_audio_seconds'], 6.)
+        self.assertEqual(self.t.get_pressure_snapshot()['dropped_audio_count'], 1)
+        newest = np.zeros(16000 * 12, dtype=np.int16)
+        self.t._enqueue_audio_unlocked(newest)
+        self.assertEqual(list(self.t.audio_queue.queue), [newest])
+
+    def test_tiny_adjacent_clips_coalesce_only_under_pressure(self):
+        self.t._audio_metadata = {}
+        for index in range(6):
+            audio = np.full(16000, index + 1, dtype=np.int16)
+            self.t._enqueue_audio_unlocked(audio, dict(start_seconds=float(index),
+                end_seconds=float(index + 1), session_id=1, generation=1, protected=False))
+        actual = np.concatenate(list(self.t.audio_queue.queue))
+        np.testing.assert_array_equal(actual, np.repeat(np.arange(1, 7), 16000))
+        self.assertEqual(self.t.get_pressure_snapshot()['coalesced_call_count'], 1)
+
+    def test_coalescing_cannot_cross_gap_session_clear_timeline_or_ptt(self):
+        for boundary in ('gap', 'session_id', 'generation', 'timeline', 'protected'):
+            with self.subTest(boundary=boundary):
+                self.setUp()
+                for index in range(6):
+                    metadata = dict(start_seconds=float(index), end_seconds=float(index + 1),
+                                    session_id=1, generation=1, timeline=0, protected=False)
+                    if boundary == 'gap':
+                        metadata.update(start_seconds=index * 2., end_seconds=index * 2. + 1.)
+                    elif boundary == 'protected':
+                        metadata['protected'] = True
+                    else:
+                        metadata[boundary] = index
+                    self.t._enqueue_audio_unlocked(np.full(16000, index, dtype=np.int16), metadata)
+                self.assertEqual(self.t.get_pressure_snapshot()['coalesced_call_count'], 0)
+                self.assertEqual(self.t.get_pressure_snapshot()['dropped_audio_count'], 1)
+                self.assertEqual(len(self.t._audio_metadata), 5)
+                self.assertEqual(len(self.t._audio_enqueued_at), 5)
+                self.t._drain_audio_queue()
+                self.assertFalse(self.t._audio_metadata)
+
+    def test_ptt_exceeds_seconds_budget_but_not_slot_bound(self):
+        self.t._enqueue_audio_unlocked(np.zeros(16000 * 12, dtype=np.int16),
+                                       dict(protected=True))
+        self.t._enqueue_audio_unlocked(np.zeros(16000 * 2, dtype=np.int16),
+                                       dict(protected=False))
+        self.assertEqual(self.t.get_pressure_snapshot()['queued_audio_seconds'], 14.)
+        self.assertEqual(self.t.get_pressure_snapshot()['dropped_audio_count'], 0)
+
+
 class DiscordCaptureReplayTests(unittest.TestCase):
     setUp = DiscordLiveTests.setUp
 
-    def _replay(self, discord):
+    def _replay(self, discord, pause_frames=0):
         t = self.t
         t.discord_mode = discord
         t.game_mode = False
@@ -117,7 +168,7 @@ class DiscordCaptureReplayTests(unittest.TestCase):
         t._last_partial_time = 0
         t.last_emit_time = 0
         t.is_running = True
-        t.is_paused = False
+        t.is_paused = bool(pause_frames)
         t.ptt_active = False
         t.flush_now = False
         t.partial_enabled = False
@@ -125,7 +176,8 @@ class DiscordCaptureReplayTests(unittest.TestCase):
         # Her kare ayri bir sabit deger tasir: kayip, tekrar ve sira degisimi gorunur.
         speech = [np.full(480, 1000 + i, dtype=np.int16) for i in range(520)]
         silence_count = 15 if discord else 66
-        frames = speech + [np.zeros(480, dtype=np.int16) for _ in range(silence_count)]
+        frames = ([np.zeros(480, dtype=np.int16) for _ in range(pause_frames)] + speech
+                  + [np.zeros(480, dtype=np.int16) for _ in range(silence_count)])
         sent = []
         reads = [0]
 
@@ -136,6 +188,8 @@ class DiscordCaptureReplayTests(unittest.TestCase):
                     return np.zeros(n, dtype=np.int16).tobytes()
                 frame = frames[reads[0]]
                 reads[0] += 1
+                if reads[0] == pause_frames:
+                    t.is_paused = False
                 return frame.tobytes()
             def stop_stream(self):
                 pass
@@ -146,7 +200,11 @@ class DiscordCaptureReplayTests(unittest.TestCase):
         host = types.SimpleNamespace(open=lambda **kw: stream, terminate=lambda: None)
         t._resolve_capture_device = lambda *args: (0, dict(maxInputChannels=1, defaultSampleRate=16000, name='synthetic'))
         t._close_active_audio_stream = lambda *args: True
-        t._enqueue_audio = lambda audio, *args: sent.append((reads[0], audio.copy()))
+        metadata = []
+        def enqueue(audio, *args):
+            sent.append((reads[0], audio.copy()))
+            metadata.append(args[2])
+        t._enqueue_audio = enqueue
         globals_stub = dict(
             pyaudio=types.SimpleNamespace(PyAudio=lambda: host, paInt16=8),
             StreamResampler=lambda *args: types.SimpleNamespace(reset=lambda: None),
@@ -158,8 +216,13 @@ class DiscordCaptureReplayTests(unittest.TestCase):
         with patch.dict(NS, globals_stub):
             t._capture_audio(0, 1)
         self.assertTrue(sent)
+        cursor = pause_frames * .03
+        for (_, audio), context in zip(sent, metadata):
+            self.assertAlmostEqual(context['start_seconds'], cursor, places=5)
+            cursor += len(audio) / 16000.
+            self.assertAlmostEqual(context['end_seconds'], cursor, places=5)
         # Tum final parcalarinin birlesimi orijinal girisle tam ayni: quiet-tail kayipsiz.
-        np.testing.assert_array_equal(np.concatenate([audio for _, audio in sent]), np.concatenate(frames))
+        np.testing.assert_array_equal(np.concatenate([audio for _, audio in sent]), np.concatenate(frames[pause_frames:]))
         return sent
 
     def test_actual_capture_discord_final_by_four_seconds_and_lossless_tail(self):
@@ -167,6 +230,9 @@ class DiscordCaptureReplayTests(unittest.TestCase):
         self.assertLessEqual(sent[0][0] * .03, 4.03)
         self.assertTrue(all(len(audio) / 16000 <= 4.03 for _, audio in sent))
         self.assertGreater(len(sent), 3)
+
+    def test_pause_discarded_samples_remain_in_source_time(self):
+        self._replay(True, pause_frames=100)
 
     def test_actual_capture_normal_keeps_fifteen_second_limit(self):
         sent = self._replay(False)

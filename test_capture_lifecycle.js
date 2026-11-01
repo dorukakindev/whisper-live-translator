@@ -722,6 +722,109 @@ app.whenReady().then(async () => {
         s.foreignPending === false && s.cardsAfter === s.cardsBefore
         && s.line === true, s);
 
+    // Başka pencerenin başlangıcı tüm kontrolleri sahiplenir; biten kimlik dirilemez.
+    s = await run(`(() => {
+        endCaptureSession(null, null); _lastEndedSession = null;
+        socket._events.capture_started({session_id:100001, device:'external'});
+        return ${stateJs};
+    })()`);
+    step('H1 external start adopts controls', s.capturing && s.startDisabled
+        && !s.stopDisabled && s.deviceDisabled && !s.pauseDisabled && s.timerActive, s);
+    s = await run(`(() => {
+        isPaused = true;
+        socket._events.capture_started({session_id:100001});
+        return ${stateJs};
+    })()`);
+    step('H1b duplicate start preserves paused session', s.capturing && s.paused && s.flushDisabled, s);
+    s = await run(`(() => {
+        socket._events.capture_stopped({session_id:100001});
+        socket._events.capture_started({session_id:100001});
+        return ${stateJs};
+    })()`);
+    step('H2 ended session late start rejected', !s.capturing && !s.timerActive && s.stopDisabled, s);
+    s = await run(`(() => {
+        socket._events.capture_started({session_id:100002});
+        return ${stateJs};
+    })()`);
+    step('H3 newer external session accepted', s.capturing && s.sessionId === 100002, s);
+    s = await run(`(async () => {
+        const keep = window.fetch;
+        let release;
+        window.fetch = (url, opts) => String(url).startsWith('/api/transcriptions')
+            ? new Promise(resolve => { release = () => resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,transcriptions:[]})}); })
+            : url === '/api/status' ? Promise.resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,capturing:true,session_id:100002})})
+            : keep(url,opts);
+        const syncing = resyncAfterReconnect();
+        for (let i=0; i<10 && !release; i++) await Promise.resolve();
+        socket._events.capture_stopped({session_id:100002});
+        release(); await syncing; window.fetch = keep;
+        return ${stateJs};
+    })()`);
+    step('H4 delayed history cannot resurrect socket stop', !s.capturing && s.stopDisabled && !s.timerActive, s);
+    s = await run(`(async () => {
+        const keep = window.fetch; let release, statusCalls=0;
+        window.fetch = (url,opts) => url === '/api/status'
+            ? (++statusCalls === 1 ? new Promise(resolve => {release=()=>resolve({ok:true,json:async()=>({instance_id:'obsolete-instance',capturing:false})});})
+                : Promise.resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,capturing:false})}))
+            : keep(url,opts);
+        const syncing=resyncAfterReconnect();
+        socket._events.capture_started({session_id:100003});
+        release(); await syncing;window.fetch=keep;
+        return {...${stateJs},instance:_backendInstanceId};
+    })()`);
+    step('H5 delayed status cannot overwrite new socket start', s.capturing && s.sessionId === 100003 && s.instance !== 'obsolete-instance', s);
+    s = await run(`(async () => {
+        const keep=window.fetch; let release,historyRequests=0;
+        window.fetch=(url,opts)=>url==='/api/status'
+            ? new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,capturing:true,session_id:100003})});})
+            : String(url).startsWith('/api/transcriptions')
+                ? (historyRequests++,Promise.resolve({ok:true,json:async()=>({instance_id:_backendInstanceId,transcriptions:[{id:94001,text:'missed offline',timestamp:'12:05',revision:0}]})}))
+                : keep(url,opts);
+        const syncing=resyncAfterReconnect();
+        socket._events.capture_stopped({session_id:100003});
+        release();await syncing;window.fetch=keep;
+        return {...${stateJs},historyRequests,recovered:!!document.querySelector('[data-transcription-id="94001"]')};
+    })()`);
+    step('H6 lifecycle race preserves stop and recovers missed history', !s.capturing && s.stopDisabled && !s.timerActive && s.historyRequests === 1 && s.recovered, s);
+    s = await run(`(async () => {
+        const keep=window.fetch;let release,historyRequests=0;
+        window.fetch=(url,opts)=>url==='/api/status'
+            ? new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({instance_id:'old-disconnected-epoch',capturing:true,session_id:100004})});})
+            : String(url).startsWith('/api/transcriptions') ? (historyRequests++,keep(url,opts)) : keep(url,opts);
+        const syncing=resyncAfterReconnect();
+        socket._events.disconnect();
+        const alerts=window.__alerts.length;
+        release();await syncing;window.fetch=keep;
+        return {...${stateJs},historyRequests,alertsUnchanged:window.__alerts.length===alerts,epochPreserved:_backendInstanceId!=='old-disconnected-epoch'};
+    })()`);
+    step('H7 status after disconnect cannot resurrect listening UI', !s.capturing && !s.timerActive && s.statusText.includes('Bağlantı koptu') && s.historyRequests === 0 && s.alertsUnchanged && s.epochPreserved, s);
+    s = await run(`(async () => {
+        const keep=window.fetch, restore=restoreRuntimeSettings;
+        let release,statusCalls=0,historyRequests=0,restored=0;
+        endCaptureSession(null,null);_lastEndedSession=null;
+        _backendInstanceId='restart-A';_configSyncedInstanceId='restart-A';
+        _pageInitialized=true;_socketConnected=true;
+        restoreRuntimeSettings=()=>{restored++;};
+        window.fetch=(url,opts)=>url==='/api/status'
+            ? (++statusCalls===1
+                ? new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({instance_id:'restart-B',capturing:false})});})
+                : Promise.resolve({ok:true,json:async()=>({instance_id:'restart-B',capturing:false})}))
+            : String(url).startsWith('/api/transcriptions')
+                ? (historyRequests++,Promise.resolve({ok:true,json:async()=>({instance_id:'restart-B',transcriptions:[{id:1,text:'restart recovered',timestamp:'12:06',revision:0}]})}))
+                : keep(url,opts);
+        const syncing=resyncAfterReconnect();
+        socket._events.capture_started({session_id:1,device:'external restart'});
+        release();await syncing;
+        window.fetch=keep;restoreRuntimeSettings=restore;
+        return {...${stateJs},epoch:_backendInstanceId,configEpoch:_configSyncedInstanceId,
+            statusCalls,historyRequests,restored,recovered:!!document.querySelector('[data-transcription-id="1"]')};
+    })()`);
+    step('H8 restarted epoch reconciles history/config without overwriting external capture',
+        s.epoch==='restart-B' && s.configEpoch==='restart-B' && s.restored===1
+        && s.statusCalls===2 && s.historyRequests===1 && s.recovered
+        && s.capturing && s.sessionId===1 && !s.stopDisabled && s.timerActive, s);
+    await run(`endCaptureSession(null,null)`);
+
     await win.webContents.executeJavaScript('void 0');
     if (failures.length) {
         console.error('BASARISIZ:', failures.join(' | '));

@@ -524,9 +524,12 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
             orig = self.t._enqueue_audio
 
-            def spy(audio, sid, cgen):
+            def spy(audio, sid, cgen, metadata):
                 enqueued.append(len(audio))
-                return orig(audio, sid, cgen)
+                self.assertTrue(metadata['protected'])
+                self.assertAlmostEqual(metadata['end_seconds'] - metadata['start_seconds'],
+                                       len(audio) / self.t.RATE)
+                return orig(audio, sid, cgen, metadata)
 
             with patch.object(self.t, '_enqueue_audio', side_effect=spy):
                 r = self.client.post('/api/start', json={'device_id': 0})
