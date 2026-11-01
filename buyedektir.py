@@ -14,6 +14,8 @@ import os
 import hmac
 import hashlib
 import shutil
+import inspect
+from speaker_identity import SessionSpeakerTracker, SpeakerIdentification, align_words
 
 # Windows'ta symlink desteklenmediginde HuggingFace zararsiz bir uyari basiyor
 # ("[Flask Error] ... UserWarning: ... symlinks ...") ve hata sanilabiliyor.
@@ -2277,6 +2279,8 @@ class SpeakerDiarizer:
         # Reset sirasinda calismakta olan diarization sonucu eski profili yeniden
         # yaratmasin. Her reset nesli artirir; eski nesilde baslayan is sonucu atar.
         self._profile_generation = 0
+        self._speaker_tracker = SessionSpeakerTracker()
+        self._inference_lock = threading.Lock()
         self.pipeline = None
         self.hf_token = None
         self.is_ready = False
@@ -2345,9 +2349,11 @@ class SpeakerDiarizer:
             
             # Pyannote speaker diarization pipeline
             try:
+                auth_name = ('token' if 'token' in inspect.signature(
+                    Pipeline.from_pretrained).parameters else 'use_auth_token')
                 self.pipeline = Pipeline.from_pretrained(
                     "pyannote/speaker-diarization-3.1",
-                    token=hf_token
+                    **{auth_name: hf_token}
                 )
             except Exception as e:
                  logger.warning(f"Pipeline olusturulamadi (Token hatali olabilir): {e}")
@@ -2355,6 +2361,12 @@ class SpeakerDiarizer:
                  return False
             
             # GPU varsa kullan
+            # 4.x eski model konfigurasyonu legacy Annotation isteyebilir;
+            # klipler arasi eslestirme icin embedding'leri de koru.
+            if hasattr(self.pipeline, 'legacy'):
+                self.pipeline.legacy = False
+            if hasattr(self.pipeline, 'embedding_exclude_overlap'):
+                self.pipeline.embedding_exclude_overlap = True
             if torch.cuda.is_available():
                 self.pipeline.to(torch.device("cuda"))
                 logger.info("Pyannote GPU uzerinde calisiyor")
@@ -2449,75 +2461,88 @@ class SpeakerDiarizer:
                     pass
     
     def identify_speaker(self, audio_data, sample_rate=16000):
-        """Konuşmacıyı tanımla"""
-        # Pipeline'i yerel referansa al: release() arada None yaparsa ucan
-        # worker cagri sirasinda AttributeError'a dusmesin; referans tutuldugu
-        # surece nesne calisir, bellek cagri bitince iade edilir.
+        """Klip etiketlerini ses vektoruyle gorusme kimliklerine esle."""
         pipeline = self.pipeline
-        if not self.enabled or not self.is_ready or not pipeline:
+        if not self.enabled or not self.is_ready or pipeline is None:
             return None, None
-
         with self._profile_lock:
             profile_generation = self._profile_generation
-        
         try:
             import torch
 
-            # Audio'yu normalize et
-            audio_float = audio_data.astype(np.float32)
+            audio_float = np.asarray(audio_data, dtype=np.float32)
+            if (audio_float.ndim != 1 or not audio_float.size
+                    or not np.isfinite(audio_float).all() or sample_rate <= 0):
+                return None, None
             if np.abs(audio_float).max() > 1.0:
                 audio_float = audio_float / 32768.0
-
             audio_tensor = torch.from_numpy(audio_float).unsqueeze(0)
-
-            # Pipeline'a sesi daima tensor olarak ver. Dosya-yolu fallback'i yeni
-            # pyannote/torchcodec'te sistem FFmpeg DLL'lerine bagimliydi ve bellek
-            # yolu calisabilecek kurulumlarda bile ikinci, bozuk bir hata uretiyordu.
-            diarization = pipeline(
-                {"waveform": audio_tensor, "sample_rate": sample_rate}
-            )
-
-            # Konuşmacı segmentlerini analiz et
-            speaker_durations = {}
-            annotation = getattr(diarization, 'speaker_diarization', diarization)
-            for turn, _, speaker in annotation.itertracks(yield_label=True):
-                if speaker not in speaker_durations:
-                    speaker_durations[speaker] = 0
-                speaker_durations[speaker] += turn.duration
-
-            # En dominant konuşmacıyı bul
-            if speaker_durations:
-                # En çok konuşan kişiyi seç
-                dominant_speaker = max(speaker_durations.items(), key=lambda x: x[1])[0]
-                
-                # Speaker ID'yi normalize et
-                speaker_id = dominant_speaker.replace("SPEAKER_", "")
-                
-                # İsim ata veya mevcut ismi kullan
-                needs_save = False
-                with self._profile_lock:
-                    if profile_generation != self._profile_generation:
-                        logger.debug("Reset oncesinde baslayan konusmaci sonucu atlandi")
-                        return None, None
-                    if speaker_id not in self.speaker_names:
-                        # Otomatik isim ata (1, 2, 3... şeklinde)
-                        speaker_num = int(speaker_id) + 1 if speaker_id.isdigit() else len(self.speaker_names) + 1
-                        self.speaker_names[speaker_id] = f"Konuşmacı {speaker_num}"
-                        # Yalnizca YENI konusmaci eklendiginde diske yaz; her cumlede
-                        # profil dosyasini yeniden yazmak gereksiz disk I/O'ydu.
-                        # Yazim cagrisi kilit disinda yapilir (save_profiles I/O'su
-                        # diger profil islerini bloklamasin).
+            # 3.x embedding'leri tuple ile ister; 4.x DiarizeOutput'ta getirir.
+            apply = getattr(pipeline, 'apply', pipeline)
+            options = {}
+            if 'return_embeddings' in inspect.signature(apply).parameters:
+                options['return_embeddings'] = True
+            with self._inference_lock, torch.inference_mode():
+                output = pipeline(
+                    {"waveform": audio_tensor, "sample_rate": sample_rate}, **options)
+            if isinstance(output, tuple) and len(output) == 2:
+                annotation, embeddings = output
+            else:
+                annotation = getattr(output, 'speaker_diarization', output)
+                embeddings = getattr(output, 'speaker_embeddings', None)
+            if embeddings is None:
+                # Yerel SPEAKER_00 asla global kimlik yerine kullanilmaz.
+                return None, None
+            labels = annotation.labels()
+            embeddings = np.asarray(embeddings)
+            if embeddings.ndim != 2 or len(embeddings) != len(labels):
+                return None, None
+            duration = len(audio_float) / float(sample_rate)
+            turns = []
+            for turn, _, label in annotation.itertracks(yield_label=True):
+                start, end = float(turn.start), float(turn.end)
+                if not np.isfinite(start) or not np.isfinite(end):
+                    continue
+                start, end = max(0., start), min(duration, end)
+                if end > start:
+                    turns.append({'start': start, 'end': end, 'label': label})
+                if len(turns) >= 512:
+                    break
+            # Yalniz tek kisinin duyuldugu toplam sure kimlik ogretebilir.
+            bounds = sorted({t[key] for t in turns for key in ('start', 'end')})
+            clean = dict.fromkeys(labels, 0.)
+            for start, end in zip(bounds, bounds[1:]):
+                active = {t['label'] for t in turns
+                          if t['start'] < end and t['end'] > start}
+                if len(active) == 1:
+                    label = next(iter(active))
+                    clean[label] = clean.get(label, 0.) + end - start
+            needs_save = False
+            with self._profile_lock:
+                if (profile_generation != self._profile_generation
+                        or not self.enabled or pipeline is not self.pipeline):
+                    return None, None
+                mapping = self._speaker_tracker.match(dict(zip(labels, embeddings)), clean)
+                for speaker_id in mapping.values():
+                    if speaker_id is not None and speaker_id not in self.speaker_names:
+                        self.speaker_names[speaker_id] = f"Konuşmacı {len(self.speaker_names) + 1}"
                         needs_save = True
-                    speaker_name = self.speaker_names[speaker_id]
-                if needs_save:
-                    self.save_profiles()
-                return speaker_id, speaker_name
-            
-            return None, None
-            
-        except Exception as e:
+                identified = [
+                    {'start': t['start'], 'end': t['end'],
+                     'speaker_id': mapping.get(t['label']),
+                     'speaker_name': self.speaker_names.get(mapping.get(t['label']))}
+                    for t in sorted(turns, key=lambda t: (t['start'], t['end']))]
+                identities = {t['speaker_id'] for t in identified}
+                speaker_id = next(iter(identities)) if len(identities) == 1 else None
+                result = SpeakerIdentification(
+                    speaker_id, self.speaker_names.get(speaker_id),
+                    identified, profile_generation)
+            if needs_save:
+                self.save_profiles()
+            return result
+        except Exception as exc:
             _record_health_error('diarization_failed')
-            logger.error(f"❌ Konuşmacı tanıma hatası: {str(e)}")
+            logger.warning(f"Konusmaci tanima sonucu alinamadi: {type(exc).__name__}")
             return None, None
     
     def update_speaker_name(self, speaker_id, new_name):
@@ -2534,6 +2559,7 @@ class SpeakerDiarizer:
         with self._profile_lock:
             self._profile_generation += 1
             self.speaker_names = {}
+            self._speaker_tracker.reset()
         # Konusmaci temizligi kimlik bilgisini silmemeli. Yazim kilit disinda.
         self.save_profiles()
         logger.info("✅ Konuşmacı bilgileri sıfırlandı")
@@ -4596,29 +4622,45 @@ class WhisperWebTranscriber:
                         logger.debug('capture_stopped bildirimi iletilemedi')
 
     def _finish_diarization(
-            self, future, transcription_id, session_id, result_generation):
-        """Gec gelen konusmaci sonucunu final metni bekletmeden kayda isle."""
+            self, future, transcription_id, session_id, result_generation,
+            words=None, transcript_revision=0):
+        """Gec gelen ses kimligini oturum, profil nesli ve metin surumuyle koru."""
         try:
-            speaker_id, speaker_name = future.result()
-            if speaker_id is None:
+            result = future.result()
+            speaker_id, speaker_name = result
+            turns = getattr(result, 'turns', [])
+            if speaker_id is None and not turns:
                 return
             with self._lifecycle_lock:
                 if (session_id != self._session_id
                         or result_generation != self._result_generation):
                     return
+                transcription = next((t for t in self.transcriptions
+                                      if t.get('id') == transcription_id), None)
+                if (transcription is None
+                        or transcription.get('revision', 0) != transcript_revision):
+                    return
+                # Reset ile kontrol/yayim arasina eski profil sonucu giremesin.
                 with self.diarizer._profile_lock:
+                    profile_generation = getattr(result, 'generation', None)
+                    if (profile_generation is not None
+                            and profile_generation != self.diarizer._profile_generation):
+                        return
                     speaker_name = self.diarizer.speaker_names.get(speaker_id, speaker_name)
-                for transcription in list(self.transcriptions):
-                    if transcription.get('id') == transcription_id:
-                        transcription['speaker_id'] = speaker_id
-                        transcription['speaker_name'] = speaker_name
-                        _append_transcript_state(transcription)
-                        socketio.emit('speaker_identified', {
-                            'id': transcription_id,
-                            'speaker_id': speaker_id,
-                            'speaker_name': speaker_name,
-                        })
-                        break
+                    named_turns = [
+                        {**turn, 'speaker_name': self.diarizer.speaker_names.get(
+                            turn.get('speaker_id'), turn.get('speaker_name'))}
+                        for turn in turns]
+                    aligned = align_words(words, named_turns) if words else named_turns
+                    transcription.update(speaker_id=speaker_id, speaker_name=speaker_name)
+                    if aligned:
+                        transcription['speaker_turns'] = aligned
+                    socketio.emit('speaker_identified', {
+                        'id': transcription_id, 'revision': transcript_revision,
+                        'speaker_id': speaker_id, 'speaker_name': speaker_name,
+                        'speaker_turns': aligned,
+                    })
+                _append_transcript_state(transcription)
         except Exception as exc:
             logger.debug(f"Gecikmeli konusmaci tanima sonucu alinamadi: {exc}")
         finally:
@@ -4705,6 +4747,7 @@ class WhisperWebTranscriber:
                             initial_prompt=context_prompt,  # Context prompt kullan
                             language=whisper_lang,
                             vad_filter=True,
+                            word_timestamps=bool(self.diarizer.enabled and self.capture_mode != 'mic'),
                             vad_parameters=dict(
                                 min_silence_duration_ms=500,
                                 speech_pad_ms=400
@@ -4903,6 +4946,10 @@ class WhisperWebTranscriber:
                     if (self.diarizer.enabled and self.capture_mode != 'mic'):
                         if self._diarize_slot.acquire(blocking=False):
                             try:
+                                speaker_words = [
+                                    {'start': word.start, 'end': word.end, 'text': word.word}
+                                    for segment in segments
+                                    for word in (getattr(segment, 'words', None) or [])]
                                 diar_future = self.diarize_executor.submit(
                                     self.diarizer.identify_speaker,
                                     audio_data,
@@ -4912,9 +4959,12 @@ class WhisperWebTranscriber:
                                     lambda future,
                                     tid=transcription['id'],
                                     sid=session_id,
-                                    generation=result_generation:
+                                    generation=result_generation,
+                                    words=speaker_words,
+                                    revision=transcription.get('revision', 0):
                                     self._finish_diarization(
-                                        future, tid, sid, generation
+                                        future, tid, sid, generation,
+                                        words=words, transcript_revision=revision
                                     )
                                 )
                             except Exception as submit_exc:
@@ -5326,6 +5376,7 @@ def hf_token():
         diarizer.is_ready = False
         diarizer.pipeline = None
         diarizer.hf_token = None
+        diarizer._speaker_tracker.reset()
     # Dosya yazimi kilitlerin disinda: profil kilidi boyunca disk I/O tutulmasin.
     diarizer.save_profiles()
     return jsonify({'success': True, 'cleared': True})
@@ -5365,8 +5416,15 @@ def update_speaker_name():
         transcriber.diarizer.update_speaker_name(speaker_id, name)
         with transcriber._lifecycle_lock:
             for record in transcriber.transcriptions:
+                changed = False
                 if str(record.get('speaker_id')) == speaker_id:
                     record['speaker_name'] = name
+                    changed = True
+                for turn in record.get('speaker_turns', []):
+                    if turn.get('speaker_id') == speaker_id:
+                        turn['speaker_name'] = name
+                        changed = True
+                if changed:
                     _append_transcript_state(record)
             socketio.emit('speaker_updated', {'speaker_id': speaker_id, 'speaker_name': name})
         return jsonify({'success': True})
@@ -6130,6 +6188,7 @@ def correct_transcription(transcript_id):
                       translation_status='pending', correction_translating=True)
         record.pop('translation', None)
         record.pop('romanized', None)
+        record.pop('speaker_turns', None)
         _append_transcript_state(record)
         for turn in transcriber.conversation_turns:
             if turn.get('transcript_id') == transcript_id:

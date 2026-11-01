@@ -32,6 +32,12 @@ components:
 
 # Whisper Pro tasarım sistemi
 
+## Konuşmacı kimliği ve konuşma sıraları
+
+Ses eşleştirmesinin sahibi RAM'deki `SessionSpeakerTracker` sınıfıdır. Yerel pyannote etiketi kişi kimliği sayılmaz. Aynı ses görüşme boyunca kimliğini korur; konuşmacı sıfırlaması veya backend kapanışı ses belleğini kaldırır. Tarihsel adlar yeni sese otomatik atanmaz. Kısa/çakışan/belirsiz ses kesin kişiye bağlanmaz.
+
+Görünümün sahibi `applySpeakerIdentification` fonksiyonudur. Kelime sıraları tam metni kapsıyorsa kişi başına satır gösterilir. Tam metin AI/kopyalama/düzeltme için korunur. Belirsiz satır yerelleştirilir; konuşma içeriği arayüz metni gibi çevrilmez. Mevcut konuşmacı renkleri kullanılır. Yeniden adlandırma karma klipteki tüm eşleşmeleri günceller; düzeltme eski hizalamayı kaldırır. Eski sürümlü veya silinmiş kayıt olayları sayaçları değiştiremez.
+
 ## Geçmiş araması ve bas-konuş güvenilirliği
 
 Geçmiş aramasının geçersizleştirme sahibi `invalidateTranscriptSearch` fonksiyonudur. Sorgu/tarih/konuşmacı değişimi, yerel veya soket üzerinden temizleme ve backend yeniden başlatması hem görünür sonucu hem bekleyen yanıtın sahipliğini kaldırır. Filtreler ve arama metni yalnız mevcut sayfa belleğinde kalır.

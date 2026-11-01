@@ -642,6 +642,68 @@ app.whenReady().then(async () => {
         }
     })()`);
     assert(Object.values(exportChecks).every(Boolean),JSON.stringify(exportChecks));
+    await win.loadFile(fixturePath);
+    win.setSize(1280, 720);
+    const speakerTurnChecks = await win.webContents.executeJavaScript(`(async () => {
+        speakerDiarizationEnabled = true;
+        const turns = [
+            {start:0,end:1,text:'Açık',speaker_id:'11',speaker_name:'Ada'},
+            {start:1,end:2,text:'Selam!',speaker_id:'22',speaker_name:'Bora'},
+            {start:2,end:3,text:'Tamam.',speaker_id:null,speaker_name:null},
+            {start:3,end:4,text:'Görüşürüz.',speaker_id:'11',speaker_name:'Ada'}
+        ];
+        const text = turns.map(turn => turn.text).join(' ');
+        const record = {id:8000,revision:0,text,speaker_id:null,speaker_turns:turns,timestamp:'12:00',model_language:'TR'};
+        const before = document.getElementById('totalCount').textContent;
+        addTranscription({...record, speaker_turns:undefined}, true);
+        const row = transcriptNode(8000);
+        const missingBeforeReconnect = !row.querySelector('.speaker-turns');
+        addTranscription(record, true);
+        addTranscription(record, true);
+        whisperI18n.setLanguage('en');
+        await new Promise(resolve => setTimeout(resolve,0));
+        const hydrated = row.querySelectorAll('.speaker-turn').length === 4
+            && getComputedStyle(row.querySelector('.transcription-original')).display === 'none'
+            && document.getElementById('totalCount').textContent === before
+            && transcriptionTexts[8000] === text && speakers['11'].count === 1;
+        const localized = row.querySelector('.speaker-unknown-label').textContent === 'Speaker unclear'
+            && row.querySelector('.speaker-turn-text').textContent === 'Açık';
+        const renamedTurns = turns.map(turn => turn.speaker_id === '11'
+            ? {...turn, speaker_name:'<img src=x onerror=alert(1)>'} : turn);
+        addTranscription({...record, speaker_turns:renamedTurns}, true);
+        const renamed = [...row.querySelectorAll('[data-speaker-id]')].filter(n => n.dataset.speakerId === '11')
+            .every(n => n.querySelector('.speaker-label').textContent === '<img src=x onerror=alert(1)>')
+            && !row.querySelector('img');
+        const previousFetch = window.fetch;
+        let snapshotNameOwnership = false;
+        try {
+            let finishSnapshot;
+            window.fetch = () => new Promise(resolve => {finishSnapshot = resolve;});
+            const pendingSnapshot = hydrateTranscriptions();
+            applySpeakerName('11','En yeni ad');
+            const snapshotTurns = turns.map(turn => turn.speaker_id === '22'
+                ? {...turn, speaker_name:'Kaçırılmış ad'} : turn);
+            finishSnapshot({ok:true,json:async()=>({transcriptions:[{...record,speaker_turns:snapshotTurns}]})});
+            await pendingSnapshot;
+            snapshotNameOwnership = speakers['11'].name === 'En yeni ad' && speakers['22'].name === 'Kaçırılmış ad'
+                && [...row.querySelectorAll('[data-speaker-id]')].filter(n => n.dataset.speakerId === '11')
+                    .every(n => n.querySelector('.speaker-label').textContent === 'En yeni ad')
+                && speakers['11'].count === 1;
+        } finally {window.fetch = previousFetch;}
+        return {missingBeforeReconnect,hydrated,localized,renamed,snapshotNameOwnership};
+    })()`);
+    assert(Object.values(speakerTurnChecks).every(Boolean),JSON.stringify(speakerTurnChecks));
+    fs.writeFileSync(path.join(outputDir, '1280x720-speaker-turns.png'), (await win.webContents.capturePage()).toPNG());
+    const speakerCorrection = await win.webContents.executeJavaScript(`(() => {
+        addTranscription({id:8000,text:'Düzeltilmiş metin',revision:1}, true);
+        addTranscription({id:8000,text:'Eski metin',translation:'Eski çeviri',revision:0,speaker_id:'11'}, true);
+        applySpeakerIdentification({id:8000,revision:0,speaker_id:'11',speaker_name:'Eski ses'});
+        const row = transcriptNode(8000);
+        return !row.querySelector('.speaker-turns') && !row.querySelector('.transcription-original').hidden
+            && row.querySelector('.transcription-original').textContent === 'Düzeltilmiş metin'
+            && transcriptionTexts[8000] === 'Düzeltilmiş metin';
+    })()`);
+    assert(speakerCorrection, 'Düzeltme eski ses hizalamasını geri göstermemeli');
     let overlay = fs.readFileSync(path.join(__dirname, 'templates', 'overlay.html'), 'utf8');
     overlay = overlay.replace('<script src="/static/socket.io.min.js"></script>', '<script>window.overlayEvents={};function io(){return {on(name,fn){overlayEvents[name]=fn;}};}</script>');
     for (const name of ['runtime-safety.js', 'html-utils.js', 'i18n.js']) overlay = overlay.replace(`<script src="/static/${name}"></script>`, `<script>${fs.readFileSync(path.join(__dirname,'static',name),'utf8')}</script>`);

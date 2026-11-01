@@ -62,6 +62,14 @@ On Windows, `başlat.bat` in the project root is the normal double-click launche
 
 Speaker diarization is optional and lazy-loaded. It requires an appropriate Hugging Face token and acceptance of model-specific access terms.
 
+### Speaker identities in Discord and group calls
+
+Enable speaker recognition in Settings and configure Hugging Face model access there. The existing `pyannote/speaker-diarization-3.1` pipeline requires access to its segmentation model as well. The supported library range is `pyannote.audio>=3.1.1,<5`; rerun the normal installer if an older library is installed.
+
+Whisper Pro matches voice embeddings across audio clips, keeps up to 32 voice identities in backend memory, and displays speaker changes within a transcript when word timing is available. Rename a person in the speaker list to update their visible turns and saved history. Stop/start capture keeps matching memory. **Reset speakers** or restarting the backend clears voice matching; historical names are not automatically linked to new voices after a restart. Voice vectors are not written to speaker profiles or transcripts.
+
+Short, overlapping, or ambiguous speech can remain **Speaker unclear**. Playback is a mixed signal, so labels are estimates rather than Discord account identities. Accurate words and timing still depend on both models; synthetic test results are not a live Discord accuracy guarantee.
+
 ## Update
 
 ```powershell

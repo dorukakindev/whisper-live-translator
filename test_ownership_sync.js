@@ -11,13 +11,13 @@ const assert = require('assert');
 function loadLiveFlow(extra) {
     const removed = [];
     const fakeRect = () => ({top: 0, bottom: 0});
-    const node9 = {dataset: {transcriptionId: '9'}, remove() { removed.push('9'); },
+    const node9 = {dataset: {transcriptionId: '9'}, classList: {remove() {}}, remove() { removed.push('9'); },
         getBoundingClientRect: fakeRect,
-        querySelector: () => ({textContent: '', remove() {}, append() {}, forEach: () => {}}),
+        querySelector: () => ({textContent: '', remove() {}, append() {}, querySelectorAll: () => [], forEach: () => {}}),
         querySelectorAll: () => ({forEach: () => {}})};
-    const node10 = {dataset: {transcriptionId: '10'}, remove() { removed.push('10'); },
+    const node10 = {dataset: {transcriptionId: '10'}, classList: {remove() {}}, remove() { removed.push('10'); },
         getBoundingClientRect: fakeRect,
-        querySelector: () => ({textContent: '', remove() {}, append() {}, forEach: () => {}}),
+        querySelector: () => ({textContent: '', remove() {}, append() {}, querySelectorAll: () => [], forEach: () => {}}),
         querySelectorAll: () => ({forEach: () => {}})};
     const list = {
         innerHTML: '',
@@ -51,6 +51,8 @@ function loadLiveFlow(extra) {
         updateTranscriptFollow: () => {},
         updateStats: () => {},
         resetSpeakerSummary: () => {},
+        speakers: {},
+        renderSpeakerSummary: () => {},
         invalidateReplyCockpit: () => {},
         setCockpitValue: () => {},
         closeReadingMode: () => {},
@@ -65,6 +67,10 @@ function loadLiveFlow(extra) {
         'tr-9': {id: '9', accumulated: [], replyGeneration: 0},
         'ans-10': {id: '10', accumulated: [], replyGeneration: 0}
     };
+    const html = fs.readFileSync('templates/index.html', 'utf8');
+    const helperStart = html.indexOf('        function clearTranscriptSpeakerView(');
+    const helperEnd = html.indexOf('        function speakerBadge(', helperStart);
+    vm.runInContext(html.slice(helperStart, helperEnd), ctx);
     vm.runInContext(fs.readFileSync('static/live-flow.js', 'utf8'), ctx);
     return {ctx, list, removed};
 }

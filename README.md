@@ -93,7 +93,7 @@ For prerequisites, manual installation, native-library checks, and updating, fol
 | **Conversation tools** | Search, correct text, summarize, and ask about the conversation. AI tools require a configured provider. |
 | **TXT · JSON · SRT** | Export records returned by the transcript API for review or subtitle use. |
 | **Game Mode** | An always-on-top, optionally click-through overlay; `Ctrl+Shift+O` toggles it and `Ctrl+Shift+L` locks it. |
-| **Optional speaker labels** | Experimental diarization with pyannote and Hugging Face model access. See the limitations below. |
+| **Optional speaker labels** | Voice matching across clips, speaker turns within a transcript, and editable names. Requires pyannote model access; attribution remains experimental. |
 
 [Explore the complete user guide →](docs/USAGE.md)
 
@@ -110,10 +110,13 @@ Local transcription does **not** make every feature offline. Local transcripts a
 
 - **Active development.** Transcripts, translations, pronunciation guides, and speaker labels can be wrong.
 - **Discord and group calls.** System-audio capture receives mixed playback, not Discord user identities. Current speaker labels are experimental; short exchanges and overlapping voices are not reliably attributed.
+
 - **Performance depends on hardware.** CPU transcription is supported; larger models can lag. NVIDIA acceleration requires compatible drivers and packages.
 - **Overlay limits.** Exclusive fullscreen and some anti-cheat systems may hide overlays. Game Mode does not start audio capture by itself.
 - **History limits.** The current transcript API returns at most 5,000 records; export is not an unlimited archive.
 - **Source and package are separate.** An existing `dist` copy does not update when source changes. Build and test a new package when needed.
+
+Speaker matching keeps voice vectors in memory while the backend runs. Pausing or stopping capture preserves the matching memory; **Reset speakers** or closing the backend clears it. Names and attributed transcript turns can remain in local history. After a backend restart, old names are not automatically assigned to newly heard voices. Uncertain turns appear as **Speaker unclear** rather than being forced onto a known person. See the [speaker setup and usage guide](docs/INSTALLATION.md#speaker-identities-in-discord-and-group-calls).
 
 ## Documentation & contributing
 

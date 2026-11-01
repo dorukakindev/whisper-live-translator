@@ -96,10 +96,15 @@ class ReportRegressions(unittest.TestCase):
             diarizer._profile_load_failed = False
             diarizer._setup_lock = threading.Lock()
             diarizer._profile_generation = 0
+            # __new__ fixture'i kurucunun RAM ses bellegini de temsil etmeli.
+            diarizer._speaker_tracker = b.SessionSpeakerTracker()
             diarizer.profile_file = str(Path(temp) / 'profile.json')
             diarizer.speaker_names = {'0': 'Ada'}
             diarizer.hf_token = 'test-token'
+            first_id = diarizer._speaker_tracker.match({'probe': [1., 0.]}, {'probe': 2.})['probe']
             diarizer.reset()
+            next_id = diarizer._speaker_tracker.match({'probe': [1., 0.]}, {'probe': 2.})['probe']
+            self.assertNotEqual(first_id, next_id, 'Reset ses kimligini yeniden kullanmamali')
             profile = json.loads(Path(diarizer.profile_file).read_text(encoding='utf-8'))
             self.assertEqual(profile, {'names': {}})
             self.assertEqual(diarizer.hf_token, 'test-token')

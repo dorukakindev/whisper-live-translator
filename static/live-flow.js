@@ -118,6 +118,8 @@ function applyTranscriptCorrection(record) {
         const item = transcriptNode(id);
         if (item) {
             item.dataset.revision = String(revision);
+            countTranscriptSpeakers(item, []);
+            clearTranscriptSpeakerView(item);
             item.querySelector('.transcription-original').textContent = record.text;
             item.querySelector('.transcription-translation')?.remove();
             const ai = document.getElementById('ai-result-' + id);

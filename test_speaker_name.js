@@ -17,8 +17,12 @@ function world(fetch) {
         speakers: {'1':{name:'Eski ad'},'2':{name:'Ikinci ad'}}, _speakerNameRequests:new Map(),
         fetch, AbortController, showAlert:(message,type)=>alerts.push({message,type}),
         renderSpeakerSummary() {renders++;},
+        document: {querySelectorAll: () => []},
         setTimeout(fn) {timers.set(++timer,fn); return timer;}, clearTimeout(id) {timers.delete(id);},
     });
+    const helperStart = html.indexOf('        function applySpeakerName(');
+    const helperEnd = html.indexOf('        function renderSpeakerSummary(', helperStart);
+    vm.runInContext(html.slice(helperStart, helperEnd), ctx);
     vm.runInContext(html.slice(start,end),ctx);
     return {ctx,alerts,timers,get renders(){return renders;}};
 }
