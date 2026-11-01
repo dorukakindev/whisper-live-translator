@@ -1632,9 +1632,15 @@ def test_speaker_reset_invalidates_inflight_result():
     release = threading.Event()
 
     class Turn:
-        duration = 1.0
+        start = 0.0
+        end = 2.0
+        duration = 2.0
 
     class Diarization:
+        @staticmethod
+        def labels():
+            return ['SPEAKER_00']
+
         @staticmethod
         def itertracks(yield_label=False):
             return iter([(Turn(), None, 'SPEAKER_00')])
@@ -1643,7 +1649,8 @@ def test_speaker_reset_invalidates_inflight_result():
         entered.set()
         release.wait(timeout=2)
         return type('DiarizeOutput', (), {
-            'speaker_diarization': Diarization()
+            'speaker_diarization': Diarization(),
+            'speaker_embeddings': buyedektir.np.array([[1., 0.]])
         })()
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1657,11 +1664,13 @@ def test_speaker_reset_invalidates_inflight_result():
         diarizer._profile_write_lock = threading.Lock()
         diarizer._profile_load_failed = False
         diarizer._profile_generation = 0
+        diarizer._speaker_tracker = buyedektir.SessionSpeakerTracker()
+        diarizer._inference_lock = threading.Lock()
         diarizer.hf_token = None
         result = []
         worker = threading.Thread(
             target=lambda: result.append(
-                diarizer.identify_speaker(buyedektir.np.zeros(160, dtype=buyedektir.np.int16))
+                diarizer.identify_speaker(buyedektir.np.ones(32000, dtype=buyedektir.np.int16))
             ),
             daemon=True,
         )
