@@ -46,3 +46,17 @@ Three-repeat verification of those commands on the same sample measured approxim
 ## Operational limits
 
 The system still receives mixed Windows audio. It cannot recover Discord account identities or guarantee separation of simultaneous voices. Short or uncertain speech can remain unknown. Explicit queue drops under overload must remain visible in counters. Source buffering limits do not include an already running model call and cannot guarantee a fixed end-to-end delay on arbitrary hardware.
+
+## Follow-up: discontinuities and overflow recovery (2026-11-01, PR #79)
+
+Additional primary-source research examined state boundaries and recovery rather than replacing the speech engine:
+
+| Repository and pinned reference | Decision |
+| --- | --- |
+| [Silero VAD state reset](https://github.com/snakers4/silero-vad/blob/066409f3d9db45a30d21dfcbf9147826ffdd7052/src/silero_vad/utils_vad.py) | Its iterator/model clear context at an explicit reset boundary. Applied the state-isolation principle to our existing resampler; no Silero integration or VAD replacement. |
+| [Python-SoXR ResampleStream.clear](https://github.com/dofuuz/python-soxr/blob/351f265bc251c0ab934e2c49169dc6a814560c1c/src/soxr/__init__.py) | Streaming resamplers retain pending data and expose reset for a fresh signal. Reset our existing FIR history and input carry when pause/clear/overflow breaks continuity; no new resampling package. |
+| [WhisperLive buffering and error policy](https://github.com/collabora/WhisperLive/blob/8fb9780ae0252b805cc77581e4ca37827cfd1a14/whisper_live/backend/base.py) | Reviewed bounded work queues and error backoff. Our existing queue remains; input overflow now follows the already established retry delay and failure limit instead of bypassing both. |
+
+Real capture-method replay with the production 48 kHz → 16 kHz resampler showed old filter history crossing pause, clear and overflow boundaries. After the fix, first post-boundary output matches a fresh resampler. Already accumulated pre-read-error audio and protected PTT are delivered separately from subsequent audio, with a timeline fence against coalescing. Recovery delivery is restricted to read failures; a notification failure after successful enqueue cannot deliver the same audio twice. Old-session errors cannot mutate a new session's preview sequence.
+
+Validation: 54 relevant backend tests and 36 subtests, 40 Windows Electron lifecycle scenarios, source/portable HTTP checks, lint and packaging safety checks passed. The new synthetic regression file has five tests and five subtests. This is signal/state verification, not recognition accuracy, real hardware overflow, or Discord end-to-end latency measurement. Uncommitted filter carry is discarded at a discontinuity; missing driver samples cannot be reconstructed. No upstream source files or runtime dependencies were imported.
