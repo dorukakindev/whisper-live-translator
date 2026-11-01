@@ -694,6 +694,40 @@ app.whenReady().then(async () => {
     })()`);
     assert(Object.values(speakerTurnChecks).every(Boolean),JSON.stringify(speakerTurnChecks));
     fs.writeFileSync(path.join(outputDir, '1280x720-speaker-turns.png'), (await win.webContents.capturePage()).toPNG());
+    const manualSpeakerChecks = await win.webContents.executeJavaScript(`(async () => {
+        const row = transcriptNode(8000), originalFetch = window.fetch;
+        const beforeText = transcriptionTexts[8000];
+        const prior = {...row._speakerAssignment};
+        let requestBody;
+        try {
+            openSpeakerCorrection(row, 1);
+            const editor = row.querySelector('.speaker-correction-editor');
+            const select = editor.querySelector('select');
+            const focused = document.activeElement === select;
+            select.value = '11';
+            window.fetch = async (_url, options) => {
+                requestBody = JSON.parse(options.body);
+                return {ok:true,json:async()=>({success:true,record:{...prior,id:8000,revision:0,
+                    speaker_version:1,speaker_undo:{speaker_id:null},
+                    speaker_turns:prior.speaker_turns.map((t,i)=>i===1?{...t,speaker_id:'11',speaker_name:'En yeni ad'}:t)}})};
+            };
+            await saveSpeakerCorrection(row,{speaker_id:'11',turn_index:1},editor);
+            const changed = row.dataset.speakerVersion === '1'
+                && row.querySelectorAll('.speaker-turn')[1].dataset.speakerId === '11'
+                && requestBody.turn_index === 1 && requestBody.speaker_version === 0
+                && transcriptionTexts[8000] === beforeText && !row.querySelector('.speaker-correction-editor');
+            window.fetch = async (_url, options) => {
+                requestBody = JSON.parse(options.body);
+                return {ok:true,json:async()=>({success:true,record:{...prior,id:8000,revision:0,speaker_version:2}})};
+            };
+            await saveSpeakerCorrection(row,{undo:true},row.querySelector('.speaker-correction-tools'));
+            const undone = requestBody.undo === true && row.dataset.speakerVersion === '2'
+                && row.querySelectorAll('.speaker-turn')[1].dataset.speakerId === '22';
+            applySpeakerIdentification({...prior,id:8000,revision:0,speaker_version:1,speaker_id:'11'});
+            return {focused,changed,undone,staleRejected:row.dataset.speakerVersion === '2'};
+        } finally {window.fetch = originalFetch;}
+    })()`);
+    assert(Object.values(manualSpeakerChecks).every(Boolean),JSON.stringify(manualSpeakerChecks));
     const speakerCorrection = await win.webContents.executeJavaScript(`(() => {
         addTranscription({id:8000,text:'Düzeltilmiş metin',revision:1}, true);
         addTranscription({id:8000,text:'Eski metin',translation:'Eski çeviri',revision:0,speaker_id:'11'}, true);

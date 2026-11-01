@@ -2284,12 +2284,48 @@ class SpeakerDiarizer:
         self.pipeline = None
         self.hf_token = None
         self.is_ready = False
+        self._readiness = 'disabled'
+        self._readiness_reason = None
+        self._inference_metrics = dict(completed=0, unknown=0, failed=0, total_ms=0., last_ms=None)
         # save_profiles'in tmp+os.replace'i atomiktir ama surec yazim ortasinda
         # oldurulurse .{ad}.{tid}.tmp artigi kalir; nesne henuz paylasilmadan
         # (kayit isi baslamadan once) yetim dosyalar temizlenir. Calisan bir
         # save'in tmp'sine dokunulmaz: bu kod yalnizca kurulus aninda isler.
         self._sweep_orphan_profile_tmps()
         self.load_profiles()
+
+    def _set_readiness(self, status, reason=None):
+        with self._profile_lock:
+            self._readiness = status
+            self._readiness_reason = reason
+
+    def diagnostics_snapshot(self):
+        """Yalniz sabit durum kodlari ve sayilar; ses, metin, ad veya token yok."""
+        with self._profile_lock:
+            status, reason = self._readiness, self._readiness_reason
+            if status not in ('loading', 'error', 'missing_token'):
+                if not self.enabled:
+                    status, reason = 'disabled', None
+                elif self.is_ready and self.pipeline is not None:
+                    status, reason = 'ready', None
+                elif not self.hf_token:
+                    status, reason = 'missing_token', 'token_required'
+                else:
+                    status, reason = 'error', 'pipeline_unavailable'
+            return {'status': status, 'reason': reason,
+                    'inference': dict(self._inference_metrics)}
+
+    @staticmethod
+    def _setup_failure_reason(exc):
+        # Istisna metni URL/kimlik bilgisi tasiyabilir; disariya asla cikmaz.
+        current = exc
+        for _ in range(5):
+            if current is None:
+                break
+            if type(current).__name__ in ('GatedRepoError', 'RepositoryNotFoundError', 'HfHubHTTPError'):
+                return 'model_access_denied'
+            current = current.__cause__ or current.__context__
+        return 'model_load_failed'
 
     # Eszamanli ikinci bir surecin devam eden save'inin tmp'si 'yetim' sanilip
     # silinmesin diye yalnizca bu yastan eski dosyalar supurulur. Gercek bir
@@ -2329,6 +2365,10 @@ class SpeakerDiarizer:
 
     def _setup_pyannote_unlocked(self, hf_token):
         """Pyannote pipeline'ı kur"""
+        self._set_readiness('loading')
+        self.is_ready = False
+        self.pipeline = None
+        self.hf_token = hf_token
         try:
             # Import işlemi hata verebilir (bağımlılık sorunu)
             logger.info("-> Pyannote pipeline yukleniyor...")
@@ -2336,12 +2376,14 @@ class SpeakerDiarizer:
             try:
                 from pyannote.audio import Pipeline
                 import torch
-            except ImportError as e:
-                logger.warning(f"Pyannote kutuphanesi eksik veya hatali: {e}")
+            except ImportError:
+                logger.warning('Pyannote bagimliligi yuklenemedi.')
+                self._set_readiness('error', 'dependency_unavailable')
                 self.is_ready = False
                 return False
-            except Exception as e:
-                logger.warning(f"Pyannote import hatasi: {e}")
+            except Exception:
+                logger.warning('Pyannote bagimliligi baslatilamadi.')
+                self._set_readiness('error', 'dependency_unavailable')
                 self.is_ready = False
                 return False
             
@@ -2356,10 +2398,15 @@ class SpeakerDiarizer:
                     **{auth_name: hf_token}
                 )
             except Exception as e:
-                 logger.warning(f"Pipeline olusturulamadi (Token hatali olabilir): {e}")
+                 self._set_readiness('error', self._setup_failure_reason(e))
+                 logger.warning('Konusmaci modeli yuklenemedi.')
                  self.is_ready = False
                  return False
             
+            if self.pipeline is None:
+                self._set_readiness('error', 'model_access_denied')
+                return False
+
             # GPU varsa kullan
             # 4.x eski model konfigurasyonu legacy Annotation isteyebilir;
             # klipler arasi eslestirme icin embedding'leri de koru.
@@ -2374,11 +2421,13 @@ class SpeakerDiarizer:
                 logger.info("Pyannote CPU uzerinde calisiyor")
             
             self.is_ready = True
+            self._set_readiness('ready')
             self.save_profiles()
             return True
             
         except Exception as e:
-            logger.error(f"Pyannote kurulumu basarisiz: {str(e)}")
+            self._set_readiness('error', self._setup_failure_reason(e))
+            logger.error('Pyannote kurulumu basarisiz.')
             self.is_ready = False
             return False
 
@@ -2386,9 +2435,10 @@ class SpeakerDiarizer:
         """Pyannote'u tembel yukle: yalnizca konusmaci tanima gerektiginde
         ve henuz yuklenmediyse, saklanan token ile kur. Acilista cagrilmaz."""
         with self._setup_lock:
-            if self.is_ready:
+            if self.is_ready and self.pipeline is not None:
                 return True
             if not self.hf_token:
+                self._set_readiness('missing_token', 'token_required')
                 return False
             return self._setup_pyannote_unlocked(self.hf_token)
 
@@ -2467,6 +2517,8 @@ class SpeakerDiarizer:
             return None, None
         with self._profile_lock:
             profile_generation = self._profile_generation
+        started = time.monotonic()
+        outcome = 'unknown'
         try:
             import torch
 
@@ -2539,11 +2591,25 @@ class SpeakerDiarizer:
                     identified, profile_generation)
             if needs_save:
                 self.save_profiles()
+            outcome = 'known' if identified and all(t['speaker_id'] is not None for t in identified) else 'unknown'
             return result
         except Exception as exc:
+            outcome = 'failed'
             _record_health_error('diarization_failed')
             logger.warning(f"Konusmaci tanima sonucu alinamadi: {type(exc).__name__}")
             return None, None
+        finally:
+            elapsed = round((time.monotonic() - started) * 1000, 2)
+            with self._profile_lock:
+                # Reset/kapatma oncesi baslayan is yeni donemin olcumunu kirletmez.
+                if (profile_generation == self._profile_generation
+                        and pipeline is self.pipeline and self.enabled):
+                    metrics = self._inference_metrics
+                    metrics['failed' if outcome == 'failed' else 'completed'] += 1
+                    if outcome == 'unknown':
+                        metrics['unknown'] += 1
+                    metrics['total_ms'] = round(metrics['total_ms'] + elapsed, 2)
+                    metrics['last_ms'] = elapsed
     
     def update_speaker_name(self, speaker_id, new_name):
         """Konuşmacı adını güncelle"""
@@ -2559,6 +2625,7 @@ class SpeakerDiarizer:
         with self._profile_lock:
             self._profile_generation += 1
             self.speaker_names = {}
+            self._inference_metrics = dict(completed=0, unknown=0, failed=0, total_ms=0., last_ms=None)
             self._speaker_tracker.reset()
         # Konusmaci temizligi kimlik bilgisini silmemeli. Yazim kilit disinda.
         self.save_profiles()
@@ -2574,6 +2641,7 @@ class SpeakerDiarizer:
         with self._setup_lock:
             self.pipeline = None
             self.is_ready = False
+            self._set_readiness('disabled')
         try:
             import torch
             if torch.cuda.is_available():
@@ -4638,7 +4706,8 @@ class WhisperWebTranscriber:
                 transcription = next((t for t in self.transcriptions
                                       if t.get('id') == transcription_id), None)
                 if (transcription is None
-                        or transcription.get('revision', 0) != transcript_revision):
+                        or transcription.get('revision', 0) != transcript_revision
+                        or transcription.get('speaker_manual', False)):
                     return
                 # Reset ile kontrol/yayim arasina eski profil sonucu giremesin.
                 with self.diarizer._profile_lock:
@@ -4652,13 +4721,16 @@ class WhisperWebTranscriber:
                             turn.get('speaker_id'), turn.get('speaker_name'))}
                         for turn in turns]
                     aligned = align_words(words, named_turns) if words else named_turns
-                    transcription.update(speaker_id=speaker_id, speaker_name=speaker_name)
+                    transcription.update(speaker_id=speaker_id, speaker_name=speaker_name,
+                                         speaker_version=transcription.get('speaker_version', 0) + 1)
                     if aligned:
                         transcription['speaker_turns'] = aligned
                     socketio.emit('speaker_identified', {
                         'id': transcription_id, 'revision': transcript_revision,
                         'speaker_id': speaker_id, 'speaker_name': speaker_name,
                         'speaker_turns': aligned,
+                        'speaker_version': transcription['speaker_version'],
+                        'instance_id': INSTANCE_ID,
                     })
                 _append_transcript_state(transcription)
         except Exception as exc:
@@ -5376,6 +5448,7 @@ def hf_token():
         diarizer.is_ready = False
         diarizer.pipeline = None
         diarizer.hf_token = None
+        diarizer._set_readiness('disabled')
         diarizer._speaker_tracker.reset()
     # Dosya yazimi kilitlerin disinda: profil kilidi boyunca disk I/O tutulmasin.
     diarizer.save_profiles()
@@ -6091,6 +6164,7 @@ def healthz():
         'capture_running': state['capturing'],
         'executors_alive': executors_alive,
         'last_error': _health_error_snapshot(),
+        'speaker': transcriber.diarizer.diagnostics_snapshot(),
     })
 
 @app.route('/api/audio_test', methods=['POST'])
@@ -6189,6 +6263,7 @@ def correct_transcription(transcript_id):
         record.pop('translation', None)
         record.pop('romanized', None)
         record.pop('speaker_turns', None)
+        record.pop('speaker_undo', None)
         _append_transcript_state(record)
         for turn in transcriber.conversation_turns:
             if turn.get('transcript_id') == transcript_id:
@@ -6216,6 +6291,72 @@ def correct_transcription(transcript_id):
     return jsonify({'success': True, 'record': result})
 
 
+@app.route('/api/transcriptions/<int:transcript_id>/speaker', methods=['POST'])
+def correct_transcript_speaker(transcript_id):
+    """Elle atamayi metin surumunden ayir; yalniz son atama geri alinabilir."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(success=False, error='Geçersiz istek.'), 400
+    if data.get('instance_id') != INSTANCE_ID:
+        return jsonify(success=False, error='Uygulama yeniden başlatıldı.'), 409
+    for key in ('revision', 'speaker_version'):
+        value = data.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return jsonify(success=False, error='Geçerli kayıt sürümü gerekli.'), 400
+    undo = data.get('undo', False)
+    if not isinstance(undo, bool):
+        return jsonify(success=False, error='Geçersiz istek.'), 400
+    with transcriber._lifecycle_lock:
+        record = next((r for r in transcriber.transcriptions if r['id'] == transcript_id), None)
+        if record is None:
+            return jsonify(success=False, error='Bu kayıt artık bulunmuyor.'), 404
+        if record.get('source') in ('mic', 'ptt'):
+            return jsonify(success=False, error='Yalnız karşı tarafın konuşması düzeltilebilir.'), 400
+        if (record.get('revision', 0) != data['revision']
+                or record.get('speaker_version', 0) != data['speaker_version']):
+            return jsonify(success=False, error='Kayıt değişti. Tekrar deneyin.', record=dict(record)), 409
+        with transcriber.diarizer._profile_lock:
+            names = transcriber.diarizer.speaker_names
+            if undo:
+                previous = record.get('speaker_undo')
+                if not previous:
+                    return jsonify(success=False, error='Geri alınacak atama yok.'), 409
+                assignment = {**previous}
+                assignment['speaker_turns'] = [dict(t) for t in previous.get('speaker_turns', [])]
+            else:
+                target = data.get('speaker_id')
+                if 'speaker_id' not in data or (target is not None and (not isinstance(target, str) or target not in names)):
+                    return jsonify(success=False, error='Listeden bir konuşmacı seçin.'), 400
+                turns = [dict(t) for t in record.get('speaker_turns', [])]
+                index = data.get('turn_index')
+                if index is not None and (isinstance(index, bool) or not isinstance(index, int)
+                                          or not 0 <= index < len(turns)
+                                          or not all(isinstance(t.get('text'), str) and t['text'].strip() for t in turns)
+                                          or ''.join(''.join(t['text'].split()) for t in turns) != ''.join(record['text'].split())):
+                    return jsonify(success=False, error='Geçersiz konuşma bölümü.'), 400
+                assignment = dict(speaker_id=record.get('speaker_id'), speaker_turns=turns)
+                if index is None:
+                    assignment['speaker_id'] = target
+                    for turn in turns:
+                        turn['speaker_id'] = target
+                else:
+                    turns[index]['speaker_id'] = target
+                    ids = {t.get('speaker_id') for t in turns}
+                    assignment['speaker_id'] = next(iter(ids)) if len(ids) == 1 else None
+                record['speaker_undo'] = dict(speaker_id=record.get('speaker_id'),
+                    speaker_turns=[dict(t) for t in record.get('speaker_turns', [])])
+            assignment['speaker_name'] = names.get(assignment.get('speaker_id'))
+            for turn in assignment['speaker_turns']:
+                turn['speaker_name'] = names.get(turn.get('speaker_id'))
+            record.update(assignment)
+            if undo:
+                record.pop('speaker_undo', None)
+            record.update(speaker_manual=True, speaker_version=data['speaker_version'] + 1)
+            _append_transcript_state(record)
+            socketio.emit('speaker_identified', dict(record))
+            return jsonify(success=True, record=dict(record))
+
+
 @app.route('/api/stats', methods=['GET'])
 def get_stats():
     """İstatistikleri getir"""
@@ -6232,6 +6373,7 @@ def get_stats():
             'translation_active': sum(r.get('translation_status') == 'translating' for r in transcriber.transcriptions),
             'audio_queue': transcriber.audio_queue.qsize(),
         }
+    stats['speaker'] = transcriber.diarizer.diagnostics_snapshot()
     stats['performance'] = {
         'partial_interval_s': state['partial_interval_s'],
         'partial_snapshot_s': state['partial_snapshot_s'],

@@ -1827,6 +1827,10 @@
                         <span id="speakerToggleText">Kapalı</span>
                     </div>
 
+                    <div id="speakerReadiness" role="status" aria-live="polite" style="margin-top: 8px; font-size: 12px;"></div>
+                    <div id="speakerMetrics" style="margin-top: 4px; font-size: 12px;"></div>
+                    <button type="button" class="btn btn-secondary" onclick="downloadSpeakerDiagnostics()" style="margin-top: 8px; font-size: 12px;">Tanı özetini indir</button>
+
                     <!-- Hugging Face Token (Konuşmacı tanıma açılınca görünür) -->
                     <div id="hfTokenContainer"
                         style="display: none; margin-top: 15px; padding: 10px; background: #fff4e6; border-radius: 6px; border: 1px solid #ffcc80;">
@@ -3097,6 +3101,12 @@
                 .find(candidate => candidate.dataset.transcriptionId === String(data.id));
             // Silinen/budanan satırlar sayaca da etki edemez. Düzeltme eski ses hizalamasını geçersiz kılar.
             if (!item || Number(data.revision || 0) !== Number(item.dataset.revision || 0)) return;
+            if (data.instance_id && typeof _backendInstanceId !== 'undefined' && _backendInstanceId && data.instance_id !== _backendInstanceId) return;
+            const version = Number(data.speaker_version || 0);
+            if (version < Number(item.dataset.speakerVersion || 0)) return;
+            item.dataset.speakerVersion = String(version);
+            item._speakerAssignment = data;
+            if (typeof renderSpeakerCorrection === 'function') renderSpeakerCorrection(item, data);
             const turns = validSpeakerTurns(data.speaker_turns, transcriptionTexts[data.id]);
             const identities = turns ? turns.filter(turn => turn.speaker_id != null)
                 : data.speaker_id == null ? [] : [data];
@@ -3113,7 +3123,7 @@
             if (turns) {
                 const view = document.createElement('div');
                 view.className = 'speaker-turns';
-                for (const turn of turns) {
+                for (const [turnIndex, turn] of turns.entries()) {
                     const block = document.createElement('div');
                     block.className = 'speaker-turn';
                     if (turn.speaker_id != null) {
@@ -3125,6 +3135,7 @@
                     text.className = 'speaker-turn-text';
                     text.textContent = turn.text;
                     block.append(text);
+                    if (typeof speakerCorrectionButton === 'function') block.append(speakerCorrectionButton(item, turnIndex));
                     view.append(block);
                 }
                 const original = item.querySelector('.transcription-original');
@@ -4561,6 +4572,80 @@
                 filterVisibleTranscriptions(document.getElementById('transcriptSearchInput')?.value || '');
         }
 
+        function speakerCorrectionButton(item, turnIndex = null) {
+            const button = document.createElement('button');
+            button.className = 'copy-btn';
+            button.type = 'button';
+            button.textContent = 'Konuşmacıyı düzelt';
+            button.onclick = () => openSpeakerCorrection(item, turnIndex);
+            return button;
+        }
+
+        function renderSpeakerCorrection(item, data) {
+            if (data.source === 'mic' || data.source === 'ptt') return;
+            let tools = item.querySelector('.speaker-correction-tools');
+            if (!tools) {
+                tools = document.createElement('div');
+                tools.className = 'speaker-correction-tools';
+                tools.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px';
+                item.append(tools);
+            }
+            tools.replaceChildren(speakerCorrectionButton(item));
+            if (data.speaker_undo) {
+                const undo = document.createElement('button');
+                undo.type = 'button'; undo.className = 'copy-btn'; undo.textContent = 'Geri al';
+                undo.onclick = () => saveSpeakerCorrection(item, {undo: true}, tools);
+                tools.append(undo);
+            }
+        }
+
+        function openSpeakerCorrection(item, turnIndex) {
+            item.querySelector('.speaker-correction-editor')?.remove();
+            const editor = document.createElement('div');
+            editor.className = 'speaker-correction-editor';
+            const label = document.createElement('label');
+            label.textContent = 'Konuşmacı';
+            const select = document.createElement('select');
+            const unknown = document.createElement('option');
+            unknown.value = ''; unknown.textContent = 'Konuşmacı belirsiz'; select.append(unknown);
+            Object.entries(speakers).forEach(([id, speaker]) => {
+                const option = document.createElement('option');
+                option.value = id; option.textContent = speaker.name; select.append(option);
+            });
+            const state = item._speakerAssignment || {};
+            select.value = (turnIndex == null ? state.speaker_id : state.speaker_turns?.[turnIndex]?.speaker_id) || '';
+            label.append(select); editor.append(label);
+            const save = document.createElement('button');
+            save.type = 'button'; save.className = 'copy-btn'; save.textContent = 'Kaydet';
+            save.onclick = () => saveSpeakerCorrection(item, {speaker_id: select.value || null, turn_index: turnIndex}, editor);
+            const cancel = document.createElement('button');
+            cancel.type = 'button'; cancel.className = 'copy-btn'; cancel.textContent = 'İptal';
+            cancel.onclick = () => editor.remove();
+            editor.append(save, cancel); item.append(editor); select.focus();
+        }
+
+        async function saveSpeakerCorrection(item, change, editor) {
+            const revision = Number(item.dataset.revision || 0);
+            const speakerVersion = Number(item.dataset.speakerVersion || 0);
+            const buttons = editor.querySelectorAll('button');
+            buttons.forEach(button => { button.disabled = true; });
+            try {
+                const response = await fetch(`/api/transcriptions/${encodeURIComponent(item.dataset.transcriptionId)}/speaker`, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({...change, instance_id: _backendInstanceId, revision, speaker_version: speakerVersion})
+                });
+                const result = await response.json();
+                if (result.record) applySpeakerIdentification(result.record);
+                if (!response.ok) throw new Error(result.error || 'Konuşmacı kaydedilemedi.');
+                editor.querySelector('.speaker-correction-error')?.remove();
+                if (editor.classList.contains('speaker-correction-editor')) editor.remove();
+            } catch (error) {
+                let message = editor.querySelector('.speaker-correction-error');
+                if (!message) { message = document.createElement('span'); message.className = 'speaker-correction-error'; message.setAttribute('role', 'alert'); editor.append(message); }
+                message.textContent = error.message;
+            } finally { buttons.forEach(button => { button.disabled = false; }); }
+        }
+
         function addTranscription(data, restoring = false, reusableItem = null, speakerNamesAtRequest = true) {
             if (Number(data.id) <= prunedTranscriptionId) return;
             if (data.source === 'ptt') {
@@ -4577,7 +4662,7 @@
                 if (typeof data.text === 'string') transcriptionTexts[idKey] = data.text;
                 if (data.translation) appendInlineTranslationToItem(existing, data.translation, data.target_lang);
                 else if (data.translation_status) updateTranscriptTranslationStatus(existing, data.translation_status);
-                if (data.speaker_id != null || Array.isArray(data.speaker_turns)) {
+                if (data.speaker_id != null || Array.isArray(data.speaker_turns) || data.speaker_version != null) {
                     applySpeakerIdentification(data, !restoring, restoring ? speakerNamesAtRequest : false);
                 }
                 return;
@@ -4748,7 +4833,8 @@
             // render riski) yol aciyordu.
 
             insertTranscriptionById(list, item, data.id);
-            if (data.speaker_id != null || Array.isArray(data.speaker_turns)) {
+            if (typeof renderSpeakerCorrection === 'function') renderSpeakerCorrection(item, data);
+            if (data.speaker_id != null || Array.isArray(data.speaker_turns) || data.speaker_version != null) {
                 applySpeakerIdentification(data, !restoring, restoring ? speakerNamesAtRequest : false);
             }
             if (!data.translation) updateTranscriptTranslationStatus(item, data.translation_status);
@@ -5151,6 +5237,7 @@
                 const response = await fetch('/api/stats');
                 const stats = await response.json();
                 if (typeof renderPipelineStages === 'function') renderPipelineStages(stats.pipeline);
+                if (typeof renderSpeakerDiagnostics === 'function') renderSpeakerDiagnostics(stats.speaker, stats.performance);
                 document.getElementById('totalCount').textContent = stats.total_transcriptions;
                 const formatLatency = (value) => {
                     if (value == null || value === '') return '—';
