@@ -31,3 +31,47 @@ assert.strictEqual(select.children[1].textContent, 'Current A');
 row.remove(); w.ctx.applySpeakerIdentification({...first, speaker_version: 9});
 assert.strictEqual(w.ctx.speakers.a.count, 0);
 console.log('PASS assignment versions, unknown, undo tools, revision/instance/pruning, accessible picker');
+const deadlineWorld = world(), deadlineRow = deadlineWorld.row(2, 'Pending');
+vm.runInContext(between(html, '        function speakerCorrectionButton(', '        function addTranscription('), deadlineWorld.ctx);
+const editor = new Element('div', 'speaker-correction-editor'), saveButton = new Element('button');
+editor.append(saveButton); deadlineRow.append(editor);
+let fireDeadline, timerCleared = false, requestSignal;
+deadlineWorld.ctx.AbortController = AbortController;
+deadlineWorld.ctx.setTimeout = (callback, delay) => { assert.strictEqual(delay, 10000); fireDeadline = callback; return 17; };
+deadlineWorld.ctx.clearTimeout = timer => { assert.strictEqual(timer, 17); timerCleared = true; };
+deadlineWorld.ctx.fetch = (url, options) => new Promise((resolve, reject) => {
+    requestSignal = options.signal;
+    requestSignal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), {name: 'AbortError'})));
+});
+(async () => {
+    const pending = deadlineWorld.ctx.saveSpeakerCorrection(deadlineRow, {speaker_id: null}, editor);
+    assert.strictEqual(saveButton.disabled, true);
+    assert(requestSignal, 'save must supply abort signal');
+    fireDeadline(); await pending;
+    assert.strictEqual(requestSignal.aborted, true);
+    assert.strictEqual(timerCleared, true);
+    assert.strictEqual(saveButton.disabled, false);
+    assert(editor.querySelector('.speaker-correction-error'));
+    console.log('PASS timed-out speaker save aborts and restores controls');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+(async () => {
+    const raceWorld = world(), raceRow = raceWorld.row(3, 'First');
+    vm.runInContext(between(html, '        function speakerCorrectionButton(', '        function addTranscription('), raceWorld.ctx);
+    raceWorld.ctx.AbortController = AbortController;
+    raceWorld.ctx.setTimeout = () => 1; raceWorld.ctx.clearTimeout = () => {};
+    raceRow.dataset.speakerVersion = '2';
+    raceWorld.ctx.openSpeakerCorrection(raceRow, 0);
+    const staleEditor = raceRow.querySelector('.speaker-correction-editor');
+    raceRow.dataset.revision = '1'; raceRow.dataset.speakerVersion = '3';
+    let posted;
+    raceWorld.ctx.fetch = async (url, options) => {
+        posted = JSON.parse(options.body);
+        return {ok: false, json: async () => ({error: 'conflict'})};
+    };
+    await raceWorld.ctx.saveSpeakerCorrection(raceRow, {speaker_id: null, turn_index: 0}, staleEditor);
+    assert.strictEqual(posted.revision, 0);
+    assert.strictEqual(posted.speaker_version, 2);
+    assert.strictEqual(posted.instance_id, 'fixture');
+    assert(staleEditor.querySelector('.speaker-correction-error'));
+    console.log('PASS open editor retains original versions after external assignment/text update');
+})().catch(error => {console.error(error); process.exitCode = 1;});

@@ -6,7 +6,7 @@ from flask import Flask, request, jsonify
 
 class SpeakerCorrectionTests(unittest.TestCase):
     def setUp(self):
-        tree=ast.parse(Path('buyedektir.py').read_text(encoding='utf-8'))
+        tree=ast.parse((Path(__file__).resolve().parents[1] / 'buyedektir.py').read_text(encoding='utf-8'))
         route=next((n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='correct_transcript_speaker'), None)
         self.assertIsNotNone(route, 'manual speaker route missing')
         self.record=dict(id=1,text='First second',source='system',revision=2,speaker_id='a',speaker_name='A',speaker_turns=[dict(start=0,end=1,text='First',speaker_id='a'),dict(start=1,end=2,text='second',speaker_id='b')])

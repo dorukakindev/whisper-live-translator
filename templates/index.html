@@ -4590,6 +4590,7 @@
                 tools.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px';
                 item.append(tools);
             }
+            tools._speakerExpected = {revision: Number(item.dataset.revision || 0), speaker_version: Number(item.dataset.speakerVersion || 0), instance_id: _backendInstanceId};
             tools.replaceChildren(speakerCorrectionButton(item));
             if (data.speaker_undo) {
                 const undo = document.createElement('button');
@@ -4603,6 +4604,7 @@
             item.querySelector('.speaker-correction-editor')?.remove();
             const editor = document.createElement('div');
             editor.className = 'speaker-correction-editor';
+            editor._speakerExpected = {revision: Number(item.dataset.revision || 0), speaker_version: Number(item.dataset.speakerVersion || 0), instance_id: _backendInstanceId};
             const label = document.createElement('label');
             label.textContent = 'Konuşmacı';
             const select = document.createElement('select');
@@ -4625,14 +4627,16 @@
         }
 
         async function saveSpeakerCorrection(item, change, editor) {
-            const revision = Number(item.dataset.revision || 0);
-            const speakerVersion = Number(item.dataset.speakerVersion || 0);
+            const expected = editor._speakerExpected || {revision: Number(item.dataset.revision || 0), speaker_version: Number(item.dataset.speakerVersion || 0), instance_id: _backendInstanceId};
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
             const buttons = editor.querySelectorAll('button');
             buttons.forEach(button => { button.disabled = true; });
             try {
                 const response = await fetch(`/api/transcriptions/${encodeURIComponent(item.dataset.transcriptionId)}/speaker`, {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({...change, instance_id: _backendInstanceId, revision, speaker_version: speakerVersion})
+                    signal: controller.signal,
+                    body: JSON.stringify({...change, ...expected})
                 });
                 const result = await response.json();
                 if (result.record) applySpeakerIdentification(result.record);
@@ -4642,8 +4646,8 @@
             } catch (error) {
                 let message = editor.querySelector('.speaker-correction-error');
                 if (!message) { message = document.createElement('span'); message.className = 'speaker-correction-error'; message.setAttribute('role', 'alert'); editor.append(message); }
-                message.textContent = error.message;
-            } finally { buttons.forEach(button => { button.disabled = false; }); }
+                message.textContent = error.name === 'AbortError' ? 'Konuşmacı kaydedilemedi.' : error.message;
+            } finally { clearTimeout(timer); buttons.forEach(button => { button.disabled = false; }); }
         }
 
         function addTranscription(data, restoring = false, reusableItem = null, speakerNamesAtRequest = true) {
