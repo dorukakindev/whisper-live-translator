@@ -5341,31 +5341,34 @@ class WhisperWebTranscriber:
         persist_through_stop: kullanici duzeltmesi isleri icin True verilir;
         stop'un _result_generation darbesi bu teslimi yutmaz — kimlik yerine
         kayit+revision+correction_translating isareti dogrulanir (id'ler
-        process boyunca tekildir, yeni oturum ayni id'yi uretemez)."""
+        process boyunca tekildir, yeni oturum ayni id'yi uretemez).
+        Donus: durum gecisi kabul edildiyse True; worker bunu is sahipligi icin kullanir."""
         with self._lifecycle_lock:
             if (not persist_through_stop
                     and (session_id != self._session_id or result_generation != self._result_generation)):
-                return
+                return False
             for record in list(self.transcriptions):
                 if record.get('id') == transcription_id:
                     if record.get('revision', 0) != transcript_revision:
-                        return
+                        return False
                     if persist_through_stop and not record.get('correction_translating'):
                         # Isaret kapanmis: sonucu baska bir teslimat yazdi
                         # veya kayit temizlendi — bu is bayat.
-                        return
+                        return False
                     # Terminal durum geriye cevrilemez: watchdog 'skipped'
                     # yazdiktan sonra sira gelen eski worker 'translating'e
                     # dondurup kaydi guncel olmayan durumda birakmaz.
-                    if (status == 'translating'
-                            and record.get('translation_status') in ('skipped', 'done', 'failed')):
-                        return
+                    if record.get('translation_status') in ('skipped', 'done', 'failed'):
+                        return False
+                    if status == 'translating' and record.get('translation_status') == 'translating':
+                        return False  # ayni kayit/surum icin ikinci saglayici istegi baslatma
                     record['translation_status'] = status
                     if status in ('done', 'failed', 'skipped'):
                         record.pop('correction_translating', None)
                     socketio.emit('transcription_translation_status', {
                         'id': transcription_id, 'status': status, 'revision': transcript_revision})
-                    return
+                    return True
+        return False
 
     def _translate_async(
             self, transcription_id, text, request_snapshot,
@@ -5415,7 +5418,8 @@ class WhisperWebTranscriber:
         translation_lock_held = False
         result_saved = False
         try:
-            self._set_translation_status(transcription_id, 'translating', session_id, result_generation, transcript_revision, persist_through_stop)
+            if not self._set_translation_status(transcription_id, 'translating', session_id, result_generation, transcript_revision, persist_through_stop):
+                return
             translation_started = time.perf_counter()
             translation = self.translator.translate(
                 text,

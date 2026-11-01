@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 
 
-tree = ast.parse(Path('buyedektir.py').read_text(encoding='utf-8'))
+tree = ast.parse(Path(__file__).with_name('buyedektir.py').read_text(encoding='utf-8'))
 klass = next(n for n in tree.body if isinstance(n, ast.ClassDef)
              and n.name == 'WhisperWebTranscriber')
 methods = [n for n in klass.body if isinstance(n, ast.FunctionDef)
@@ -85,6 +85,75 @@ class TranslationWorkerTests(unittest.TestCase):
                 self.assertEqual(self.worker.transcriptions[0]['translation_status'], 'failed')
                 self.assertNotIn('translation', self.worker.transcriptions[0])
                 self.assertEqual(self.lines, [])
+
+    def test_terminal_or_already_active_jobs_do_not_call_provider(self):
+        for status in ('skipped', 'done', 'failed', 'translating'):
+            with self.subTest(status=status):
+                self.setUp()
+                record = self.worker.transcriptions[0]
+                record.update(translation_status=status, translation='Preserved')
+                calls = []
+                self.worker.translator.translate = lambda *a, **k: calls.append(a) or 'Wrong replacement'
+                self.run_translation()
+                self.assertEqual(calls, [])
+                self.assertEqual(record['translation_status'], status)
+                self.assertEqual(record['translation'], 'Preserved')
+                self.assertEqual(self.metrics, [])
+
+    def test_rejected_claim_cannot_still_call_provider(self):
+        original = self.worker._set_translation_status
+        calls = []
+        def invalidate(*args, **kwargs):
+            self.worker._result_generation += 1
+            return original(*args, **kwargs)
+        self.worker._set_translation_status = invalidate
+        self.worker.translator.translate = lambda *a, **k: calls.append(a) or 'Stale'
+        self.run_translation()
+        self.assertEqual(calls, [])
+        self.assertNotIn('translation', self.worker.transcriptions[0])
+
+    def test_backlog_skip_cannot_overwrite_completed_record(self):
+        record = self.worker.transcriptions[0]
+        record.update(translation_status='done', translation='Preserved')
+        self.worker._latest_translate_sequence = 99
+        self.run_translation()
+        self.assertEqual(record['translation_status'], 'done')
+        self.assertEqual(record['translation'], 'Preserved')
+
+    def test_active_provider_can_finish_after_watchdog_skip(self):
+        def translate(*args, **kwargs):
+            self.worker.transcriptions[0]['translation_status'] = 'skipped'
+            return 'Already in flight'
+        self.worker.translator.translate = translate
+        self.run_translation()
+        self.assertEqual(self.worker.transcriptions[0]['translation_status'], 'done')
+        self.assertEqual(self.worker.transcriptions[0]['translation'], 'Already in flight')
+
+    def test_concurrent_duplicate_jobs_make_only_one_provider_call(self):
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        def translate(*args, **kwargs):
+            calls.append(args)
+            entered.set()
+            release.wait(3)
+            return 'One result'
+        self.worker.translator.translate = translate
+        first = threading.Thread(target=self.run_translation)
+        second = threading.Thread(target=self.run_translation)
+        first.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            second.start()
+            second.join(2)
+            self.assertFalse(second.is_alive(), 'duplicate must skip without waiting for the provider')
+        finally:
+            release.set()
+            first.join(3)
+            if second.ident is not None:
+                second.join(3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(self.lines), 1)
+        self.assertEqual(self.worker.transcriptions[0]['translation'], 'One result')
 
 
 if __name__ == '__main__':
