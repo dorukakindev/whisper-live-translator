@@ -151,6 +151,23 @@ function test_lang_normalize() {
     if (w.i18n.getLanguage() !== 'en') throw new Error('normalize edilmedi');
 }
 
+function test_speaker_turn_content_and_unknown_label() {
+    const w = makeWorld('tr');
+    const spoken = element('DIV', w.body);
+    spoken.classList.contains = name => name === 'speaker-turn-text';
+    const utterance = textNode('Açık', spoken); spoken.childNodes.push(utterance);
+    const label = element('SPAN', w.body);
+    label.classList.contains = name => name === 'speaker-unknown-label';
+    label.closest = selector => selector.includes('.speaker-badge') ? {} : null;
+    const unknown = textNode('Konuşmacı belirsiz', label); label.childNodes.push(unknown);
+    w.body.childNodes.push(spoken, label);
+    w.i18n.setLanguage('en');
+    if (utterance.data !== 'Açık') throw new Error('Konuşma içeriği arayüz metni gibi çevrildi');
+    if (unknown.data !== 'Speaker unclear') throw new Error('Belirsiz konuşmacı etiketi çevrilmedi');
+    w.i18n.setLanguage('tr');
+    if (unknown.data !== 'Konuşmacı belirsiz') throw new Error('Belirsiz konuşmacı etiketi geri dönmedi');
+}
+
 const tests = [
     test_missing_key_passthrough,
     test_roundtrip_restore,
@@ -159,6 +176,7 @@ const tests = [
     test_pattern_composition,
     test_emoji_prefixed,
     test_lang_normalize,
+    test_speaker_turn_content_and_unknown_label,
 ];
 let failed = 0;
 for (const t of tests) {

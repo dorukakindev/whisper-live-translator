@@ -70,6 +70,7 @@
         '🔑 Token almak için tıklayın (Ücretsiz)': '🔑 Click to get a token (free)',
         'Not: Token girdikten sonra': 'Note: After entering the token,', 'buradan': 'accept',
         'kullanım şartlarını kabul edin': 'the usage terms here', 'Algılanan Konuşmacılar:': 'Detected speakers:',
+        'Konuşmacı belirsiz': 'Speaker unclear',
         'Henüz konuşmacı algılanmadı': 'No speakers detected yet', 'Konuşmacıları Sıfırla': 'Reset speakers',
         '2. Çevrilecek Dil': '2. Translation Language',
         "Yapay zekâ her transkripti bu dile otomatik çevirir. Kaynak dil otomatik olarak 1. Giriş Dili'dir.": 'AI automatically translates each transcript into this language. The source is the Input Language above.',
@@ -539,7 +540,7 @@
 
     const ATTRIBUTE_NAMES = ['placeholder', 'title', 'aria-label'];
     const CONTENT_CLASSES = new Set([
-        'transcription-original', 'transcription-translation', 'translation-text', 'reply-option-native',
+        'transcription-original', 'transcription-translation', 'speaker-turn-text', 'translation-text', 'reply-option-native',
         'reply-option-pronunciation', 'reply-option-meaning-text', 'reading-okunus',
         'reading-translation', 'reading-meaning', 'quick-phrase-choice',
         'okunus-text', 'reply-text', 'response-text'
@@ -655,7 +656,7 @@
         return Boolean(parent && (
             parent.hasAttribute('data-i18n-ignore') ||
             [...CONTENT_CLASSES].some(name => parent.classList.contains(name)) ||
-            parent.closest('.speaker-badge, .ai-chat-result') ||
+            (parent.closest('.speaker-badge, .ai-chat-result') && !parent.classList.contains('speaker-unknown-label')) ||
             ['SCRIPT', 'STYLE', 'TEXTAREA'].includes(parent.tagName)
         ));
     }

@@ -1239,6 +1239,11 @@
             border-left-width: 5px;
         }
 
+        .speaker-turns { display: grid; gap: 10px; }
+        .speaker-turn { border-left: 3px solid var(--text-muted); padding-left: 10px; }
+        .speaker-turn-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .speaker-turn .speaker-badge { margin-right: 0; }
+
         /* Speaker Badges Color Classes */
         .speaker-1 { background-color: var(--speaker1); border-left-color: var(--speaker1); }
         .speaker-2 { background-color: var(--speaker2); border-left-color: var(--speaker2); }
@@ -3030,18 +3035,101 @@
             if (render) renderSpeakerSummary();
         }
 
-        function applySpeakerIdentification(data) {
-            if (!data || data.id == null || data.speaker_id == null) return;
-            updateSpeakersList(data.speaker_id, data.speaker_name, true);
+        // Metin eksiksiz hizalanmadıkça orijinali saklama; AI/kopyalama tam metni kullanır.
+        function validSpeakerTurns(turns, text) {
+            if (!Array.isArray(turns) || !turns.length || typeof text !== 'string') return null;
+            let previousStart = -1;
+            for (const turn of turns) {
+                if (!turn || typeof turn.text !== 'string' || !turn.text.trim()
+                        || !Number.isFinite(turn.start) || !Number.isFinite(turn.end)
+                        || turn.start < 0 || turn.end <= turn.start || turn.start < previousStart) return null;
+                previousStart = turn.start;
+            }
+            const compact = value => value.replace(/\s+/gu, '');
+            return compact(turns.map(turn => turn.text).join('')) === compact(text) ? turns : null;
+        }
+
+        function clearTranscriptSpeakerView(item) {
+            item.querySelector('.speaker-turns')?.remove();
+            item.querySelector('.transcription-header')?.querySelectorAll('.speaker-badge').forEach(badge => badge.remove());
+            const original = item.querySelector('.transcription-original');
+            if (original) original.hidden = false;
+            item.classList.remove('with-speaker', ...Array.from({length: 8}, (_, index) => `speaker-${index + 1}`));
+            delete item.dataset.speakerId;
+        }
+
+        function countTranscriptSpeakers(item, identities, render = true) {
+            // Aynı satırın gecikmiş/tekrar gelen sonucu özeti ikinci kez artırmaz.
+            const previous = item._speakerSummaryOwner === speakers ? item._countedSpeakers || new Set() : new Set();
+            const current = new Set(identities.map(identity => String(identity.speaker_id)));
+            for (const id of previous) {
+                if (!current.has(id) && speakers[id]) speakers[id].count = Math.max(0, speakers[id].count - 1);
+            }
+            for (const identity of identities) {
+                const id = String(identity.speaker_id);
+                if (!previous.has(id)) {
+                    updateSpeakersList(id, identity.speaker_name, false);
+                    previous.add(id);
+                }
+            }
+            item._countedSpeakers = current;
+            item._speakerSummaryOwner = speakers;
+            if (render) renderSpeakerSummary();
+        }
+
+        function speakerBadge(speakerId, fallbackName) {
+            const badge = document.createElement('span');
+            const speaker = speakerId == null ? null : speakers[String(speakerId)];
+            badge.className = speaker ? `speaker-badge speaker-${speaker.color}` : 'speaker-badge';
+            const icon = document.createElement('span');
+            icon.textContent = 'K';
+            icon.setAttribute('aria-hidden', 'true');
+            const name = document.createElement('span');
+            name.className = speakerId == null ? 'speaker-label speaker-unknown-label' : 'speaker-label';
+            name.textContent = speaker ? speaker.name : fallbackName;
+            badge.append(icon, name);
+            return badge;
+        }
+
+        function applySpeakerIdentification(data, renderSummary = true) {
+            if (!data || data.id == null) return;
+            const item = Array.from(document.querySelectorAll('.transcription-item[data-transcription-id]'))
+                .find(candidate => candidate.dataset.transcriptionId === String(data.id));
+            // Silinen/budanan satırlar sayaca da etki edemez. Düzeltme eski ses hizalamasını geçersiz kılar.
+            if (!item || Number(data.revision || 0) !== Number(item.dataset.revision || 0)) return;
+            const turns = validSpeakerTurns(data.speaker_turns, transcriptionTexts[data.id]);
+            const identities = turns ? turns.filter(turn => turn.speaker_id != null)
+                : data.speaker_id == null ? [] : [data];
+            countTranscriptSpeakers(item, identities, renderSummary);
+            clearTranscriptSpeakerView(item);
             if (!speakerDiarizationEnabled) return;
-            const item = Array.from(
-                document.querySelectorAll('.transcription-item[data-transcription-id]')
-            ).find(candidate => candidate.dataset.transcriptionId === String(data.id));
-            if (!item) return;
+            if (turns) {
+                const view = document.createElement('div');
+                view.className = 'speaker-turns';
+                for (const turn of turns) {
+                    const block = document.createElement('div');
+                    block.className = 'speaker-turn';
+                    if (turn.speaker_id != null) {
+                        block.dataset.speakerId = String(turn.speaker_id);
+                        block.style.borderLeftColor = `var(--speaker${speakers[String(turn.speaker_id)].color})`;
+                    }
+                    block.append(speakerBadge(turn.speaker_id, 'Konuşmacı belirsiz'));
+                    const text = document.createElement('div');
+                    text.className = 'speaker-turn-text';
+                    text.textContent = turn.text;
+                    block.append(text);
+                    view.append(block);
+                }
+                const original = item.querySelector('.transcription-original');
+                if (original) {
+                    original.after(view);
+                    original.hidden = true;
+                }
+                return;
+            }
+            if (data.speaker_id == null) return;
+            const speaker = speakers[String(data.speaker_id)];
             item.dataset.speakerId = String(data.speaker_id);
-            if (item.querySelector('.speaker-badge')) return;
-            const speaker = speakers[data.speaker_id];
-            if (!speaker) return;
             item.classList.add('with-speaker', `speaker-${speaker.color}`);
             const header = item.querySelector('.transcription-header');
             if (!header) return;
@@ -3052,16 +3140,19 @@
                 wrapper.appendChild(left);
                 left = wrapper;
             }
-            if (!left) return;
-            const badge = document.createElement('span');
-            badge.className = `speaker-badge speaker-${speaker.color}`;
-            const icon = document.createElement('span');
-            icon.textContent = 'K';
-            icon.setAttribute('aria-hidden', 'true');
-            const name = document.createElement('span');
-            name.textContent = speaker.name;
-            badge.append(icon, name);
-            left.insertBefore(badge, left.firstChild);
+            if (left) left.insertBefore(speakerBadge(data.speaker_id, data.speaker_name), left.firstChild);
+        }
+
+        function applySpeakerName(speakerId, name) {
+            if (speakerId == null || typeof name !== 'string') return;
+            const id = String(speakerId);
+            if (speakers[id]) speakers[id].name = name;
+            document.querySelectorAll('[data-speaker-id]').forEach(item => {
+                if (item.dataset.speakerId !== id) return;
+                const badge = item.querySelector('.speaker-badge');
+                const label = badge?.querySelector('.speaker-label') || badge?.querySelector('span:last-child');
+                if (label) label.textContent = name;
+            });
         }
 
         function renderSpeakerSummary() {
@@ -3128,7 +3219,7 @@
                 if (data?.success !== true) throw new Error('Konuşmacı adı kaydedilemedi');
                 if (!ownsRequest()) return false;
                 // Arada baska pencereden gelen daha yeni socket adini geri alma.
-                if (speaker.name === entry.previous || speaker.name === name) speaker.name = name;
+                if (speaker.name === entry.previous || speaker.name === name) applySpeakerName(id, name);
                 return true;
             } catch (_) {
                 if (ownsRequest()) showAlert('Konuşmacı adı kaydedilemedi', 'error');
@@ -3737,13 +3828,7 @@
             });
             socket.on('speaker_updated', (data) => {
                 if (!data || data.speaker_id == null) return;
-                const id = String(data.speaker_id);
-                if (speakers[id]) speakers[id].name = data.speaker_name;
-                document.querySelectorAll('[data-speaker-id]').forEach(item => {
-                    if (item.dataset.speakerId !== id) return;
-                    const badge = item.querySelector('.speaker-badge');
-                    if (badge) (badge.querySelector('span:last-child') || badge).textContent = data.speaker_name;
-                });
+                applySpeakerName(data.speaker_id, data.speaker_name);
                 renderSpeakerSummary();
             });
 
@@ -4491,9 +4576,6 @@
                 return;
             }
             seenTranscriptionIds.add(idKey);
-            if (data.speaker_id) {
-                updateSpeakersList(data.speaker_id, data.speaker_name, !restoring);
-            }
 
             // Boş durum mesajını kaldır
             if (list.querySelector('.empty-state')) {
@@ -4507,6 +4589,7 @@
                 item.classList.add('finalizing');
             }
             item.setAttribute('data-transcription-id', String(data.id));
+            item.dataset.revision = String(data.revision || 0);
             if (data.speaker_id != null) item.dataset.speakerId = String(data.speaker_id);
 
             // 🎤 Mikrofon dikte modu: kendi sesim, düz metin. Ayrı etiketlenir;
@@ -4541,7 +4624,7 @@
             }
 
             // Konuşmacı bilgisi varsa
-            if (data.speaker_id && speakerDiarizationEnabled) {
+            if (data.speaker_id != null && speakerDiarizationEnabled && !Array.isArray(data.speaker_turns)) {
                 const speaker = speakers[data.speaker_id] || {
                     name: data.speaker_name || `Konuşmacı ${data.speaker_id}`,
                     color: speakerColors[data.speaker_id] || 1
@@ -4658,6 +4741,7 @@
             // render riski) yol aciyordu.
 
             insertTranscriptionById(list, item, data.id);
+            if (data.speaker_id != null || Array.isArray(data.speaker_turns)) applySpeakerIdentification(data, !restoring);
             if (!data.translation) updateTranscriptTranslationStatus(item, data.translation_status);
             pruneTranscriptionList(list);  // DOM item limiti kontrolü - performance için
 

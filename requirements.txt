@@ -5,7 +5,7 @@ pyaudiowpatch>=0.2.12.3
 numpy>=1.21.0
 webrtcvad-wheels==2.0.14
 requests>=2.28.0
-pyannote.audio>=2.1.1
+pyannote.audio>=3.1.1,<5
 # torch/torchaudio: `pip install -r requirements.txt` bu kaliplarla PyPI'dan
 # CPU-only wheel kurar (GPU'suz makinelerde calismasi icin varsayilan budur).
 # NVIDIA GPU'nuz varsa GPU hizlandirmasi icin (buyuk hiz/kalite farki) ONCE

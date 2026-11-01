@@ -22,6 +22,7 @@ Object.defineProperty(badge, 'textContent', {set() {throw Error('Badge structure
 const ctx = vm.createContext({socket: {on: (event, fn) => events[event] = fn}, speakers: {'1': {name: 'Old'}},
     document: {querySelectorAll: () => [{dataset: {speakerId: '1'}, querySelector: () => badge}]},
     renderSpeakerSummary() {}, applyRuntimeSettings() {}});
+vm.runInContext(extract(html, '        function applySpeakerName(', '        function renderSpeakerSummary('), ctx);
 vm.runInContext(extract(html, '        function setupSocketListeners()', '        // Yeniden baglanma sonrasi'), ctx);
 ctx.setupSocketListeners(); events.speaker_updated({speaker_id: 1, speaker_name: 'New'});
 assert.strictEqual(name.textContent, 'New'); assert.strictEqual(icon.textContent, 'K');

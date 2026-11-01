@@ -28,6 +28,7 @@ const KEEP_FILES = new Set([
   'preload.js',
   'buyedektir.py',
   'audio_diagnostics.py',
+  'speaker_identity.py',
   'requirements.txt',
   'package.json',
 ]);
