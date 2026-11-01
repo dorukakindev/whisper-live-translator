@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 21:12 — Discord kalite ölçümü, tanılama ve elle düzeltme (PR #74)](docs/devir/2026-11-01-2112.md)
+Güncel devir notu: [2026-11-01 21:40 — Botsuz Discord modu ve yerel doğrulamayla main yayını (PR #75)](docs/devir/2026-11-01-2140.md)
+
+Önceki devir notu: [2026-11-01 21:12 — Discord kalite ölçümü, tanılama ve elle düzeltme (PR #74)](docs/devir/2026-11-01-2112.md)
 
 Önceki devir notu: [2026-11-01 15:30 — Discord konuşmacı kimliği ve main yayını (PR #73)](docs/devir/2026-11-01-1530.md)
 
