@@ -10,7 +10,7 @@ Başlangıç main: d9f586de730aad1946d2faa6a382ea05708c2c04. Dal: codex/discord-
 - Normal/oyun/mikrofon/PTT davranışı korunur. Discord ayarı yalnız sistem sesi için etkindir; kullanıcı normal ayarlarını ezmez. Model habersiz değiştirilmez.
 - Metin önceliklidir; kimlik asenkron tamamlanır. Sessiz kelime atlama veya sahte sıfır gecikme iddiası yok. Baskı/drop açık metrik olmalıdır.
 - Clear/session/profile/stop/manuel kişi düzeltme/revision korumaları korunur. Ham ses yalnız sınırlı RAM bağlamında; disk/rapor/commit'e özel ses yazılmaz.
-- Türkçe yorumlar/backend LF/Windows birincil; test, bağımsız standart/şartname incelemesi, Windows CI ve yetkili güvenli main entegrasyonu.
+- Türkçe yorumlar/backend LF/Windows birincil; yerel test, bağımsız standart/şartname incelemesi ve yetkili güvenli main entegrasyonu. Kullanıcının sonraki açık kararıyla Windows CI bekleme şartı kaldırıldı; Actions otomatik tetiklemeleri kapatılır.
 
 ## Uygulama
 
