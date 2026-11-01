@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 22:18 — Canlı ses kuyruğu, konuşmacı sahipliği ve genel arayüz yarışları (PR #76)](docs/devir/2026-11-01-2218.md)
+Güncel devir notu: [2026-11-01 22:26 — Önizleme sahipliği ve kontrol API düzeltmeleri (PR #77)](docs/devir/2026-11-01-2226.md)
+
+Önceki devir notu: [2026-11-01 22:18 — Canlı ses kuyruğu, konuşmacı sahipliği ve genel arayüz yarışları (PR #76)](docs/devir/2026-11-01-2218.md)
 
 Önceki devir notu: [2026-11-01 21:40 — Botsuz Discord modu ve yerel doğrulamayla main yayını (PR #75)](docs/devir/2026-11-01-2140.md)
 
