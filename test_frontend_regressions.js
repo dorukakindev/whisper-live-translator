@@ -81,7 +81,7 @@ async function pttTest() {
     const events = {}, windowEvents = {}, timers = new Map(), requests = [];
     let nextTimer = 0;
     const ctx = vm.createContext({
-        console, crypto: require('crypto'), showAlert() {}, cancelPendingPtt() {}, pttHeld: false,
+        console, crypto: require('crypto'), AbortController, showAlert() {}, cancelPendingPtt() {}, pttHeld: false,
         _replyGeneration: 0, _ownMicGeneration: null, updateOwnMicButton() {}, setCockpitValue() {},
         setTimeout(fn) {timers.set(++nextTimer, fn); return nextTimer;},
         clearTimeout(id) {timers.delete(id);},
@@ -90,6 +90,7 @@ async function pttTest() {
         window: {addEventListener(type, fn) {windowEvents[type] = fn;}},
         async fetch(url, opts) {requests.push({url, ...opts}); return {ok:true, json: async () => ({success:true})};}
     });
+    vm.runInContext(between('        async function requestPttCommand(', '        let pttHeld = false;'), ctx);
     vm.runInContext(between('        let altPttHeld = false;', '        function getRomanizedLabel('), ctx);
     const event = (key, extra = {}) => ({key, preventDefault() {}, ...extra});
     events.keydown(event('Alt'));
@@ -299,6 +300,7 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
         updateStats: () => { sideFx.stats++; totalEl.textContent = '250'; },
         resetSpeakerSummary: () => { sideFx.speaker++; },
         invalidateReplyCockpit: (m) => { sideFx.cockpit.push(m); },
+        invalidateTranscriptSearch() {},
         document: {getElementById: id =>
             id === 'transcriptionList' ? list : id === 'totalCount' ? totalEl : null},
     });

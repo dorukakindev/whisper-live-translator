@@ -529,6 +529,24 @@ app.whenReady().then(async () => {
     })()`);
     step('P6d history search renders match card', s.shown === true, s);
 
+    // Silme tamamlandiktan sonra geciken arama silinmis metni geri getiremez.
+    s = await run(`(async()=>{
+        const keep = window.fetch;
+        let resolveSearch;
+        window.fetch = (url, opts) => String(url).startsWith('/api/transcriptions?')
+            ? new Promise(resolve => {resolveSearch = resolve;}) : keep(url, opts);
+        try {
+            const pending = searchFullTranscriptHistory('synthetic deleted');
+            await quickReset();
+            resolveSearch({ok:true, json:async()=>({transcriptions:[
+                {id:1129, text:'synthetic deleted text'}]})});
+            await pending;
+            const box = document.getElementById('transcriptSearchResults');
+            return {hidden: box.style.display === 'none', empty: box.textContent === ''};
+        } finally {window.fetch = keep;}
+    })()`);
+    step('P6e late search cannot restore cleared text', s.hidden && s.empty, s);
+
     // ── P8) XSS: zararli icerikli transkript/ceviri DOM'da sadece metin ──
     s = await run(`(()=>{
         window.__xssFired = false;

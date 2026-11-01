@@ -2388,9 +2388,9 @@
                         style="width: 100%; padding: 8px 10px; font-size: 13px; box-sizing: border-box;"><button type="button" id="transcriptSearchClear" aria-label="Konuşma aramasını temizle" onclick="clearTranscriptSearch()" hidden>×</button></div>
                     <details class="history-disclosure"><summary>Geçmişte ayrıntılı ara</summary><div class="transcript-history-filters">
                         <label class="sr-only" for="transcriptDateFilter">Tarih filtresi</label>
-                        <input type="date" id="transcriptDateFilter" aria-label="Tarih filtresi">
+                        <input type="date" id="transcriptDateFilter" aria-label="Tarih filtresi" oninput="invalidateTranscriptSearch()">
                         <label class="sr-only" for="transcriptSpeakerFilter">Konuşmacı filtresi</label>
-                        <input type="text" id="transcriptSpeakerFilter" placeholder="Konuşmacı" aria-label="Konuşmacı filtresi"
+                        <input type="text" id="transcriptSpeakerFilter" placeholder="Konuşmacı" aria-label="Konuşmacı filtresi" oninput="invalidateTranscriptSearch()"
                             onkeydown="if (event.key === 'Enter' && !event.isComposing) searchFullTranscriptHistory(document.getElementById('transcriptSearchInput').value)">
                         <button type="button" class="btn btn-secondary"
                             onclick="searchFullTranscriptHistory(document.getElementById('transcriptSearchInput').value)">Tüm geçmişte ara</button>
@@ -3785,6 +3785,7 @@
                 if (!data) return;
                 if (data.instance_id && _backendInstanceId
                         && data.instance_id !== _backendInstanceId) return;
+                invalidateTranscriptSearch();
                 _clearedThroughId = Math.max(_clearedThroughId, Number(data.cleared_through) || 0);
                 const list = document.getElementById('transcriptionList');
                 if (list) {
@@ -3883,6 +3884,7 @@
             translationKeyAvailability = st.translation_key_available || {};
             updateSetupChecklist(st);
             if (backendRestarted) {
+                invalidateTranscriptSearch();
                 _hydrationGeneration++;
                 _hydrationInFlight = null;
                 transcriptionTexts = {};
@@ -4700,6 +4702,7 @@
                 const data = await response.json();
 
                 if (data.success) {
+                    invalidateTranscriptSearch();
                     _hydrationGeneration++;
                     _hydrationInFlight = null;
                     document.getElementById('transcriptionList').innerHTML = EMPTY_STATE_HTML;
@@ -4743,6 +4746,7 @@
                 const data = await response.json();
 
                 if (data.success) {
+                    invalidateTranscriptSearch();
                     _hydrationGeneration++;
                     _hydrationInFlight = null;
                     document.getElementById('transcriptionList').innerHTML = EMPTY_STATE_HTML;
@@ -4869,9 +4873,17 @@
         // Yazarken: DOM'daki (en fazla MAX_DOM_ITEMS) ogeleri anlik gizle/goster.
         // Gecmisin tamami backend'de tutulur (bkz. searchFullTranscriptHistory);
         // burasi yalnizca o an ekranda gorunen ogeleri filtreler.
-        function filterVisibleTranscriptions(query) {
+        function invalidateTranscriptSearch() {
+            _searchGeneration++;
             const results = document.getElementById('transcriptSearchResults');
-            if (results) results.style.display = 'none';  // onceki tam-gecmis aramasi varsa gizle
+            if (results) {
+                results.style.display = 'none';
+                results.innerHTML = '';
+            }
+        }
+
+        function filterVisibleTranscriptions(query) {
+            invalidateTranscriptSearch();
 
             const q = query.trim().toLowerCase();
             const items = document.querySelectorAll('#transcriptionList .transcription-item[data-transcription-id]');
@@ -5494,6 +5506,36 @@
         // Cockpit davranışı static/cockpit.js modülünde tutulur.
 
         // Push-to-talk: Ctrl basili tutuldukca karsidakini dinle, birakinca o segment yaziya dokulur.
+        async function requestPttCommand(url, body) {
+            const controller = new AbortController();
+            let timer;
+            try {
+                // HTTP veya JSON yaniti takilsa da siradaki STOP serbest kalir.
+                return await Promise.race([
+                    (async () => {
+                        const response = await fetch(url, {
+                            method: 'POST', keepalive: true, signal: controller.signal,
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify(body)
+                        });
+                        const data = await response.json().catch(() => ({}));
+                        if (!response.ok || !data.success) {
+                            throw new Error(data.error || `PTT isteği başarısız (HTTP ${response.status})`);
+                        }
+                        return data;
+                    })(),
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => {
+                            controller.abort();
+                            reject(new Error('Bas-konuş isteği zaman aşımına uğradı'));
+                        }, 10000);
+                    })
+                ]);
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
         let pttHeld = false;
         let pttPendingTimer = null;  // Ctrl'e basildiktan sonra PTT'yi GERCEKTEN baslatan gecikme
         let pttCommandSequence = 0;
@@ -5501,18 +5543,8 @@
         let pttCommandChain = Promise.resolve();
         function setPtt(active) {
             const sequence = ++pttCommandSequence;
-            const command = pttCommandChain.catch(() => {}).then(() => fetch('/api/ptt', {
-                method: 'POST',
-                keepalive: true,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ active: active, source: 'renderer', sequence, client: pttClientId })
-            })).then(async response => {
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok || !data.success) {
-                    throw new Error(data.error || 'PTT komutu kabul edilmedi');
-                }
-                return data;
-            });
+            const command = pttCommandChain.catch(() => {}).then(() => requestPttCommand(
+                '/api/ptt', {active, source: 'renderer', sequence, client: pttClientId}));
             pttCommandChain = command.catch(err => console.error('PTT hatasi:', err));
             return command;
         }
@@ -5545,12 +5577,16 @@
             pttPendingTimer = setTimeout(() => {
                 pttPendingTimer = null;
                 pttHeld = true;
+                const startSequence = pttCommandSequence + 1;
                 setPtt(true).then(() => {
                     if (pttHeld) {
                         showAlert('🎙️ Ctrl basılı — soru dinleniyor (bırakınca yazıya dökülür)', 'info');
                     }
                 }).catch(err => {
+                    if (startSequence !== pttCommandSequence) return;
                     pttHeld = false;
+                    // Baslangic uygulanmis, yalniz yaniti kaybolmus olabilir.
+                    setPtt(false);
                     showAlert(err.message || 'Bas-konuş başlatılamadı', 'error');
                 });
             }, 150);
@@ -5598,18 +5634,9 @@
             const pttMicVal = document.getElementById('pttMicSelect')?.value;
             const deviceIndex = pttMicVal ? parseInt(pttMicVal, 10) : null;
 
-            const response = await fetch('/api/ptt_mic', {
-                method: 'POST',
-                keepalive: true,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ active: active, target_lang: inputLang, device_index: deviceIndex, discard, recording_id: recordingId })
+            return requestPttCommand('/api/ptt_mic', {
+                active, target_lang: inputLang, device_index: deviceIndex, discard, recording_id: recordingId
             });
-            let data = {};
-            try { data = await response.json(); } catch (e) { data = {}; }
-            if (!response.ok || !data.success) {
-                throw new Error(data.error || `Alt PTT isteği başarısız (HTTP ${response.status})`);
-            }
-            return data;
         }
 
         function startOwnReplyMic() {
@@ -5627,9 +5654,9 @@
                     }
                 }).catch(error => {
                     console.error('Alt PTT başlatma hatası:', error);
-                    // Basarisiz start sunucuda kayit acmadi -> bu id artik sonuc
-                    // uretemez. holdId degismis olsa bile (kullanici birakip yeni
-                    // kayit baslatmis olabilir) yalniz BU istegin id'sini temizle;
+                    // Yaniti kaybolan start kayit acmis olabilir; ayni hold halen
+                    // etkinse asagidaki discard STOP ile kapatilir. Kullanici yeni
+                    // kayit baslatmissa yalniz BU istegin id'sini temizle;
                     // yeni kaydin pending girisi korunur.
                     untrackOwnMicId(startedRecordingId);
                     if (holdId === altPttHoldId) finishAltPtt(true);
