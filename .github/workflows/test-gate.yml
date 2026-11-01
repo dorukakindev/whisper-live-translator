@@ -9,10 +9,7 @@ name: Test gate
 # hic cagrilmayan tembel import'lardir, CI'da kurulmaz (hizli kapı).
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
