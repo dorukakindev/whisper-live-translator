@@ -17,6 +17,8 @@
         "Discord modu değiştirilemedi.": "Could not change Discord mode.",
         "Discord modu: 0,45 sn sabit bekleme, en fazla 4 sn konuşma; normal ayarların korunur.": "Discord mode: fixed 0.45 s silence, up to 4 s speech; your normal settings are preserved.",
         "Ses işleme yetişemiyor. GPU/CUDA durumunu kontrol et veya daha küçük bir model seç. Model otomatik değiştirilmez.": "Audio processing cannot keep up. Check GPU/CUDA availability or choose a smaller model. The model is never changed automatically.",
+        "Ses bütçesi": "Audio budget",
+        "Birleştirme (ses/işlem)": "Merges (audio/operations)",
         "Kuyruk (aktif ses hariç)": "Queue (excluding active audio)",
         "Atlanan ses": "Dropped audio",
         "Ses yükü ölçümü bekleniyor.": "Waiting for audio load measurements.",

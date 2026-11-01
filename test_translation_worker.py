@@ -20,10 +20,13 @@ class TranslationWorkerTests(unittest.TestCase):
         self.events = []
         self.metrics = []
         self.lines = []
+        self.states = []
         self.namespace = dict(
             time=time, logger=logging.getLogger('translation-test'),
             socketio=SimpleNamespace(emit=lambda *args: self.events.append(args)),
-            _append_transcript=self.lines.append, _record_health_error=lambda code: None)
+            _append_transcript=self.lines.append,
+            _append_transcript_state=lambda record: self.states.append(dict(record)),
+            _record_health_error=lambda code: None)
         exec(compile(ast.Module(body=methods, type_ignores=[]),
                      'buyedektir.py', 'exec'), self.namespace)
         owner_type = type('Worker', (), {n.name: self.namespace[n.name] for n in methods})
@@ -44,6 +47,8 @@ class TranslationWorkerTests(unittest.TestCase):
         self.assertEqual(self.worker.transcriptions[0]['translation_status'], 'done')
         self.assertEqual(len(self.metrics), 1)
         self.assertEqual(len(self.lines), 1)
+        self.assertEqual(self.states[0]['translation_status'], 'done')
+        self.assertEqual(self.states[0]['translation'], 'Merhaba')
 
     def test_stale_results_do_not_change_metrics(self):
         for field in ('_session_id', '_result_generation'):

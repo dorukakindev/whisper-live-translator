@@ -120,9 +120,16 @@ function applyTranscriptCorrection(record) {
             item.dataset.revision = String(revision);
             countTranscriptSpeakers(item, []);
             clearTranscriptSpeakerView(item);
-            item._speakerAssignment = record;
-            if (typeof renderSpeakerCorrection === 'function') renderSpeakerCorrection(item, record);
+            const previous = item._speakerAssignment;
+            const identity = Number(previous?.speaker_version || 0) > Number(record.speaker_version || 0)
+                ? {...record, speaker_id: previous.speaker_id, speaker_name: previous.speaker_name,
+                    speaker_manual: previous.speaker_manual, speaker_version: previous.speaker_version}
+                : {...record};
+            // Eski ses hizalaması ve geri alma verisi yeni metne taşınamaz.
+            delete identity.speaker_turns;
+            delete identity.speaker_undo;
             item.querySelector('.transcription-original').textContent = record.text;
+            applySpeakerIdentification(identity);
             item.querySelector('.transcription-translation')?.remove();
             const ai = document.getElementById('ai-result-' + id);
             if (ai) { ai.replaceChildren(); ai.style.display = 'none'; }
@@ -323,7 +330,7 @@ function renderAudioPressure(pressure) {
     const tr = value => typeof window.uiText === 'function' ? window.uiText(value) : value;
     const number = (value, digits) => value != null && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value).toFixed(digits) : '—';
     metrics.textContent = pressure
-        ? `${tr('Kuyruk (aktif ses hariç)')}: ${number(pressure.queued_audio_seconds, 1)} s · RTF: ${number(pressure.asr_rtf, 2)} · ${tr('Atlanan ses')}: ${number(pressure.dropped_audio_count, 0)} / ${number(pressure.dropped_audio_seconds, 1)} s`
+        ? `${tr('Kuyruk (aktif ses hariç)')}: ${number(pressure.queued_audio_seconds, 1)} s · RTF: ${number(pressure.asr_rtf, 2)} · ${tr('Atlanan ses')}: ${number(pressure.dropped_audio_count, 0)} / ${number(pressure.dropped_audio_seconds, 1)} s · ${tr('Ses bütçesi')}: ${number(pressure.audio_budget_seconds, 1)} s · ${tr('Birleştirme (ses/işlem)')}: ${number(pressure.coalesced_audio_count, 0)} / ${number(pressure.coalesced_call_count, 0)}`
         : tr('Ses yükü ölçümü bekleniyor.');
     advice.hidden = !pressure?.overloaded;
 }
