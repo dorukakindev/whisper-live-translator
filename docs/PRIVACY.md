@@ -8,6 +8,10 @@ Microphone or Windows system audio is captured locally. faster-whisper performs 
 
 Git ignores `.env`, `transcriptions.txt`, rotated transcripts, logs, and `speaker_profiles.json`. Ignoring a file does not encrypt or delete it.
 
+Optional speaker matching stores voice vectors only in backend memory. Stopping capture preserves that memory; resetting speakers or closing the backend clears it. Speaker profile JSON stores names, not voice vectors. Transcript history, including `transcriptions.state.jsonl`, can retain speaker IDs, names, timings, and attributed text. Resetting speakers does not delete historical transcripts; the history clear action clears the in-app history.
+
+Clearing history writes a reset marker; older log bytes can remain on disk until rotation or file deletion.
+
 ## Optional cloud processing
 
 When enabled, transcript text may be sent to Anthropic or OpenAI for replies, pronunciation, or translation; to DeepL for translation; or to an explicitly selected compatible provider. No cloud provider is contacted for local transcription itself. Provider retention, regional processing, and account terms are controlled by current provider policies and user configuration.
