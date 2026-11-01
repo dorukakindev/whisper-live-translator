@@ -1,0 +1,131 @@
+{
+  "dataset": "openslr/librispeech_asr",
+  "dataset_revision": "71cacbfb7e2354c4226d01e70d77d5fca3d04ba1",
+  "source": "https://www.openslr.org/12",
+  "license": "CC BY 4.0",
+  "model_revision": "837717ddb9ff5507820346191109dc79c958d614",
+  "model_sha256": "366edf44f4c80889a3eb7a9d7bdf02c4aede3127f7dd15e274dcdb826b143c56",
+  "seed": 20261101,
+  "manifest": [
+    {
+      "id": "6930-75918-0000",
+      "speaker": "6930",
+      "row": 0,
+      "duration": 3.505,
+      "sha256": "9ce35224156f071ab58eb7feb8a5ceae600f6f9f353da2a6cbf797b6b1ac8a23",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/0/audio/audio.flac"
+    },
+    {
+      "id": "6930-75918-0001",
+      "speaker": "6930",
+      "row": 1,
+      "duration": 14.225,
+      "sha256": "3dfad7eb0793eddd5040d04f1f2f3046ceeee39e0ec461794856a350e1bd728e",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/1/audio/audio.flac"
+    },
+    {
+      "id": "6930-75918-0002",
+      "speaker": "6930",
+      "row": 2,
+      "duration": 5.025,
+      "sha256": "74ecfd628f49dca71995972c075fcc9904df804d49a4eb5b11fb712b3584f789",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/2/audio/audio.flac"
+    },
+    {
+      "id": "1320-122617-0000",
+      "speaker": "1320",
+      "row": 78,
+      "duration": 7.835,
+      "sha256": "8948a7773a0bf478d4aab72401532da7e5496eafd3c89d432ede3b599be6e0a9",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/78/audio/audio.flac"
+    },
+    {
+      "id": "1320-122617-0001",
+      "speaker": "1320",
+      "row": 79,
+      "duration": 14.055,
+      "sha256": "58ce003d42fef7fcb3ddecb28071ce6ec8adff7039a7846d0347a814bf467f2d",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/79/audio/audio.flac"
+    },
+    {
+      "id": "1320-122617-0002",
+      "speaker": "1320",
+      "row": 80,
+      "duration": 13.585,
+      "sha256": "c567f708d614c54f20e4727cdcb3cf81aaf434277bb180e878edc2118f5e4abc",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/80/audio/audio.flac"
+    },
+    {
+      "id": "5639-40744-0000",
+      "speaker": "5639",
+      "row": 137,
+      "duration": 15.77,
+      "sha256": "5f25c4ad283ffb96549c83498dd4255ec20fd1470c7e4041d5c5b3ac86e62606",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/137/audio/audio.flac"
+    },
+    {
+      "id": "5639-40744-0001",
+      "speaker": "5639",
+      "row": 138,
+      "duration": 12.44,
+      "sha256": "1ebdee7e694543ec03aaee954ce90a7b27911c24423b1a67f872cd82a426f59d",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/138/audio/audio.flac"
+    },
+    {
+      "id": "5639-40744-0002",
+      "speaker": "5639",
+      "row": 139,
+      "duration": 8.91,
+      "sha256": "111c6b8b19d093736570bced344035b48f75c770aacc60103da9d9a20f904fb2",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/139/audio/audio.flac"
+    },
+    {
+      "id": "260-123440-0002",
+      "speaker": "260",
+      "row": 181,
+      "duration": 14.715,
+      "sha256": "f5497179cc011bb2d0a131789b68d322ef332a5c2da600df679873e7d981430e",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/181/audio/audio.flac"
+    },
+    {
+      "id": "260-123440-0003",
+      "speaker": "260",
+      "row": 182,
+      "duration": 3.585,
+      "sha256": "6c4b83288f3112bb29b5644c09df96791e8eb78522e45a9ee4b7fbec64b975c1",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/182/audio/audio.flac"
+    },
+    {
+      "id": "260-123440-0004",
+      "speaker": "260",
+      "row": 183,
+      "duration": 12.02,
+      "sha256": "288d22f60ab2527ac2e4035a16c9095438c71deed8becde769d91a964234d139",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/183/audio/audio.flac"
+    },
+    {
+      "id": "7729-102255-0000",
+      "speaker": "7729",
+      "row": 261,
+      "duration": 3.285,
+      "sha256": "3e143b9c2d525646a0db1f149607f686cb2b7bcaa00aa8732a58aa92a5ab2f76",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/261/audio/audio.flac"
+    },
+    {
+      "id": "7729-102255-0001",
+      "speaker": "7729",
+      "row": 262,
+      "duration": 3.45,
+      "sha256": "6d89403ed443907226129942df0cb8a59099d042a12554df29a18f27f0e586d1",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/262/audio/audio.flac"
+    },
+    {
+      "id": "7729-102255-0002",
+      "speaker": "7729",
+      "row": 263,
+      "duration": 8.3,
+      "sha256": "7d5de46782c4be843229d050c67eaecd3ef51922fd42d2810f26534efa82a212",
+      "source": "https://datasets-server.huggingface.co/cached-assets/openslr/librispeech_asr/--/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/--/clean/test/263/audio/audio.flac"
+    }
+  ]
+}
