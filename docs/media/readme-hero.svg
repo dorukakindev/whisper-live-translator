@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="460" viewBox="0 0 1280 460" role="img" aria-labelledby="title desc">
+  <title id="title">Whisper Pro — follow the conversation, find your next words</title>
+  <desc id="desc">Hear a sentence, understand its meaning, and read a reply aloud with Turkish-friendly pronunciation. Windows desktop, local transcription, optional cloud AI. Illustrative workflow, not a screenshot.</desc>
+  <defs>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7296ff"/><stop offset="1" stop-color="#b39aff"/></linearGradient>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#111e35"/><stop offset="1" stop-color="#101722"/></linearGradient>
+  </defs>
+  <rect width="1280" height="460" rx="24" fill="#0b111c"/>
+  <path d="M0 396H1280" stroke="#24324a"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <rect x="48" y="42" width="44" height="44" rx="13" fill="#18253c" stroke="#354561"/>
+    <g fill="url(#accent)"><rect x="59" y="59" width="4" height="11" rx="2"/><rect x="66" y="52" width="4" height="25" rx="2"/><rect x="73" y="48" width="4" height="33" rx="2"/><rect x="80" y="56" width="4" height="17" rx="2"/></g>
+    <text x="108" y="71" font-size="24" font-weight="700" fill="#f1f5ff">Whisper Pro</text>
+    <text x="49" y="127" font-size="12" font-weight="600" letter-spacing="2.3" fill="#9eafff">LIVE CONVERSATION, IN YOUR WORDS</text>
+    <text x="46" y="194" font-size="49" font-weight="700" letter-spacing="-1.7" fill="#f1f5ff">Follow the conversation.</text>
+    <text x="46" y="255" font-size="49" font-weight="700" letter-spacing="-1.7" fill="#f1f5ff">Find your next words.</text>
+    <text x="49" y="306" font-size="19" fill="#a8b6cd">Hear the speech. Understand the meaning.</text>
+    <text x="49" y="335" font-size="19" fill="#a8b6cd">Read your reply aloud.</text>
+    <rect x="714" y="42" width="518" height="320" rx="18" fill="url(#surface)" stroke="#334562"/>
+    <path d="M738 147H1208M738 246H1208" stroke="#2c3b52"/>
+    <text x="741" y="77" font-size="11" letter-spacing="2" font-weight="700" fill="#a5b8ff">01 / HEAR</text>
+    <text x="741" y="113" font-size="24" font-weight="600" fill="#f1f5ff">Can we meet after the call?</text>
+    <text x="741" y="178" font-size="11" letter-spacing="2" font-weight="700" fill="#7dd7c5">02 / UNDERSTAND</text>
+    <text x="741" y="214" font-size="22" fill="#e3edf9">Aramadan sonra buluşabilir miyiz?</text>
+    <text x="741" y="277" font-size="11" letter-spacing="2" font-weight="700" fill="#c4afff">03 / ANSWER</text>
+    <text x="741" y="308" font-size="21" font-weight="600" fill="#f1f5ff">Of course. See you soon.</text>
+    <text x="741" y="337" font-size="20" fill="#c4afff">Ov kors. Si yu suun.</text>
+    <text x="741" y="383" font-size="11" fill="#8697b2">Illustrative flow · Turkish-readable pronunciation</text>
+    <text x="49" y="434" font-size="14" fill="#bdc9dd">WINDOWS DESKTOP</text>
+    <circle cx="244" cy="429" r="2" fill="#526782"/>
+    <text x="271" y="434" font-size="14" fill="#bdc9dd">LOCAL TRANSCRIPTION</text>
+    <circle cx="495" cy="429" r="2" fill="#526782"/>
+    <text x="521" y="434" font-size="14" fill="#bdc9dd">OPTIONAL CLOUD AI</text>
+  </g>
+</svg>
