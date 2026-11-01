@@ -12,6 +12,8 @@ Optional speaker matching stores voice vectors only in backend memory. Stopping 
 
 Clearing history writes a reset marker; older log bytes can remain on disk until rotation or file deletion.
 
+Manual speaker corrections and their single previous assignment can also be retained in transcript history. They change displayed attribution without training or changing a voice embedding. The speaker diagnostic download contains only fixed readiness/reason codes and aggregate counts/timings; it excludes audio, transcript text, speaker names/IDs, credentials and local paths.
+
 ## Optional cloud processing
 
 When enabled, transcript text may be sent to Anthropic or OpenAI for replies, pronunciation, or translation; to DeepL for translation; or to an explicitly selected compatible provider. No cloud provider is contacted for local transcription itself. Provider retention, regional processing, and account terms are controlled by current provider policies and user configuration.

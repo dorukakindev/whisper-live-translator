@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 15:30 — Discord konuşmacı kimliği ve main yayını (PR #73)](docs/devir/2026-11-01-1530.md)
+Güncel devir notu: [2026-11-01 21:12 — Discord kalite ölçümü, tanılama ve elle düzeltme (PR #74)](docs/devir/2026-11-01-2112.md)
+
+Önceki devir notu: [2026-11-01 15:30 — Discord konuşmacı kimliği ve main yayını (PR #73)](docs/devir/2026-11-01-1530.md)
 
 Önceki devir notu: [2026-11-01 14:47 — Genel inceleme ve main eşitlemesi (PR #71–#72)](docs/devir/2026-11-01-1447.md)
 

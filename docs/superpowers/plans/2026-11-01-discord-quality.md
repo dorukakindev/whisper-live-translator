@@ -28,3 +28,9 @@ Kaynak: kullanıcı öneri listesindeki yapılabilir işlerin tamamını, test e
 
 - Benchmark RED: modül yokluğu; GREEN: 24 test +4 alt senaryo; 10.000 parça/5 kimlik.
 - Model tanılama ve açık ses deneyi ayrı görevler olarak yürütülür; tracked üretim dosyalarında tek implementer sahipliği korunur.
+- Hazırlık durumu, sayısal çıkarım/atlama tanısı ve sabit alanlı indirme tamamlandı.
+- Açık insan sesi protokolü kalıcı komut/manifest ile tekrar üretildi; temiz/Opus 10/10, gürültü 8 doğru/1 parçalanma/1 belirsiz. Eşik değişmedi.
+- Satır/bölüm ataması ve tek adımlık geri alma, ayrı speaker_version, JSONL ve eski otomatik sonuç koruması tamamlandı.
+- İki bağımsız incelemenin ortak P2 bulgusu: açık editör yeni sürümü benimseyebiliyordu. Açılış sürümü korunarak düzeltildi; iki tekrar incelemede bulgu kapandı.
+- Son kaynak Windows Electron düzeltme/geri alma ve tam izole smoke kontrolünü geçti. Son CI/yayın kimlikleri tarihli devir notunda tutulur.
+- Kapsam sınırı: gerçek Discord/gated pipeline/uzun fiziksel oturum ölçümü yapılmadı; global kişi birleştirme ve büyük backend taşıması eklenmedi. Bağımsız benchmark modülü ve ölçülebilir tanı önceliklendirildi.
