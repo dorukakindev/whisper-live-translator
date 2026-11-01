@@ -3091,7 +3091,7 @@
             return badge;
         }
 
-        function applySpeakerIdentification(data, renderSummary = true) {
+        function applySpeakerIdentification(data, renderSummary = true, refreshNames = false) {
             if (!data || data.id == null) return;
             const item = Array.from(document.querySelectorAll('.transcription-item[data-transcription-id]'))
                 .find(candidate => candidate.dataset.transcriptionId === String(data.id));
@@ -3100,6 +3100,13 @@
             const turns = validSpeakerTurns(data.speaker_turns, transcriptionTexts[data.id]);
             const identities = turns ? turns.filter(turn => turn.speaker_id != null)
                 : data.speaker_id == null ? [] : [data];
+            // Geçmiş isteği beklerken gelen daha yeni adları eski snapshot ile geri alma.
+            if (refreshNames) identities.forEach(identity => {
+                const current = speakers[String(identity.speaker_id)];
+                if (!current || refreshNames === true || current.name === refreshNames.get(String(identity.speaker_id))) {
+                    applySpeakerName(identity.speaker_id, identity.speaker_name);
+                }
+            });
             countTranscriptSpeakers(item, identities, renderSummary);
             clearTranscriptSpeakerView(item);
             if (!speakerDiarizationEnabled) return;
@@ -4444,6 +4451,7 @@
         function hydrateTranscriptions() {
             if (_hydrationInFlight) return _hydrationInFlight;
             const generation = _hydrationGeneration;
+            const speakerNamesAtRequest = new Map(Object.entries(speakers).map(([id, speaker]) => [id, speaker.name]));
             const task = (async () => {
                 try {
                     const response = await fetch('/api/transcriptions');
@@ -4473,7 +4481,7 @@
                     const visibleRecords = records.slice(-MAX_DOM_ITEMS);
                     for (const record of visibleRecords) {
                         if (generation !== _hydrationGeneration) return;
-                        addTranscription(record, true);
+                        addTranscription(record, true, null, speakerNamesAtRequest);
                     }
                     renderSpeakerSummary();
                 } catch (error) {
@@ -4553,7 +4561,7 @@
                 filterVisibleTranscriptions(document.getElementById('transcriptSearchInput')?.value || '');
         }
 
-        function addTranscription(data, restoring = false, reusableItem = null) {
+        function addTranscription(data, restoring = false, reusableItem = null, speakerNamesAtRequest = true) {
             if (Number(data.id) <= prunedTranscriptionId) return;
             if (data.source === 'ptt') {
                 renderPttTranscription(data, restoring);
@@ -4563,15 +4571,14 @@
             const idKey = String(data.id);
             if (Number(data.id) <= _clearedThroughId) return;
             if (seenTranscriptionIds.has(idKey)) {
-                if (data.translation || data.translation_status) {
-                    const existing = Array.from(
-                        list.querySelectorAll('.transcription-item[data-transcription-id]')
-                    ).find(el => el.dataset.transcriptionId === idKey);
-                    if (existing) {
-                        if (typeof data.text === 'string') transcriptionTexts[idKey] = data.text;
-                        if (data.translation) appendInlineTranslationToItem(existing, data.translation, data.target_lang);
-                        else updateTranscriptTranslationStatus(existing, data.translation_status);
-                    }
+                const existing = Array.from(list.querySelectorAll('.transcription-item[data-transcription-id]'))
+                    .find(el => el.dataset.transcriptionId === idKey);
+                if (!existing || Number(data.revision || 0) !== Number(existing.dataset.revision || 0)) return;
+                if (typeof data.text === 'string') transcriptionTexts[idKey] = data.text;
+                if (data.translation) appendInlineTranslationToItem(existing, data.translation, data.target_lang);
+                else if (data.translation_status) updateTranscriptTranslationStatus(existing, data.translation_status);
+                if (data.speaker_id != null || Array.isArray(data.speaker_turns)) {
+                    applySpeakerIdentification(data, !restoring, restoring ? speakerNamesAtRequest : false);
                 }
                 return;
             }
@@ -4741,7 +4748,9 @@
             // render riski) yol aciyordu.
 
             insertTranscriptionById(list, item, data.id);
-            if (data.speaker_id != null || Array.isArray(data.speaker_turns)) applySpeakerIdentification(data, !restoring);
+            if (data.speaker_id != null || Array.isArray(data.speaker_turns)) {
+                applySpeakerIdentification(data, !restoring, restoring ? speakerNamesAtRequest : false);
+            }
             if (!data.translation) updateTranscriptTranslationStatus(item, data.translation_status);
             pruneTranscriptionList(list);  // DOM item limiti kontrolü - performance için
 

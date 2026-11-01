@@ -50,11 +50,14 @@ function world() {
         getElementById: id => id === 'transcriptionList' ? list : null};
     const ctx = vm.createContext({document, window: {_transcriptRevisions: {}}, speakers: {}, speakerColors: {}, nextColorIndex: 1,
         speakerDiarizationEnabled: true, transcriptionTexts: {}, renderSpeakerSummary() {},
+        seenTranscriptionIds: new Set(), prunedTranscriptionId: -1, _clearedThroughId: -1,
+        appendInlineTranslationToItem() {},
         preserveTranscriptPosition: fn => fn(), _backendInstanceId: 'fixture', _replyTargetId: null,
         dropTranscriptOwnership() {}, updateTranscriptTranslationStatus() {}});
     vm.runInContext(between(html, '        function updateSpeakersList(', '        function renderSpeakerSummary('), ctx);
     vm.runInContext(between(liveFlow, 'function transcriptNode(', '// Satir silindiginde'), ctx);
     vm.runInContext(between(liveFlow, 'function applyTranscriptCorrection(', 'async function saveTranscriptCorrection('), ctx);
+    vm.runInContext(between(html, '        function addTranscription(', '        // Hızlı sıfırla'), ctx);
     function row(id, text, revision = 0) {
         const node = new Element('div', 'transcription-item');
         node.dataset.transcriptionId = String(id); node.dataset.revision = String(revision);
@@ -62,6 +65,7 @@ function world() {
         time.textContent = '12:00'; header.append(time); node.append(header);
         const original = new Element('div', 'transcription-original'); original.textContent = text; node.append(original);
         list.append(node); nodes.push(node); ctx.transcriptionTexts[id] = text; ctx.window._transcriptRevisions[id] = revision;
+        ctx.seenTranscriptionIds.add(String(id));
         return node;
     }
     return {ctx, list, row};
@@ -137,5 +141,44 @@ test('Düzeltme eski ses hizalamasını kaldırır ve güncel tam metni açar', 
     assert.strictEqual(row.querySelector('.transcription-original').textContent, 'Düzeltilmiş metin');
     w.ctx.applySpeakerIdentification(event);
     assert.strictEqual(row.querySelector('.speaker-turns'), null);
+});
+test('Görünen satırın yeniden bağlantı geçmişi kaçırılmış konuşmacı sonucunu tamamlar', () => {
+    const w = world(), row = w.row(1, text);
+    w.ctx.addTranscription({...event, text}, true);
+    assert.strictEqual(row.querySelectorAll('.speaker-turn').length, 4);
+    assert.strictEqual(row.querySelector('.transcription-original').hidden, true);
+    assert.strictEqual(w.list.children.length, 1);
+    w.ctx.addTranscription({...event, text}, true);
+    assert.strictEqual(w.ctx.speakers['1'].count, 1);
+    assert.strictEqual(w.ctx.speakers['2'].count, 1);
+    const renamed = turns.map(turn => turn.speaker_id === '1' ? {...turn, speaker_name: 'Yeni ad'} : turn);
+    w.ctx.addTranscription({...event, text, speaker_turns: renamed}, true);
+    assert.strictEqual(w.ctx.speakers['1'].name, 'Yeni ad');
+    assert(row.querySelectorAll('[data-speaker-id]').filter(n => n.dataset.speakerId === '1')
+        .every(n => n.querySelector('.speaker-label').textContent === 'Yeni ad'));
+    assert.strictEqual(w.ctx.speakers['1'].count, 1);
+});
+test('Eski geçmiş kaydı düzeltilmiş satırın metnini ve konuşmacısını geri alamaz', () => {
+    const w = world(), row = w.row(1, 'Düzeltilmiş', 1);
+    w.ctx.addTranscription({...event, text, translation: 'Eski çeviri'}, true);
+    assert.strictEqual(w.ctx.transcriptionTexts[1], 'Düzeltilmiş');
+    assert.strictEqual(row.querySelector('.speaker-turns'), null);
+    assert.strictEqual(row.querySelector('.transcription-original').hidden, false);
+    assert.strictEqual(Object.keys(w.ctx.speakers).length, 0);
+});
+test('Geç gelen geçmiş yanıtı istekten sonra güncellenen konuşmacı adını geri alamaz', () => {
+    const w = world(), row = w.row(1, text);
+    w.ctx.applySpeakerIdentification(event);
+    const namesAtRequest = new Map(Object.entries(w.ctx.speakers).map(([id, speaker]) => [id, speaker.name]));
+    w.ctx.applySpeakerName('1', 'Yeni ad');
+    w.ctx.addTranscription({...event, text}, true, null, namesAtRequest);
+    assert.strictEqual(w.ctx.speakers['1'].name, 'Yeni ad');
+    assert(row.querySelectorAll('[data-speaker-id]').filter(n => n.dataset.speakerId === '1')
+        .every(n => n.querySelector('.speaker-label').textContent === 'Yeni ad'));
+    const missedRename = turns.map(turn => turn.speaker_id === '2' ? {...turn, speaker_name: 'Kaçırılmış ad'} : turn);
+    w.ctx.addTranscription({...event, text, speaker_turns: missedRename}, true, null, namesAtRequest);
+    assert.strictEqual(w.ctx.speakers['2'].name, 'Kaçırılmış ad');
+    assert.strictEqual(w.ctx.speakers['1'].name, 'Yeni ad');
+    assert.strictEqual(w.ctx.speakers['1'].count, 1);
 });
 if (failures) process.exitCode = 1;
