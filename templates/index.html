@@ -6083,6 +6083,14 @@
             speechSynthesis.onvoiceschanged = refreshTtsVoices;
         }
         const _ttsWarnedLangs = new Set();  // dil basina bir kez uyar, her tiklamada spam etme
+        let _ttsGeneration = 0;
+        let _ttsCurrentUtterance = null;
+        function stopSpeech() {
+            // cancel() eski okumanın olayını eşzamanlı veya geç gönderebilir.
+            _ttsGeneration++;
+            _ttsCurrentUtterance = null;
+            window.speechSynthesis?.cancel();
+        }
         function speakText(text, lang, rate = 0.9) {
             if (!window.speechSynthesis) {
                 showAlert('❌ Tarayıcı sesli okumayı desteklemiyor', 'error');
@@ -6090,16 +6098,18 @@
             }
             const cleaned = String(text || '').trim();
             if (!cleaned) return;
+            stopSpeech();
             // Ses listesini her cagride tazele: onvoiceschanged'in atlanmasi ya da
             // kullanicinin oturum acikken dil paketi kurmasi durumunda bayat
             // liste eslesen sesi hic kullanamaz (hata uyari yerine sessizce
             // varsayilan sesle okunurdu).
             refreshTtsVoices();
-            const langCode = String(lang || '').trim().toLowerCase();
-            const bcp = ttsLangMap[langCode] || langCode || 'tr-TR';
-            const voice = ttsVoices.find(v => v.lang === bcp)
-                || ttsVoices.find(v => v.lang && v.lang.toLowerCase().startsWith(langCode + '-'))
-                || ttsVoices.find(v => v.lang && v.lang.toLowerCase() === langCode);
+            const normalize = value => String(value || '').trim().replace(/_/g, '-').toLowerCase();
+            const requested = normalize(lang) || 'tr';
+            const langCode = requested.split('-')[0];
+            const bcp = ttsLangMap[requested] || requested;
+            const voice = ttsVoices.find(v => normalize(v.lang) === normalize(bcp))
+                || ttsVoices.find(v => normalize(v.lang).split('-')[0] === langCode);
             // Eslesen ses yoksa tarayici VARSAYILAN (muhtemelen Turkce) sesle yanlis
             // dilde okurdu — kullanicinin okunustan ONCE dinledigi telaffuz
             // referansi yaniltici olurdu. Konusmayi atla, dil basina bir kez uyar.
@@ -6114,12 +6124,22 @@
                 }
                 return;
             }
-            speechSynthesis.cancel(); // önceki okuma sürüyorsa durdur
             const utter = new SpeechSynthesisUtterance(cleaned);
             utter.lang = bcp;
             if (voice) utter.voice = voice;
             utter.rate = Number.isFinite(Number(rate)) ? Math.min(1.2, Math.max(0.5, Number(rate))) : 0.9;
-            speechSynthesis.speak(utter);
+            const generation = _ttsGeneration;
+            _ttsCurrentUtterance = utter;
+            const ownsSpeech = () => generation === _ttsGeneration && _ttsCurrentUtterance === utter;
+            utter.onend = () => { if (ownsSpeech()) _ttsCurrentUtterance = null; };
+            utter.onerror = event => {
+                if (!ownsSpeech()) return;
+                _ttsCurrentUtterance = null;
+                if (event?.error === 'canceled' || event?.error === 'interrupted') return;
+                showAlert('Sesli okuma başlatılamadı. Windows ses ayarlarını kontrol edip tekrar deneyin.', 'error');
+            };
+            try { speechSynthesis.speak(utter); }
+            catch (error) { utter.onerror({error: 'synthesis-failed'}); }
         }
 
         // Okuma modu static/reading-mode.js modülünde tutulur.

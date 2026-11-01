@@ -436,6 +436,7 @@
         'Kopyalanamadı': 'Could not copy',
         'Metin bulunamadı': 'Text not found',
         'Tarayıcı sesli okumayı desteklemiyor': 'Browser does not support speech synthesis',
+        'Sesli okuma başlatılamadı. Windows ses ayarlarını kontrol edip tekrar deneyin.': 'Speech playback failed. Check Windows voice settings and try again.',
         'Token geçersiz veya model yüklenemedi': 'Invalid token or model failed to load',
         'Bu cümle zaten kalıplarda': 'This sentence is already in your phrases',
         'Kalıp cevaplara eklendi': 'Added to phrase replies',

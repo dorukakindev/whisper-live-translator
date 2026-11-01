@@ -22,7 +22,7 @@ function openReadingMode(okunus, translation, meaning, lang) {
     }
     const savedScale = Number(whisperStorage.getItem('readingFontScale'));
     _readingFontScale = Number.isFinite(savedScale) && savedScale >= 0.7 && savedScale <= 1.6 ? savedScale : 1;
-    window.speechSynthesis?.cancel();
+    stopSpeech();
     // ' / ' nefes bolmelerini ayri satirlara cevir: okumasi daha rahat
     const lines = String(okunus || '').split(/\s*\/\s*/).filter(Boolean);
     ov.innerHTML = `
@@ -41,7 +41,7 @@ function openReadingMode(okunus, translation, meaning, lang) {
             ${translation ? `<div class="reading-audio-actions">
                 <button type="button" class="reading-speak-btn" onclick="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}')">Dinle</button>
                 <button type="button" class="reading-speak-btn" onclick="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}', 0.65)">Yavaş dinle</button>
-                <button type="button" class="reading-speak-btn" onclick="window.speechSynthesis?.cancel()">Sesi durdur</button>
+                <button type="button" class="reading-speak-btn" onclick="stopSpeech()">Sesi durdur</button>
             </div>` : ''}
             <div class="reading-hint">1–4 ile seçenek değiştir · Esc ile kapat</div>
         </div>
@@ -63,7 +63,7 @@ function changeReadingFont(delta) {
 function closeReadingMode() {
     const ov = document.getElementById('readingOverlay');
     if (!ov || !ov.classList.contains('visible')) return;
-    window.speechSynthesis?.cancel();
+    stopSpeech();
     ov.classList.remove('visible');
     document.body.classList.remove('reading-mode-open');
     if (_readingModeOpener && _readingModeOpener.isConnected && typeof _readingModeOpener.focus === 'function') {
