@@ -32,7 +32,7 @@ The pronunciation line is the distinctive part: **native wording + Turkish meani
 
 ![The live conversation workspace with reply suggestions](docs/media/whisper-pro-conversation.png)
 
-<p align="center"><sub>Conversation on the left. Reply choices and read-aloud pronunciation on the right.</sub></p>
+<p align="center"><sub>Reply choices and read-aloud pronunciation alongside the live conversation.</sub></p>
 
 <table>
   <tr>
