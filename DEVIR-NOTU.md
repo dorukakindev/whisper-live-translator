@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 14:18 — Debug ve Review: PR #71](docs/devir/2026-11-01-1418.md)
+Güncel devir notu: [2026-11-01 14:47 — Genel inceleme ve main eşitlemesi (PR #71–#72)](docs/devir/2026-11-01-1447.md)
+
+Önceki devir notu: [2026-11-01 14:18 — Debug ve Review: PR #71](docs/devir/2026-11-01-1418.md)
 
 Önceki devir notu: [2026-11-01 13:39 — GitHub vitrin tasarımı ve başlangıç belgeleri (PR #71)](docs/devir/2026-11-01-1339.md)
 

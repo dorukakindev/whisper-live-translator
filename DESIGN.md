@@ -32,6 +32,12 @@ components:
 
 # Whisper Pro tasarım sistemi
 
+## Geçmiş araması ve bas-konuş güvenilirliği
+
+Geçmiş aramasının geçersizleştirme sahibi `invalidateTranscriptSearch` fonksiyonudur. Sorgu/tarih/konuşmacı değişimi, yerel veya soket üzerinden temizleme ve backend yeniden başlatması hem görünür sonucu hem bekleyen yanıtın sahipliğini kaldırır. Filtreler ve arama metni yalnız mevcut sayfa belleğinde kalır.
+
+Ctrl ve Alt mikrofon komutları ortak `requestPttCommand` taşımasını kullanır. HTTP ve JSON yanıtı birlikte en fazla 10 saniye bekler; süre aşımı sıradaki bırakma komutunu engellemez. Ctrl komutlarında artan sequence/istemci kimliği, Alt komutlarında kayıt kimliği korunur. Başlangıcın yanıtı kaybolduğunda aynı tutuş için telafi durdurması uygulanır. Kalıcı çevrimdışı durumda sunucuya durdurma teslimi garanti edilemez. Regresyon sahipleri `test_general_frontend.js` ve `test_capture_lifecycle.js` dosyalarıdır.
+
 ## Overview
 
 Windows'ta görüşme sırasında kullanılan ürün arayüzü. Kullanıcı Türkçe bilir, karşı tarafın dilini bilmese de Türkçe harfli okunuşu seslendirir. Kaynak: AGENTS.md, BASLANGIC.md, buyedektir.py cevap modu sözleşmesi. Kullanıcının 14 Eylül 2026 geri bildirimi önceki yeşil kart düzenini yeterince programa uygun bulmadı; bu revizyon o tasarımın yerine geçer.
