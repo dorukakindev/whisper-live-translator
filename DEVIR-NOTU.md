@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 22:49 — Çeviri iş sahipliği ve upstream araştırması (PR #80)](docs/devir/2026-11-01-2249.md)
+Güncel devir notu: [2026-11-01 23:02 — Gerçek sınırlı çeviri kuyruğu (PR #81)](docs/devir/2026-11-01-2302.md)
+
+Önceki devir notu: [2026-11-01 22:49 — Çeviri iş sahipliği ve upstream araştırması (PR #80)](docs/devir/2026-11-01-2249.md)
 
 Önceki devir notu: [2026-11-01 22:43 — GitHub araştırması ve ses kesintisi düzeltmeleri (PR #79)](docs/devir/2026-11-01-2243.md)
 
