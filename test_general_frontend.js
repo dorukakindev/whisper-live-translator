@@ -12,14 +12,16 @@ function between(start, end) {
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 function searchFixture() {
+    const timers = new Map(), alerts = []; let timer = 0;
     const elements = {};
     for (const id of ['transcriptSearchResults', 'transcriptionList', 'totalCount', 'contextCount']) {
         elements[id] = {innerHTML: 'old', style: {display: 'block'}, textContent: '1',
             querySelector: () => null, querySelectorAll: () => []};
     }
     let resolveSearch;
-    const ctx = vm.createContext({console, URLSearchParams, escapeHtml: String, confirm: () => true,
-        showAlert() {}, resetSpeakerSummary() {}, resetTokenCounter() {}, invalidateReplyCockpit() {},
+    const ctx = vm.createContext({console, URLSearchParams, AbortController, escapeHtml: String, confirm: () => true,
+        setTimeout(fn) {timers.set(++timer, fn); return timer;}, clearTimeout(id) {timers.delete(id);},
+        showAlert(...args) {alerts.push(args);}, resetSpeakerSummary() {}, resetTokenCounter() {}, invalidateReplyCockpit() {},
         invalidateAiChat() {}, updateStats() {},
         document: {getElementById: id => elements[id], querySelectorAll: () => []},
         window: {}, socket: {on(name, fn) {ctx[name] = fn;}},
@@ -39,11 +41,35 @@ function searchFixture() {
     vm.runInContext(between('        function filterVisibleTranscriptions(', '        // Durum güncelle'), ctx);
     vm.runInContext(between('        async function quickReset(', "        // Transcription'ları indir"), ctx);
     vm.runInContext(between("            socket.on('transcriptions_cleared'", "            socket.on('ptt_mic_result'"), ctx);
-    return {ctx, elements, resolve() {resolveSearch({ok: true, json: async () => ({
+    return {ctx, elements, timers, alerts, resolve() {resolveSearch({ok: true, json: async () => ({
         transcriptions: [{id: 1, text: 'deleted synthetic text'}]})});}};
 }
 
 async function searchTests() {
+    {
+        const f=searchFixture(), item={dataset:{transcriptionId:'1'},style:{},querySelector:()=>null};
+        f.ctx.document.querySelectorAll=()=>[item];
+        vm.runInContext("transcriptionTexts={1:'İSTANBUL ve IŞIK'}",f.ctx);
+        for(const query of ['istanbul','ışık','I\u0307STANBUL']) {
+            f.ctx.filterVisibleTranscriptions(query); assert.equal(item.style.display,'');
+        }
+        f.ctx.filterVisibleTranscriptions('missing'); assert.equal(item.style.display,'none');
+    }
+    for (const reply of [{ok:false, status:403, json:async()=>({})},
+        {ok:true,json:async()=>({})}, {ok:true,json:async()=>({transcriptions:[null]})}]) {
+        const f=searchFixture(); f.ctx.fetch=async()=>reply;
+        await f.ctx.searchFullTranscriptHistory('text');
+        assert.equal(f.alerts.at(-1)?.[1], 'error', 'HTTP/schema failure must be visible');
+        assert.equal(f.elements.transcriptSearchResults.style.display, 'none');
+        assert.equal(f.timers.size,0);
+    }
+    {
+        const f=searchFixture();
+        f.ctx.fetch=(_url,{signal})=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('timeout'))));
+        const pending=f.ctx.searchFullTranscriptHistory('text');
+        assert.equal(f.timers.size,1); [...f.timers.values()][0](); await pending;
+        assert.equal(f.alerts.at(-1)[1],'error'); assert.equal(f.timers.size,0);
+    }
     for (const action of ['quickReset', 'clearTranscriptions', 'transcriptions_cleared', 'filterVisibleTranscriptions']) {
         const f = searchFixture();
         const pending = f.ctx.searchFullTranscriptHistory('synthetic');

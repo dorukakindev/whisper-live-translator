@@ -9,6 +9,7 @@ async function run() {
     const results = {style: {}, innerHTML: '', value: ''};
     const requests = [];
     const ctx = vm.createContext({document: {getElementById: () => results}, URLSearchParams,
+        AbortController, setTimeout, clearTimeout,
         escapeHtml: String, console, showAlert() {},
         fetch() {return new Promise(resolve => requests.push(resolve));}});
     const start = html.indexOf('        let _searchGeneration = 0;');
@@ -16,15 +17,15 @@ async function run() {
     vm.runInContext(html.slice(start, end), ctx);
     const old = ctx.searchFullTranscriptHistory('old');
     const latest = ctx.searchFullTranscriptHistory('new');
-    requests[1]({json: async () => ({transcriptions: [{text: 'new result'}]})});
+    requests[1]({ok: true, json: async () => ({transcriptions: [{text: 'new result'}]})});
     await latest;
-    requests[0]({json: async () => ({transcriptions: [{text: 'old result'}]})});
+    requests[0]({ok: true, json: async () => ({transcriptions: [{text: 'old result'}]})});
     await old;
     assert(results.innerHTML.includes('new result'));
     assert(!results.innerHTML.includes('old result'));
     const pending = ctx.searchFullTranscriptHistory('old');
     await ctx.searchFullTranscriptHistory('');
-    requests[2]({json: async () => ({transcriptions: [{text: 'old result'}]})});
+    requests[2]({ok: true, json: async () => ({transcriptions: [{text: 'old result'}]})});
     await pending;
     assert.strictEqual(results.style.display, 'none');
     const object = {}; object[123] = 'test';

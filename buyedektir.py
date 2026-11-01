@@ -7284,15 +7284,25 @@ def get_transcriptions():
     """Tüm oturum transkriptlerini döndür (UI indirme/export icin; DOM yalnizca
     son ~100 ogeyi tutar). q/date/speaker verilirse filtreleme backend'de yapilir."""
     records = transcriber.get_transcriptions_snapshot()
-    query = str(request.args.get('q') or '').strip().casefold()[:200]
+    def fold(value):
+        # Aramada Türkçe I/İ/ı/i ve ayrık Unicode yazımları eşdeğer olsun.
+        return unicodedata.normalize('NFC', str(value or '')).casefold().replace('i̇', 'i').replace('ı', 'i')
+
+    def speaker_names(item):
+        return ' '.join([str(item.get('speaker_name') or '')] + [
+            str(turn.get('speaker_name') or '') for turn in (item.get('speaker_turns') or [])
+            if isinstance(turn, dict)
+        ])
+
+    query = fold(str(request.args.get('q') or '').strip()[:200])
     date_filter = str(request.args.get('date') or '').strip()[:10]
-    speaker_filter = str(request.args.get('speaker') or '').strip().casefold()[:80]
+    speaker_filter = fold(str(request.args.get('speaker') or '').strip()[:80])
     if query:
         records = [
             item for item in records
-            if query in ' '.join(str(item.get(field) or '') for field in (
-                'text', 'translation', 'speaker_name', 'timestamp'
-            )).casefold()
+            if query in fold(' '.join(str(item.get(field) or '') for field in (
+                'text', 'translation', 'timestamp'
+            )) + ' ' + speaker_names(item))
         ]
     if date_filter:
         records = [
@@ -7302,7 +7312,7 @@ def get_transcriptions():
     if speaker_filter:
         records = [
             item for item in records
-            if speaker_filter in str(item.get('speaker_name') or '').casefold()
+            if speaker_filter in fold(speaker_names(item))
         ]
     try:
         limit = min(5000, max(1, int(request.args.get('limit', 5000))))
