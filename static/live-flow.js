@@ -314,3 +314,16 @@ function downloadSpeakerDiagnostics() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// Kuyruk yalnız bekleyen sesi ölçer; aktif çıkarım ayrı RTF değerindedir.
+function renderAudioPressure(pressure) {
+    const metrics = document.getElementById('audioPressureMetrics');
+    const advice = document.getElementById('audioPressureAdvice');
+    if (!metrics || !advice) return;
+    const tr = value => typeof window.uiText === 'function' ? window.uiText(value) : value;
+    const number = (value, digits) => value != null && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value).toFixed(digits) : '—';
+    metrics.textContent = pressure
+        ? `${tr('Kuyruk (aktif ses hariç)')}: ${number(pressure.queued_audio_seconds, 1)} s · RTF: ${number(pressure.asr_rtf, 2)} · ${tr('Atlanan ses')}: ${number(pressure.dropped_audio_count, 0)} / ${number(pressure.dropped_audio_seconds, 1)} s`
+        : tr('Ses yükü ölçümü bekleniyor.');
+    advice.hidden = !pressure?.overloaded;
+}

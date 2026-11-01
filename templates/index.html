@@ -1675,6 +1675,12 @@
             </div>
         </section>
 
+        <section class="readiness-panel discord-mode-panel" aria-label="Discord modu" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px">
+            <button class="btn" id="discordModeBtn" type="button" aria-pressed="false" aria-describedby="discordModeStatus" onclick="toggleDiscordMode()">Discord modu</button>
+            <span id="discordModeStatus" role="status">Botsuz sistem sesi profili; normal ayarların korunur.</span>
+            <span id="audioPressureMetrics"></span>
+            <span id="audioPressureAdvice" role="status" hidden>Ses işleme yetişemiyor. GPU/CUDA durumunu kontrol et veya daha küçük bir model seç. Model otomatik değiştirilmez.</span>
+        </section>
         <details class="readiness-panel" id="readinessPanel" ontoggle="if(this.open) refreshReadiness()">
             <summary>Görüşmeye hazırlık <span id="readinessSummary">Durumu kontrol et</span></summary>
             <div class="readiness-items">
@@ -2551,6 +2557,7 @@
 
         function applyRuntimeSettings(snapshot) {
             if (typeof renderGameMode === 'function') renderGameMode(snapshot);
+            if (typeof renderDiscordMode === 'function') renderDiscordMode(snapshot);
             if (!snapshot || typeof snapshot !== 'object') return;
             for (const [key, id] of [['adaptive_silence','adaptiveSilence'], ['translation_context','translationContext']]) {
                 const control = document.getElementById(id);
@@ -2587,12 +2594,14 @@
             const gameProfile = typeof _gameModeEnabled !== 'undefined'
                 && _gameModeEnabled && mode === 'system';
             const adaptiveOn = document.getElementById('adaptiveSilence')?.checked !== false;
-            const adaptive = !gameProfile && adaptiveOn;
+            const discordProfile = typeof _discordModeEnabled !== 'undefined' && _discordModeEnabled && mode === 'system';
+            if (typeof renderDiscordMode === 'function') renderDiscordMode();
+            const adaptive = !discordProfile && !gameProfile && adaptiveOn;
             const min = adaptive ? 0.65 : 0.2;
             const max = adaptive ? 2.0 : 5;
             slider.min = String(min);
             slider.max = String(max);
-            slider.disabled = gameProfile;
+            slider.disabled = discordProfile || gameProfile;
             const base = Number(settings.silence_duration);
             const shown = Number.isFinite(base) ? Math.min(max, Math.max(min, base)) : 1.2;
             slider.value = String(shown);
@@ -2600,8 +2609,10 @@
             if (label) label.textContent = String(shown);
             const hint = document.getElementById('silenceHint');
             if (hint) {
-                hint.hidden = !(gameProfile || adaptiveOn);
-                hint.textContent = gameProfile
+                hint.hidden = !(discordProfile || gameProfile || adaptiveOn);
+                hint.textContent = discordProfile
+                    ? 'Discord modu: 0,45 sn sabit bekleme, en fazla 4 sn konuşma; normal ayarların korunur.'
+                    : gameProfile
                     ? 'Oyun modu açıkken sistem sesi 0,9 sn uyarlanabilir bekleme kullanır.'
                     : '"Konuşmaya göre bekleme" açıkken etkin aralık 0,65–2,0 sn; konuşma uzadıkça otomatik ayarlanır.';
             }
@@ -5241,6 +5252,7 @@
                 const response = await fetch('/api/stats');
                 const stats = await response.json();
                 if (typeof renderPipelineStages === 'function') renderPipelineStages(stats.pipeline);
+                if (typeof renderAudioPressure === 'function') renderAudioPressure(stats.pressure);
                 if (typeof renderSpeakerDiagnostics === 'function') renderSpeakerDiagnostics(stats.speaker, stats.performance);
                 document.getElementById('totalCount').textContent = stats.total_transcriptions;
                 const formatLatency = (value) => {
@@ -5271,6 +5283,7 @@
                 updateCockpitStatus();
             } catch (error) {
                 _cockpitStats = null;
+                if (typeof renderAudioPressure === 'function') renderAudioPressure(null);
                 updateCockpitStatus();
                 console.error('İstatistikler güncellenemedi:', error);
             }

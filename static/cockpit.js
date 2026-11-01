@@ -41,6 +41,45 @@ async function toggleGameMode() {
     }
 }
 
+// Discord profili yalnız sunucunun onayladığı durumdan çizilir.
+let _discordModeEnabled = false;
+let _discordModeBusy = false;
+function renderDiscordMode(snapshot) {
+    if (typeof snapshot?.discord_mode === 'boolean') _discordModeEnabled = snapshot.discord_mode;
+    const button = document.getElementById('discordModeBtn');
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(_discordModeEnabled));
+    button.textContent = _discordModeEnabled ? 'Discord modu açık' : 'Discord modu';
+    const mic = document.getElementById('captureModeSelect')?.value === 'mic';
+    const status = document.getElementById('discordModeStatus');
+    if (status) status.textContent = !_discordModeEnabled
+        ? 'Botsuz sistem sesi profili; normal ayarların korunur.'
+        : mic ? 'Discord modu açık; mikrofonda etkin değil.'
+        : 'Sistem sesi: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.';
+}
+async function toggleDiscordMode() {
+    if (_discordModeBusy) return;
+    const button = document.getElementById('discordModeBtn');
+    if (!button) return;
+    _discordModeBusy = true;
+    button.disabled = true; button.setAttribute('aria-busy', 'true');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+        const response = await fetch('/api/discord_mode', {method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({enabled:!_discordModeEnabled}), signal:controller.signal});
+        const data = await response.json();
+        if (!response.ok || !data.success || typeof data.settings?.discord_mode !== 'boolean') throw new Error('Discord modu değiştirilemedi.');
+        applyRuntimeSettings(data.settings);
+    } catch (error) {
+        showAlert(error.name === 'AbortError' ? 'İstek zaman aşımına uğradı; modu kontrol edip tekrar dene.' : 'Discord modu değiştirilemedi.', 'error');
+        await hydrateRuntimeSettings();
+    } finally {
+        clearTimeout(timeout); _discordModeBusy = false;
+        button.disabled = false; button.removeAttribute('aria-busy');
+    }
+}
+
 async function openGameOverlay() {
     if (!window.electronAPI?.overlayControl) {
         showAlert('Oyun çeviri kutusunu masaüstü uygulamasından açabilirsin.', 'info');
