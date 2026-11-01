@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 22:26 — Önizleme sahipliği ve kontrol API düzeltmeleri (PR #77)](docs/devir/2026-11-01-2226.md)
+Güncel devir notu: [2026-11-01 22:34 — Genel geçmiş araması düzeltmeleri (PR #78)](docs/devir/2026-11-01-2234.md)
+
+Önceki devir notu: [2026-11-01 22:26 — Önizleme sahipliği ve kontrol API düzeltmeleri (PR #77)](docs/devir/2026-11-01-2226.md)
 
 Önceki devir notu: [2026-11-01 22:18 — Canlı ses kuyruğu, konuşmacı sahipliği ve genel arayüz yarışları (PR #76)](docs/devir/2026-11-01-2218.md)
 
