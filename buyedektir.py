@@ -16,6 +16,7 @@ import hashlib
 import shutil
 import inspect
 from speaker_identity import SessionSpeakerTracker, SpeakerIdentification, align_words
+from translation_scheduler import BoundedTranslationExecutor, TranslationQueueFull
 
 # Windows'ta symlink desteklenmediginde HuggingFace zararsiz bir uyari basiyor
 # ("[Flask Error] ... UserWarning: ... symlinks ...") ve hata sanilabiliyor.
@@ -3016,7 +3017,7 @@ class WhisperWebTranscriber:
         # Çeviri worker'lari transcribe thread'ini bloke etmez. Iki worker, tek
         # bir yavas OpenAI isteginin butun sonraki canli cevirileri 60-120sn
         # durdurmasini onler; sonuclar zaten transkript id'siyle dogru ogeye gider.
-        self.translate_executor = ThreadPoolExecutor(max_workers=2)
+        self.translate_executor = BoundedTranslationExecutor(max_workers=2, max_pending=8)
         # Ceviri backlog koruması: ceviri (OpenAI, ~1-30sn) konusmadan yavas kalirsa
         # executor kuyrugu sinirsiz buyuyup ceviriler giderek daha ESKI transkriptler
         # icin gelir (canli konusmada degersiz). Transkript id'leri monotonik artar;
@@ -4127,6 +4128,7 @@ class WhisperWebTranscriber:
             self.is_running = False
             self._result_generation += 1
             # Eski neslin işçileri artık sonuç yazamaz; bekleyiş de açık kalmasın.
+            self.translate_executor.discard_pending()
             for record in self.transcriptions:
                 if record.get('translation_status') in ('pending', 'translating'):
                     # Kullanici duzeltmesi cevirisi yakalamadan bagimsiz isler
@@ -4187,6 +4189,7 @@ class WhisperWebTranscriber:
                         or self._capture_stalled or self._stop_in_progress):
                     return
                 self._capture_stalled = True
+                self.translate_executor.discard_pending()
                 self.is_running = False
                 self._capture_phase = 'idle'
                 self._signal_snapshot = {'status': 'disconnected',
@@ -5143,8 +5146,7 @@ class WhisperWebTranscriber:
                         self._latest_translate_submit_id = transcription['id']
                         self._latest_translate_sequence += 1
                         try:
-                            self.translate_executor.submit(
-                                self._translate_async,
+                            self._submit_translation_unlocked(
                                 transcription['id'],
                                 full_text,
                                 translation_request,
@@ -5334,6 +5336,32 @@ class WhisperWebTranscriber:
             # bayragini sifirlamasin -> yoksa yeni oturum fazladan partial submit eder.
             if session_id == self._session_id:
                 self._partial_inflight = False
+
+    def _submit_translation_unlocked(self, transcription_id, text, snapshot,
+                                    session_id, generation, sequence=None,
+                                    revision=0, persist=False):
+        """Çağıran lifecycle kilidini tutar; kabul ve atlama durumları birlikte yazılır."""
+        args = (transcription_id, text, snapshot, session_id, generation, sequence, revision, persist)
+        protected = persist or bool(snapshot.get('user_initiated'))
+        try:
+            future, dropped = self.translate_executor.submit_bounded(
+                self._translate_async, *args, user_initiated=protected)
+        except TranslationQueueFull:
+            if protected:
+                raise
+            future, dropped = None, [args]
+        for old in dropped:
+            for record in self.transcriptions:
+                if (record.get('id') == old[0] and record.get('revision', 0) == old[6]
+                        and record.get('translation_status') == 'pending'):
+                    record['translation_status'] = 'skipped'
+                    try:
+                        socketio.emit('transcription_translation_status', {
+                            'id': old[0], 'revision': old[6], 'status': 'skipped'})
+                    except Exception:
+                        logger.debug('Kuyruk atlama bildirimi iletilemedi')
+                    break
+        return future
 
     def _set_translation_status(self, transcription_id, status, session_id, result_generation, transcript_revision=0, persist_through_stop=False):
         """Çeviri bekleyişi/hatası hem geçmişte hem canlı ekranda görünür olsun.
@@ -6443,6 +6471,13 @@ def correct_transcription(transcript_id):
         except Exception:
             _record_health_error('correction_prepare_failed')
             return jsonify({'success': False, 'error': 'Çeviri hazırlanamadı. Metin değiştirilmedi; yeniden deneyin.'}), 503
+        # Kapasite yoksa metin/revision değişmeden reddet. Worker lifecycle
+        # kilidi serbest kalana dek aşağıdaki kayıt/olay commit'ini bekler.
+        try:
+            transcriber._submit_translation_unlocked(transcript_id, text, snapshot,
+                transcriber._session_id, transcriber._result_generation, None, revision + 1, True)
+        except RuntimeError:
+            return jsonify({'success': False, 'error': 'Çeviri kuyruğu dolu veya kapalı. Metin değiştirilmedi; yeniden deneyin.'}), 503
         record.update(text=text, revision=revision + 1, corrected=True,
                       translation_status='pending', correction_translating=True)
         record.pop('translation', None)
@@ -6456,16 +6491,8 @@ def correct_transcription(transcript_id):
         transcriber.context_buffer.clear()
         transcriber.context_buffer.extend(r['text'] for r in list(transcriber.transcriptions)[-10:]
                                          if r.get('source') == 'system' and r.get('text'))
-        session, generation = transcriber._session_id, transcriber._result_generation
         # Düzeltme olayı çeviri işinden önce yayılır; UI eski çeviriyi önce kaldırır.
         socketio.emit('transcription_corrected', dict(record))
-        try:
-            transcriber.translate_executor.submit(transcriber._translate_async, transcript_id,
-                text, snapshot, session, generation, None, revision + 1, True)
-        except RuntimeError:
-            record['translation_status'] = 'failed'
-            socketio.emit('transcription_translation_status', {
-                'id': transcript_id, 'status': 'failed', 'revision': revision + 1})
         result = dict(record)
     try:
         _append_transcript(f"    Düzeltme [#{transcript_id} v{revision + 1}]: {text}\n")
@@ -6556,6 +6583,7 @@ def get_stats():
             'asr_active': transcriber._asr_active,
             'silence_seconds': round(transcriber._effective_silence, 2),
             'translation_waiting': sum(r.get('translation_status') == 'pending' for r in transcriber.transcriptions),
+            'translation_queue': transcriber.translate_executor.snapshot(),
             'translation_active': sum(r.get('translation_status') == 'translating' for r in transcriber.transcriptions),
             'audio_queue': transcriber.audio_queue.qsize(),
         }
@@ -6597,6 +6625,7 @@ def clear_transcriptions():
         transcriber._utterance_seq += 1
         transcriber.flush_now = False
         transcriber.transcriptions.clear()  # deque'u maxlen ozelligi koruyarak temizle
+        transcriber.translate_executor.discard_pending(include_user=True)
         # Dayanikli kopyaya da isaret birak: restart'ta temizlenmis kayitlar dirilmesin.
         _mark_transcript_state_cleared()
         transcriber.stats['total_transcriptions'] = 0

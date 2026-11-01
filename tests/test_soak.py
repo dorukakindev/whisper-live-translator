@@ -301,7 +301,7 @@ def run_soak(duration):
         t.openai_responder = saved_responder
 
     gc.collect()
-    backlog = getattr(t.translate_executor, '_work_queue', None)
+    backlog = t.translate_executor.snapshot()['pending']
     model_calls = fake_model.calls
     report = {
         'duration_s': round(time.monotonic() - t0, 1),
@@ -315,7 +315,7 @@ def run_soak(duration):
         'threads_end': threading.active_count(),
         'model_calls': model_calls,
         'stream_reads': stream.reads,
-        'translate_backlog': backlog.qsize() if backlog is not None else -1,
+        'translate_backlog': backlog,
         'transcript_bytes': os.path.getsize(
             os.path.join(_TMP, 'transcriptions.txt'))
             if os.path.exists(os.path.join(_TMP, 'transcriptions.txt')) else 0,

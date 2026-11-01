@@ -489,7 +489,7 @@ class ExecutorRejectionTests(unittest.TestCase):
             t.translator.source_lang = 'TR'
             t.translator.target_lang = 'EN'
             with patch.object(
-                    t.translate_executor, 'submit',
+                    t.translate_executor, 'submit_bounded',
                     side_effect=RuntimeError('executor down')):
                 worker = _drive_one_transcription(
                     t, wait_flag=flags['new_transcription'])
@@ -1183,6 +1183,7 @@ class CaptureWatchdogTests(unittest.TestCase):
 
     def _watchdog_t(self):
         t = b.WhisperWebTranscriber.__new__(b.WhisperWebTranscriber)
+        t.translate_executor = unittest.mock.Mock()
         t._lifecycle_lock = threading.Lock()
         t._session_id = 1
         t._result_generation = 7

@@ -29,6 +29,7 @@ const KEEP_FILES = new Set([
   'buyedektir.py',
   'audio_diagnostics.py',
   'speaker_identity.py',
+  'translation_scheduler.py',
   'requirements.txt',
   'package.json',
 ]);
