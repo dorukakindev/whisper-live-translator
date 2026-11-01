@@ -32,4 +32,8 @@ Kaynak: kullanıcı Discord gecikmesi/kişi karışması ve genel hata/iyileşti
 
 ## İlerleme
 
-- İki bağımsız salt-okunur ön inceleme, yukarıdaki dört P2'yi doğruladı. Uygulama dosyaları görevler arasında sırayla devredilir.
+- İki bağımsız salt-okunur ön inceleme, yukarıdaki sahiplik/zaman ve arayüz hatalarını doğruladı. Uygulama dosyaları görevler arasında sırayla devredildi.
+- Sahiplik, kaynak zamanları, 8sn Discord ses bütçesi ve en fazla4sn mevcut-parça birleştirme uygulandı. Tüm giriş örneklerinin sırası ve eksiksizliği gerçek consumer replay ile doğrulandı; karşılaştırmalı CUDA ASR ölçümü kaynaklarıyla `docs/LIVE-FLOW-REVIEW.md` içinde.
+- Son incelemelerde geçmiş toparlamanın lifecycle yarışıyla tamamen atlanması, disconnect sonrasında eski HTTP'nin durum yazması ve değişen backend epoch'unun toparlanmaması da düzeltildi. Aynı epoch için tek status; değişmiş epoch/lifecycle yarışında tek ek doğrulama GET'i var. İki bağımsız tekrar incelemesinde açık P1/P2 kalmadı.
+- 301backend/1306alt test, tam smoke, 28Node, gerçek Windows Electron capture-lifecycle/Cockpit, kaynak+portable HTTP, build/tarama ve dosya eşitliği geçti. Gerçek Discord/WASAPI ve tam gated diarization denenmedi.
+- PR #76, `a32f6cd70e8d1aab3dea2b7b9fcf2343868eaa65` HEAD koşuluyla normal merge edildi. Main `69d59bcaefcbac2cf05caa4ad8ad76d2d2b1eb3c`; yerel main fast-forward eşitlendi. Actions manuel kaldı. Yayın ayrıntıları tarihli devir notunda tutulur.

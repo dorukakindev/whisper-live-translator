@@ -87,9 +87,9 @@ git diff --check
 
 ## Mevcut doğrulama sınırları
 
-Son kod çalışmasında yeni regresyonlar ve gerçek Chromium arayüz kontrolleri geçti. Ayrı backend'de `/` ve tokenlı `/api/settings` 200 doğrulandı. Portable paket üretildi, hassas dosya taraması ve değişen dosyaların kaynak/paket eşleşmesi doğrulandı. Tam smoke 33/34 geçti; kalan konuşmacı testi Torch c10.dll WinError 1114 nedeniyle çalışmadı. Uzun gerçek görüşme, ücretli sağlayıcı, GPU/diarization ve yeni bilgisayarda portable'ın uçtan uca çalışması doğrulanmadı. Ayrıntıları [devir arşivinden](DEVIR-NOTU.md) oku.
+PR #76 çalışmasında izole backend paketi 301 test ve 1306 alt testle, tam smoke ve bağlı arşiv/lifecycle kontrolleriyle geçti. Son kaynakta 28 Node test dosyası ve gerçek Windows Electron capture-lifecycle/Cockpit testleri başarılı. Ayrı kaynak ve yenilenen portable backend'de HTTP kontrolleri, kaynak/paket güvenlik taraması ve beş runtime dosyasının bayt eşitliği doğrulandı. Önceki notlardaki Torch DLL engeli bu güncel smoke sonucunu tanımlamaz; yeni makinede bağımsız doğrula. Ayrıntıları [güncel devir notundan](DEVIR-NOTU.md) oku.
 
-Son paketleme sistem Node 26 ile tamamlanmadığından mevcut makinedeki bundled Node 24.19.0 kullanıldı. Yeni bilgisayarda eski bundled mutlak yolu geçerli sayma; çalışan Node kurulumunu doğrula. Python ortamı son çalışmada 3.11 idi; temiz kurulum örneğindeki 3.12 bir zorunluluk değildir. Yeni makinede uyumlu bağımlılıkları kur ve test et.
+Son paketleme Node 24.22.0 ve Python 3.11.9 ortamında tamamlandı. Yerel RTX 4070 SUPER üzerinde halka açık sesle CUDA ASR ölçümü yapıldı; bu gerçek Discord/WASAPI görüşmesi, eşzamanlı konuşmacılar, tam gated diarization, uzun oyun/GPU yükü veya temiz makine kurulumu testi değildir. Normal `başlat.bat` açılışı ve ilk kurulum bu turda tekrar denenmedi. Yeni bilgisayarda eski mutlak yolları/ortamı geçerli sayma; uyumlu bağımlılıkları yeniden kurup doğrula. Temiz kurulum örneğindeki Python 3.12 bir zorunluluk değildir.
 
 ## Yeni bilgisayarda devam mesajı
 
