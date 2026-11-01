@@ -128,7 +128,7 @@ jobs:
           for f in test_chat_lifecycle.js test_cockpit_behavior.js \
               test_cockpit_frontend.js test_cockpit_request.js \
               test_complete_frontend.js test_followup_frontend.js \
-              test_frontend_regressions.js test_general_frontend.js test_speaker_turns.js test_game_mode.js \
+              test_frontend_regressions.js test_general_frontend.js test_speaker_turns.js test_speaker_diagnostics.js test_speaker_assignment.js test_game_mode.js \
               test_game_overlay.js test_main_helpers.js test_window_state.js test_settings_responses.js test_speaker_name.js test_transcript_export.js \
               test_new_report_frontend.js test_third_frontend.js \
               test_i18n_runtime.js test_tts_contract.js test_i18n_leak.js \
@@ -196,7 +196,7 @@ jobs:
           # Windows komut-satiri sahiplik kurallari da var.
           foreach ($f in @('test_main_helpers.js','test_game_overlay.js','test_window_state.js','test_settings_responses.js','test_speaker_name.js','test_transcript_export.js',
               'test_cockpit_request.js',
-              'test_frontend_regressions.js','test_general_frontend.js','test_speaker_turns.js','test_chat_lifecycle.js',
+              'test_frontend_regressions.js','test_general_frontend.js','test_speaker_turns.js','test_speaker_diagnostics.js','test_speaker_assignment.js','test_chat_lifecycle.js',
               'test_i18n_runtime.js','test_tts_contract.js','test_i18n_leak.js',
               'test_translate_ownership.js','test_ownership_sync.js',
               'test_dock_reattach.js')) {

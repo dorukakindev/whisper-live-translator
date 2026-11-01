@@ -1,5 +1,9 @@
 # Installation
 
+Speaker quality measurements and their limits are documented in the [speaker benchmark](SPEAKER-BENCHMARK.md).
+In speaker settings, model readiness now distinguishes missing access, loading and a ready pipeline. The diagnostic download contains only aggregate counters and fixed status codes.
+Use **Konuşmacıyı düzelt** on a transcript or an individual speaker turn to choose a known person or leave it unknown. **Geri al** restores the previous assignment once. These edits affect transcript attribution, not the person's voice embedding. Text editing clears the previous attribution undo. Speaker assignment conflicts require refreshing and trying again.
+
 ## Prerequisites
 
 Install Git, Node.js/npm, and a compatible 64-bit Python on Windows. Python 3.12 is a reasonable starting point, not a strict lock. Native packages such as Torch, torchaudio, PyAudioWPatch, and pyannote must support the selected Python version.

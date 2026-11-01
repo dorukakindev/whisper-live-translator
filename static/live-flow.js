@@ -120,6 +120,8 @@ function applyTranscriptCorrection(record) {
             item.dataset.revision = String(revision);
             countTranscriptSpeakers(item, []);
             clearTranscriptSpeakerView(item);
+            item._speakerAssignment = record;
+            if (typeof renderSpeakerCorrection === 'function') renderSpeakerCorrection(item, record);
             item.querySelector('.transcription-original').textContent = record.text;
             item.querySelector('.transcription-translation')?.remove();
             const ai = document.getElementById('ai-result-' + id);
@@ -264,4 +266,51 @@ function renderPipelineStages(pipeline) {
     setCockpitValue('pipelineStages', `${capture}. ${asr}; sırada ${pipeline.audio_queue || 0} ses. ${translation}; sırada ${pipeline.translation_waiting || 0} çeviri.`);
     setCockpitValue('pipelineSummary', pipeline.asr_active ? 'Ses çözümleniyor'
         : pipeline.translation_active ? 'Çeviri yanıtı bekleniyor' : capture);
+}
+
+let _speakerDiagnosticExport = null;
+
+// Tanimanin acik olmasi modelin hazir oldugu anlamina gelmez.
+function renderSpeakerDiagnostics(speaker, performanceStats) {
+    const state = document.getElementById('speakerReadiness');
+    const metrics = document.getElementById('speakerMetrics');
+    if (!state || !metrics) return;
+    const labels = {
+        disabled: 'Konuşmacı tanıma kapalı', missing_token: 'Konuşmacı tanıma: HF token gerekli',
+        loading: 'Konuşmacı modeli yükleniyor…', ready: 'Konuşmacı modeli hazır',
+        error: 'Konuşmacı modeli kullanılamıyor'
+    };
+    const reasons = {
+        model_access_denied: 'HF model erişimini ve her iki modelin kullanım şartlarını kontrol edin.',
+        dependency_unavailable: 'Pyannote bağımlılıklarını kur.bat ile kontrol edin.',
+        model_load_failed: 'Model yüklenemedi. Bağlantıyı ve kurulumu kontrol edin.',
+        pipeline_unavailable: 'Model yeniden etkinleştirilmeli.'
+    };
+    state.textContent = speaker ? (labels[speaker.status] || 'Konuşmacı durumu alınamadı')
+        + (reasons[speaker.reason] ? ' · ' + reasons[speaker.reason] : '') : 'Konuşmacı durumu alınamadı';
+    const counts = speaker?.inference;
+    const count = value => Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+    // Indirilen dosya yalniz sabit kodlar/sayilar tasir; API nesnesini kopyalamaz.
+    _speakerDiagnosticExport = speaker && counts ? {
+        schema: 1, status: Object.hasOwn(labels, speaker.status) ? speaker.status : 'error',
+        reason: Object.hasOwn(reasons, speaker.reason) || speaker.reason === 'token_required' ? speaker.reason : null,
+        completed: count(counts.completed), unknown: count(counts.unknown), failed: count(counts.failed),
+        busy_skips: count(performanceStats?.diarization_busy_skips),
+        last_ms: Number.isFinite(counts.last_ms) && counts.last_ms >= 0 ? counts.last_ms : null,
+        total_ms: Number.isFinite(counts.total_ms) && counts.total_ms >= 0 ? counts.total_ms : 0
+    } : null;
+    metrics.textContent = counts ? `Tamamlanan: ${count(counts.completed)} · Belirsiz: ${count(counts.unknown)} · Hata: ${count(counts.failed)} · Meşgul atlama: ${count(performanceStats?.diarization_busy_skips)}`
+        + (Number.isFinite(counts.last_ms) ? ` · Son çıkarım: ${Math.round(counts.last_ms)} ms` : '') : '';
+}
+
+function downloadSpeakerDiagnostics() {
+    if (!_speakerDiagnosticExport) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(_speakerDiagnosticExport, null, 2)], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'speaker-diagnostics.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

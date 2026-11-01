@@ -31,6 +31,10 @@ class ReportRegressions(unittest.TestCase):
     def test_lazy_setup_does_not_restore_cleared_token(self):
         diarizer = b.SpeakerDiarizer.__new__(b.SpeakerDiarizer)
         diarizer._setup_lock = threading.RLock()
+        # __new__ fixture'i durum yayininin gercek kilitlerini de kurar.
+        diarizer._profile_lock = threading.RLock()
+        diarizer._readiness = 'disabled'
+        diarizer._readiness_reason = None
         diarizer.hf_token = 'old-test-token'
         diarizer.is_ready = False
         result = []
@@ -43,6 +47,8 @@ class ReportRegressions(unittest.TestCase):
             self.assertFalse(worker.is_alive())
             self.assertEqual(result, [False])
             setup.assert_not_called()
+            self.assertEqual(diarizer._readiness, 'missing_token')
+            self.assertEqual(diarizer._readiness_reason, 'token_required')
 
     def client(self):
         client = b.app.test_client()

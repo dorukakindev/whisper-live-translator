@@ -1264,12 +1264,33 @@ def test_api_token_and_model_load_lock():
     check(settings_response.status_code == 200, 'tokenli GET /api/settings gecmedi')
     check('silence_duration' in (settings_response.get_json().get('settings') or {}),
           'GET /api/settings runtime snapshot dondurmedi')
-    health = raw_client.get('/healthz')
+    from unittest.mock import patch
+    with patch.object(buyedektir.transcriber.diarizer, 'hf_token', 'synthetic-private-token'), \
+            patch.object(buyedektir.transcriber.diarizer, 'speaker_names', {'private-id': 'synthetic-private-name'}):
+        health = raw_client.get('/healthz')
     check(health.status_code == 200, 'tokensiz /healthz proses gozlemine kapali')
     health_data = health.get_json()
     check(set(health_data) == {
-        'ok', 'model_loaded', 'capture_running', 'executors_alive', 'last_error'
+        'ok', 'model_loaded', 'capture_running', 'executors_alive', 'last_error', 'speaker'
     }, f'healthz gizli/fazla alan dondurdu: {set(health_data)}')
+    speaker = health_data.get('speaker', {})
+    check(set(speaker) == {'status', 'reason', 'inference'}, 'healthz konusmaci yapisi fazla alan tasiyor')
+    check(speaker.get('status') in {'disabled', 'missing_token', 'loading', 'ready', 'error'},
+          'healthz konusmaci durumu sabit kod degil')
+    check(speaker.get('reason') in {None, 'token_required', 'dependency_unavailable',
+          'model_access_denied', 'model_load_failed', 'pipeline_unavailable'},
+          'healthz konusmaci nedeni sabit kod degil')
+    metrics = speaker.get('inference', {})
+    check(set(metrics) == {'completed', 'unknown', 'failed', 'total_ms', 'last_ms'},
+          'healthz konusmaci olcumleri fazla alan tasiyor')
+    import math
+    check(all((value is None and key == 'last_ms') or
+              (type(value) in (int, float) and math.isfinite(value) and value >= 0)
+              for key, value in metrics.items()), 'healthz konusmaci olcumleri sayisal degil')
+    serialized_speaker = json.dumps(speaker)
+    check(all(secret not in serialized_speaker for secret in
+          ('synthetic-private-token', 'synthetic-private-name', 'private-id')),
+          'healthz konusmaci tanisi ozel veri tasiyor')
     with buyedektir._health_error_lock:
         previous_health_error = buyedektir._last_health_error
     try:

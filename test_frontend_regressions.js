@@ -55,8 +55,16 @@ assert.strictEqual(vm.runInContext('prunedTranscriptionId', pruneContext), 1);
 const count = {textContent: '50'};
 const renderedItems = [];
 const hydrationList = {querySelector: () => null};
+// Hidratasyon artik satirin konusmaci araclarini da kurar; cocuklari gercek gibi tut.
+function hydrationElement() {
+    return {style: {}, dataset: {}, children: [], classList: {add() {}}, setAttribute() {},
+        append(...nodes) {this.children.push(...nodes);},
+        replaceChildren(...nodes) {this.children = [...nodes];},
+        querySelector(selector) {return this.children.find(node => selector === '.' + node.className) || null;},
+        insertAdjacentHTML(_pos, html) {this.innerHTML = (this.innerHTML || '') + html;}};
+}
 const hydration = vm.createContext({
-    prunedTranscriptionId: -1, _clearedThroughId: -1,
+    prunedTranscriptionId: -1, _clearedThroughId: -1, _backendInstanceId: 'hydration-fixture',
     seenTranscriptionIds: new Set(), transcriptionTexts: {},
     escapeHtml: String, escapeJsString: String, speakerDiarizationEnabled: false,
     showAlert() {}, clearPartialPreview() {}, filterVisibleTranscriptions() {},
@@ -64,8 +72,7 @@ const hydration = vm.createContext({
     insertTranscriptionById(_list, item) {renderedItems.push(item);}, pruneTranscriptionList() {},
     document: {querySelector: () => null,
         getElementById(id) {return id === 'totalCount' ? count : id === 'transcriptionList' ? hydrationList : null;},
-        createElement() {return {style: {}, dataset: {}, classList: {add() {}}, setAttribute() {},
-            insertAdjacentHTML(_pos, html) {this.innerHTML = (this.innerHTML || '') + html;}};}}
+        createElement: hydrationElement}
 });
 vm.runInContext(between('        function renderPttTranscription(', '        // Hızlı sıfırla'), hydration);
 for (const [id, source] of [[1, 'system'], [2, 'mic'], [3, 'ptt']]) {
@@ -73,6 +80,7 @@ for (const [id, source] of [[1, 'system'], [2, 'mic'], [3, 'ptt']]) {
 }
 assert.strictEqual(count.textContent, '50');
 assert.strictEqual(renderedItems.length, 3);
+assert.strictEqual(renderedItems[0].querySelector('.speaker-correction-tools').children[0].textContent, 'Konuşmacıyı düzelt');
 assert.strictEqual(renderedItems[2].dataset.transcriptionId, '3');
 hydration.addTranscription({id: 3, source: 'ptt', success: true}, true);
 assert.strictEqual(renderedItems.length, 3, 'PTT gecmisi iki kez eklenmemeli');

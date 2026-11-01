@@ -34,6 +34,7 @@ class TranscriptDurabilityTests(unittest.TestCase):
         self.path = Path(self.tmp.name) / 'state.jsonl'
         self.ns = dict(os=__import__('os'), json=json, logger=logging.getLogger(__name__),
                        TRANSCRIPT_STATE_FILE=str(self.path), TRANSCRIPT_MAX_BYTES=1024 * 1024,
+                       INSTANCE_ID='synthetic-durability-instance',
                        _transcript_file_lock=threading.Lock())
         for name in ('_append_line_locked', '_append_transcript_state', '_load_transcript_state'):
             load_function(name, self.ns)
@@ -69,6 +70,9 @@ class TranscriptDurabilityTests(unittest.TestCase):
         restored = self.ns['_load_transcript_state']()[0]
         self.assertEqual(restored['speaker_name'], 'Current name')
         self.assertEqual(restored['speaker_id'], '7')
+        self.assertEqual(restored['speaker_version'], 1)
+        self.assertEqual(self.ns['socketio'].emit.call_args.args[1]['instance_id'],
+                         self.ns['INSTANCE_ID'])
         before = self.path.read_bytes()
         slot.acquire()
         finish(transcriber, future, 1, 3, 2)

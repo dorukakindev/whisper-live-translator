@@ -8,6 +8,21 @@
     const supported = new Set(['en', 'tr']);
 
     const EN = Object.freeze({
+        "Konuşmacıyı düzelt": "Correct speaker",
+        "Konuşmacı kaydedilemedi.": "Could not save speaker.",
+        "İptal": "Cancel",
+        "HF model erişimini ve her iki modelin kullanım şartlarını kontrol edin.": "Check HF model access and the terms for both models.",
+        "Konuşmacı durumu alınamadı": "Could not load speaker status",
+        "Konuşmacı modeli hazır": "Speaker model ready",
+        "Konuşmacı modeli kullanılamıyor": "Speaker model unavailable",
+        "Konuşmacı modeli yükleniyor…": "Loading speaker model\u2026",
+        "Konuşmacı tanıma kapalı": "Speaker identification off",
+        "Konuşmacı tanıma: HF token gerekli": "Speaker identification: HF token required",
+        "Model yeniden etkinleştirilmeli.": "Enable the model again.",
+        "Model yüklenemedi. Bağlantıyı ve kurulumu kontrol edin.": "Could not load model. Check connection and installation.",
+        "Pyannote bağımlılıklarını kur.bat ile kontrol edin.": "Check pyannote dependencies using kur.bat.",
+        "Tanı özetini indir": "Download diagnostics summary",
+
         'Whisper Transkripsiyon + Çeviri Pro': 'Whisper Transcription + Translation Pro',
         'Canlı görüşme asistanı': 'Live conversation assistant',
         'Canlı çeviri ve konuşma asistanı': 'Live translation and conversation assistant',
@@ -578,6 +593,8 @@
             }
         }
         const patterns = [
+            [/^Tamamlanan: (\d+) · Belirsiz: (\d+) · Hata: (\d+) · Meşgul atlama: (\d+)(?: · Son çıkarım: (\d+) ms)?$/u, (match, done, unknown, failed, busy, last) => `Completed: ${done} · Unknown: ${unknown} · Failed: ${failed} · Busy skips: ${busy}${last ? ` · Last inference: ${last} ms` : ''}`],
+            [/^· Son çıkarım: (\d+) ms/u, '· Last inference: $1 ms'],
             [/^(.+?) \(Önerilen\)$/, '$1 (Recommended)'],
             [/^(\d+)\/3 hazır$/, '$1/3 ready'],
             [/^(\d+) seçenek hazır$/, '$1 suggestions ready'],
