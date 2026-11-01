@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 22:43 — GitHub araştırması ve ses kesintisi düzeltmeleri (PR #79)](docs/devir/2026-11-01-2243.md)
+Güncel devir notu: [2026-11-01 22:49 — Çeviri iş sahipliği ve upstream araştırması (PR #80)](docs/devir/2026-11-01-2249.md)
+
+Önceki devir notu: [2026-11-01 22:43 — GitHub araştırması ve ses kesintisi düzeltmeleri (PR #79)](docs/devir/2026-11-01-2243.md)
 
 Önceki devir notu: [2026-11-01 22:34 — Genel geçmiş araması düzeltmeleri (PR #78)](docs/devir/2026-11-01-2234.md)
 
