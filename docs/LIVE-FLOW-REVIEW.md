@@ -1,0 +1,48 @@
+# Live-flow reliability and pressure handling
+
+This work reviews both Discord system-audio mode and the general transcript/lifecycle UI. It uses local Windows validation and independent code review; automatic GitHub Actions remains disabled.
+
+## Problems addressed
+
+- Delayed speaker inference must retain the session, clear generation and speaker-profile generation of its originating transcript. Checking only the final UI callback cannot undo an earlier mutation of the voice tracker.
+- Transcript timing must follow captured audio, including retained quiet-split tails, rather than move forward with queue and ASR delays. Existing historical timestamps cannot be reconstructed from previously discarded capture positions.
+- A reconnect status response must not overwrite a newer start/stop/pause event while transcript history is loading.
+- Correcting text must preserve a valid single-speaker/manual assignment. Previously aligned mixed-speaker turns remain invalid after a text edit.
+
+## Adapted upstream ideas
+
+The implementation uses our existing threaded NumPy queue and local speaker tracker. No upstream runtime package or source file is imported into the application.
+
+| Reference | Idea and application |
+| --- | --- |
+| [WhisperLiveKit audio processor](https://github.com/QuentinFuxa/WhisperLiveKit/blob/13ee8515f136e0fd0bf31fb8ab0b63ab10670fa2/whisperlivekit/audio_processor.py), [throughput explanation](https://github.com/QuentinFuxa/WhisperLiveKit/blob/13ee8515f136e0fd0bf31fb8ab0b63ab10670fa2/docs/troubleshooting.md#cpu-throughput) | Bound buffered audio by samples and reduce repeated encoder passes by grouping small chunks. Our Discord policy uses a sound-duration budget and may combine compatible, already queued clips under pressure, without waiting for future audio. |
+| [Whisper-Streaming time-bearing transcript buffer](https://github.com/ufal/whisper_streaming/blob/6da90b44b7e50d79695e68166d2a2c7609c75abb/whisper_online.py) | Keep audio/transcript positions separate from computation time. Our capture metadata carries source positions through the existing queue. |
+| [Diart online speaker clustering](https://github.com/juanmc2005/diart/blob/392d53a1b0cd67701ecc20b683bb10614df2f7fc/src/diart/blocks/clustering.py) | Constrain identity assignments and centroid updates using reliable speech. Existing uncertainty, clean-duration and one-to-one guards remain; matching thresholds are not loosened against a small test set. |
+
+## Local ASR experiment
+
+One public CC BY 4.0 LibriSpeech sample from the checked-in [manifest](speaker-benchmark-manifest.json), `6930-75918-0000`, contains 56,080 samples at 16 kHz (3.505 seconds). Its checksum was verified. Four adjacent 14,020-sample clips concatenate exactly to the original audio.
+
+On RTX 4070 SUPER, cached Faster-Whisper small/float16, five warm rounds alternating the two conditions measured:
+
+| Processing | Median ASR time | p95 | Median RTF |
+| --- | ---: | ---: | ---: |
+| Four calls | 258.82 ms | 286.08 ms | 0.07384 |
+| One combined call | 92.74 ms | 107.78 ms | 0.02646 |
+
+This small experiment shows encoder/call overhead: approximately 166 ms less median work, or 64%. It does not establish end-to-end Discord speed or recognition accuracy. The separate clips returned ten word timestamps and the combined clip eight; neither result was scored against an authoritative transcript. Speaker inference, capture, scheduling, translation and game load were excluded. Both conditions were faster than real time on this GPU.
+
+The ignored reproduction script/result are `artifacts/live-flow-hardening/coalescing_probe.py` and `result.json`. No private audio, account credentials, provider calls, downloads or model-cache writes were used.
+
+The permanent helper also supports this comparison with an existing local model and authorized audio:
+
+```powershell
+.venv/Scripts/python.exe -m scripts.benchmark_live_asr --model-dir MODEL --audio SAMPLE.flac --device cuda --parts 1
+.venv/Scripts/python.exe -m scripts.benchmark_live_asr --model-dir MODEL --audio SAMPLE.flac --device cuda --parts 4
+```
+
+Three-repeat verification of those commands on the same sample measured approximately 100 ms versus 273 ms median, respectively. Both consumed all 56,080 input samples; text accuracy was not scored.
+
+## Operational limits
+
+The system still receives mixed Windows audio. It cannot recover Discord account identities or guarantee separation of simultaneous voices. Short or uncertain speech can remain unknown. Explicit queue drops under overload must remain visible in counters. Source buffering limits do not include an already running model call and cannot guarantee a fixed end-to-end delay on arbitrary hardware.
