@@ -25,3 +25,12 @@ Başlangıç main: d9f586de730aad1946d2faa6a382ea05708c2c04. Dal: codex/discord-
 - Önce mevcut motorun bölme ve kaynak planlaması iyileştirilir. WhisperLiveKit/SimulStreaming araştırma kaynağıdır; yeni runtime motoru karşılaştırmasız kurulup varsayılan yapılmaz.
 - Azami4 sn, araştırmada önerilen3–5sn aralığındaki başlangıç seçimidir; gerçek konuşmada kalite/gecikme ayrıca ölçülür.
 - Bağımsız görevlerde üretim dosyalarını tek implementer sırayla sahiplenir; root ölçüm/belge/CI koordinasyonunu yapar.
+
+## İlerleme ve kanıt
+
+- İlk kod 7f897991e51ba09fd2a5b52a1bbe45a438b6e236; ayrı davranış/ölçüm belgesi c0f812d.
+- Gerçek üretim yakalama yönteminin sentetik ses replay'i: ilk enqueue Discord4,02sn/normal15,0sn; parçalar birleştirildiğinde bütün örnekler aynı sırada, kayıp/tekrar yok. Gerçek tüketici metodu kuyruk bekleme/RTF ve clear/session stale guard'larıyla sınandı. İlgili48test+13alt senaryo geçti.
+- Gerçek yerel CUDA deneyi ve bağımsız yeniden çalıştırılabilir ASR CLI doğrulandı; metin/doğruluk veya Discord uçtan uca başarısı iddia edilmez.
+- 27 plain Node dosyası (alt süreç isteyen biri izinli tekrar), Windows Electron ve ayrı port gerçek HTTP geçti. i18n651aday/0LEAK; inline3blok,6BAT,pyflakes,scan temiz.
+- Standartlar incelemesi2P2; şartname incelemesi aynı2+aktif capture modunun yerel seçiciden gösterilmesi P2'sini buldu. Tek düzeltme dalgası: epoch/revision snapshot sıralaması, bounded recovery ve aktif backend durumunu gösterme. Son sonuç tarihli devir notundadır.
+- Konuşmacı için eski güvenli klip yolu korundu. Geçmiş8sn bağlamı, mevcut identify_speaker profil mutasyonu pencere kırpmasından önce olduğundan bu çalışmada eklenmedi; önceki kişiyi yeni metne taşıma riski alınmadı. Kısa/belirsiz sesler bilinmeyen kalabilir.

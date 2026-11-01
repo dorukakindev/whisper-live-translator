@@ -87,6 +87,7 @@ For prerequisites, manual installation, native-library checks, and updating, fol
 | Tool | What it adds |
 | :--- | :--- |
 | **Live preview** | Partial transcription before an utterance is finalized. |
+| **Discord conversation mode** | A system-audio profile with shorter speech buffers and visible queue/processing pressure. [Behavior and measured limits](docs/DISCORD-MODE.md). |
 | **Reply suggestions** | Target-language replies with Turkish meaning and readable pronunciation; Anthropic and OpenAI are supported. |
 | **Your own reply** | Type or use push-to-talk to compose something yourself. |
 | **Quick phrases & saved replies** | Reuse common phrases without generating a new AI answer each time. |
