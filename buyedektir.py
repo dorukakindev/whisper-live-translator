@@ -2869,7 +2869,7 @@ def _initial_prompt_echo_set():
     bu set o durumu yakalamak icindir. lru_cache: 19 dilin tumu icin bir kez
     hesaplanir, sonraki her transkripsiyon aninda yeniden hesaplanmaz."""
     strip_re = re.compile(r'[\s\.,!?;:\-\'"()\[\]{}…•·]')
-    echoes = set()
+    echoes = {strip_re.sub('', "Bu Türkçe yazıya dökün.").lower()}
     for prompt_text in WhisperWebTranscriber._LANG_INITIAL_PROMPTS.values():
         norm_full = strip_re.sub('', prompt_text).lower()
         if norm_full:
@@ -3226,9 +3226,7 @@ class WhisperWebTranscriber:
         # Model klasörünü oluştur
         os.makedirs(self.models_dir, exist_ok=True)
     
-    # Dil kilitleme prompt'lari: Whisper'a o dilin KENDI dilinde dogal bir on-metin
-    # vermek hem dili kilitler hem transkripsiyon dogrulugunu artirir. Ingilizce
-    # "X conversation." kalibindan cok daha etkilidir.
+    # Eski dil talimatlari, model yankilarini tanimak icin saklanir.
     _LANG_INITIAL_PROMPTS = {
         'tr': "Bu Türkçe bir konuşmadır. Lütfen sadece Türkçe yazıya dökün.",
         'en': "This is an English conversation. Please transcribe in English only.",
@@ -3365,30 +3363,17 @@ class WhisperWebTranscriber:
         # Reset/final commit ile deque okunmasi yarismasin. Kopyayi alip kilidi
         # hemen birak; Whisper transkripsiyonu boyunca kilit tutulmaz.
         with self._lifecycle_lock:
-            whisper_language = self.whisper_language
             recent_context = list(self.context_buffer)[-5:]
 
-        base = None
-        if whisper_language and whisper_language != 'auto':
-            base = self._LANG_INITIAL_PROMPTS.get(whisper_language)
-
-        # Whisper initial_prompt'a yalniz kaynak terimleri ekle. 400 karakter
-        # siniri, buyuk sozluklerin her kismi/final cozumu agirlastirmasini onler.
+        # Dil secimi transcribe(language=...) ile yapilir. initial_prompt
+        # modelin metin baglamidir; buraya konan talimatlar ciktiya sizabilir.
         glossary_sources = [
             entry['source'] for entry in self.get_glossary_snapshot()
             if entry.get('source')
         ][:30]
         glossary_hint = ', '.join(glossary_sources)[:400]
-        if glossary_hint:
-            # Dil promptuna Turkce bir etiket sokma; hedef Japonca/Arapca vb. iken
-            # "Ozel terimler" ifadesi dil kilidini zayiflatabilir. Terim listesi
-            # tek basina Whisper icin yeterli bir yazim ipucudur.
-            prompt_head = f"{base + ' ' if base else ''}{glossary_hint}"
-        else:
-            prompt_head = base
-
         if not recent_context:
-            return prompt_head  # dil secilmemisse/sozluk yoksa None: serbest algila
+            return glossary_hint or None
 
         context_text = " ".join(recent_context)
 
@@ -3401,28 +3386,16 @@ class WhisperWebTranscriber:
                 tail = tail.split(' ', 1)[1]
             context_text = tail
 
-        # Onceki baglam zaten o dilde yazildigi icin en guclu dil kilidi metnin
-        # kendisidir; dil prompt'u basa eklenir.
-        if prompt_head:
-            return f"{prompt_head} {context_text}"
-        return context_text
+        return f"{glossary_hint} {context_text}" if glossary_hint else context_text
 
     def get_partial_prompt(self):
-        """Canli onizleme icin kisa dil/terim ipucu.
-
-        Finaldeki 200 karakterlik konusma baglamini her 1-4 saniyede yeniden
-        decoder'a vermek gereksiz CPU/GPU isi olusturur. Partial yalniz dil kilidi
-        ve en fazla 12 ozel terimi alir; tam baglam final yolda korunur.
-        """
-        base = None
-        if self.whisper_language and self.whisper_language != 'auto':
-            base = self._LANG_INITIAL_PROMPTS.get(self.whisper_language)
+        """Canli onizlemede yalniz kisa bir terim ipucu kullan."""
         terms = [
             entry['source'] for entry in self.get_glossary_snapshot()
             if entry.get('source')
         ][:12]
         term_hint = ', '.join(terms)[:180]
-        return ' '.join(part for part in (base, term_hint) if part) or None
+        return term_hint or None
 
     def _adapt_partial_budget(self, elapsed_ms):
         """Partial maliyetine gore pencereyi ve tekrar araligini ayarla."""
@@ -3538,12 +3511,16 @@ class WhisperWebTranscriber:
         if not cleaned or cleaned in noise_keywords:
             return True
 
-        # Whisper initial_prompt yankisi: sessizlik/gurultude get_context_prompt'un
-        # verdigi dil-kilit on-metnini (19 dilde) AYNEN geri basabilir. Kisa/orta
-        # uzunlukta (gercek konusma bu kadar spesifik bir cumleyi rastlantiyla
-        # uretmez) tam veya cumle-parcasi eslesirse halusinasyon sayilir.
-        if len(text) <= 120 and cleaned in _initial_prompt_echo_set():
+        # Eski dil talimatinin tam metni ve gozlenen kisaltilmis yankisi.
+        if cleaned in _initial_prompt_echo_set():
             return True
+
+        # Noktalama fark etse de tum cikti kisa bir ifadenin dongusu olabilir.
+        # Iki-uc dogal tekrar ve tekrar iceren daha uzun cumleleri koru.
+        words = re.findall(r'[^\W_]+', text.lower())
+        for size in range(2, min(8, len(words) // 4) + 1):
+            if len(words) % size == 0 and words == words[:size] * (len(words) // size):
+                return True
 
         # Ham metin bazında tam eşleşme kontrolü
         raw_trimmed = text.strip().lower().strip('.,!-()[]{}')
@@ -4950,33 +4927,43 @@ class WhisperWebTranscriber:
                 self._final_model_pending.set()
                 try:
                     with self._model_lock:
-                        if (session_id != self._session_id
-                                or result_generation != self._result_generation
-                                or not self.is_running):
-                            continue
-                        segments, info = self.current_model.transcribe(
-                            audio_float,
-                            beam_size=1,  # Speed optimization (was 5)
-                            best_of=1,    # Speed optimization (was 5)
-                            patience=1.0,
-                            length_penalty=1.0,
-                            temperature=0.0, # Greedy decoding is faster
-                            compression_ratio_threshold=2.4,
-                            log_prob_threshold=-1.0,
-                            no_speech_threshold=0.85,
-                            condition_on_previous_text=False,
-                            initial_prompt=context_prompt,  # Context prompt kullan
-                            language=whisper_lang,
-                            vad_filter=True,
-                            word_timestamps=bool(self.diarizer.enabled and self.capture_mode != 'mic'),
-                            vad_parameters=dict(
-                                min_silence_duration_ms=500,
-                                speech_pad_ms=400
+                        # Sahte ciktiyi ayni sesle bir kez, baglamsiz coz.
+                        # Onizleme daha kisa/farkli bir ses penceresine ait olabilir.
+                        prompts = (context_prompt, None) if context_prompt else (None,)
+                        full_text = ""
+                        hallucinated = False
+                        for prompt in prompts:
+                            if (session_id != self._session_id
+                                    or result_generation != self._result_generation
+                                    or not self.is_running):
+                                break
+                            segments, info = self.current_model.transcribe(
+                                audio_float,
+                                beam_size=1,  # Speed optimization (was 5)
+                                best_of=1,    # Speed optimization (was 5)
+                                patience=1.0,
+                                length_penalty=1.0,
+                                temperature=0.0, # Greedy decoding is faster
+                                compression_ratio_threshold=2.4,
+                                log_prob_threshold=-1.0,
+                                no_speech_threshold=0.85,
+                                condition_on_previous_text=False,
+                                initial_prompt=prompt,
+                                language=whisper_lang,
+                                vad_filter=True,
+                                word_timestamps=bool(self.diarizer.enabled and self.capture_mode != 'mic'),
+                                vad_parameters=dict(
+                                    min_silence_duration_ms=500,
+                                    speech_pad_ms=400
+                                )
                             )
-                        )
-                        # segments bir generator; kilit icinde listeye al ki model erisimi
-                        # (asil cozumleme) kilit altinda tamamlansin.
-                        segments = list(segments)
+                            # segments bir generator; kilit icinde listeye al ki model erisimi
+                            # (asil cozumleme) kilit altinda tamamlansin.
+                            segments = list(segments)
+                            full_text = _join_transcription_segments(segments)
+                            hallucinated = bool(full_text and self._is_likely_hallucination(full_text))
+                            if not hallucinated:
+                                break
                 finally:
                     self._final_model_pending.clear()
                     if session_id == self._session_id:
@@ -5001,8 +4988,6 @@ class WhisperWebTranscriber:
                             processing_ms=round(max(0.0, time.monotonic() - enqueued_at) * 1000.0, 1),
                         )
                 
-                full_text = _join_transcription_segments(segments)
-
                 # Tani: bir segment islendi; whisper bos mu dondu, dolu mu?
                 dur = len(audio_data) / float(self.RATE)
                 realtime_factor = (asr_elapsed_ms / 1000.0) / max(dur, 0.001)
@@ -5017,7 +5002,7 @@ class WhisperWebTranscriber:
                 )
 
                 # Halusinasyon filtresi: sahte/anlamsiz transkriptleri at
-                if full_text and self._is_likely_hallucination(full_text):
+                if hallucinated:
                     logger.info(f"Halusinasyon filtrelendi ({len(full_text)} karakter)")
                     full_text = ""
 

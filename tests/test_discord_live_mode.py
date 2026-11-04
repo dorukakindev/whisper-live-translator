@@ -267,12 +267,9 @@ class DiscordConsumerTests(unittest.TestCase):
         audio = np.arange(32000, dtype=np.int16)
         t._enqueue_audio_unlocked(audio)
         t._audio_enqueued_at[id(audio)] -= .25
-        def finish_empty(segments):
-            t.is_running = False
-            return ''
         clock = types.SimpleNamespace(monotonic=time.monotonic, perf_counter=time.perf_counter,
                                       sleep=lambda seconds: setattr(t, 'is_running', False))
-        with patch.dict(NS, dict(_join_transcription_segments=finish_empty, time=clock,
+        with patch.dict(NS, dict(_join_transcription_segments=lambda segments: '', time=clock,
                                  _record_health_error=lambda code: self.fail(code))):
             t._transcribe_audio(1)
         self.assertEqual(len(calls), 1)
