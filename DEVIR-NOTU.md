@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-01 23:10 — Sesli dinleme ve okuma modu güvenilirliği (PR #82)](docs/devir/2026-11-01-2310.md)
+Güncel devir notu: [2026-11-04 06:55 — Kesin transkriptte Whisper talimat yankısı (PR #83)](docs/devir/2026-11-04-0655.md)
+
+Önceki devir notu: [2026-11-01 23:10 — Sesli dinleme ve okuma modu güvenilirliği (PR #82)](docs/devir/2026-11-01-2310.md)
 
 Önceki devir notu: [2026-11-01 23:02 — Gerçek sınırlı çeviri kuyruğu (PR #81)](docs/devir/2026-11-01-2302.md)
 
