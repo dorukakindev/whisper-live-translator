@@ -112,6 +112,8 @@ def test_hallucination():
         # initial_prompt yankisi (B6): tam metin ve tek cumle parcasi
         'Bu Türkçe bir konuşmadır. Lütfen sadece Türkçe yazıya dökün.',
         'Lütfen sadece Türkçe yazıya dökün.',
+        'Bu Türkçe yazıya dökün. ' * 14,
+        'Beni duyuyor musun? Beni duyuyor musun. Beni duyuyor musun! Beni duyuyor musun?',
         'これは日本語の会話です。日本語のみで文字起こしをしてください。',
         # CJK tekrar dongusu (B7): boslukyok, 4+ ardisik tekrar, len(cleaned)>=12 esigini gecmeli
         'ありがとうありがとうありがとうありがとう',
@@ -122,6 +124,8 @@ def test_hallucination():
     negatives = [
         'こんにちは、今日は天気がいいですね。仕事は順調ですか？',
         'Merhaba, bugün nasılsın? İşler yolunda mı?',
+        'Beni duyuyor musun? Beni duyuyor musun?',
+        'Beni duyuyor musun? Beni duyuyor musun? Şimdi daha iyi olmalı.',
         'ありがとうございます、とても助かりました',
         'Gracias por la ayuda de ayer, fue muy útil para mi trabajo',
         'Привет, как у тебя дела сегодня? Что нового на работе?',

@@ -52,7 +52,7 @@ class ProfileOwnershipTests(unittest.TestCase):
 class ConsumerOwnershipTests(unittest.TestCase):
     setUp = live.DiscordLiveTests.setUp
 
-    def consume(self, disk_boundary=None, replay=False):
+    def consume(self, disk_boundary=None, replay=False, retry_outputs=None, invalidate=False):
         t = self.t
         t._session_id = 1; t._result_generation = 1; t.is_running = True
         t.whisper_language = 'en'; t._model_lock = threading.Lock()
@@ -76,9 +76,18 @@ class ConsumerOwnershipTests(unittest.TestCase):
         t._finish_diarization = lambda *a, **k: t._diarize_slot.release()
         t._diarize_busy_skips = 0
         t._test_model_calls = []
+        t._test_model_options = []
+        if retry_outputs is not None:
+            outputs = iter(retry_outputs)
+            t.get_context_prompt = lambda: 'Synthetic context'
+            t._is_likely_hallucination = lambda text: text == 'Echo'
         def transcribe(audio, **kwargs):
             t._test_model_calls.append(audio.copy())
-            return [types.SimpleNamespace(text='Synthetic', words=[])], types.SimpleNamespace(language='en')
+            t._test_model_options.append(kwargs)
+            text = next(outputs) if retry_outputs is not None else 'Synthetic'
+            if invalidate:
+                t._result_generation += 1
+            return [types.SimpleNamespace(text=text, words=[])], types.SimpleNamespace(language='en')
         t.current_model = types.SimpleNamespace(transcribe=transcribe)
         audio = np.zeros(32000, dtype=np.int16)
         t._enqueue_audio_unlocked(audio)
@@ -96,11 +105,31 @@ class ConsumerOwnershipTests(unittest.TestCase):
             if disk_boundary == 'stop': t.is_running = False
         clock = types.SimpleNamespace(monotonic=time.monotonic, perf_counter=time.perf_counter,
             sleep=lambda seconds: setattr(t, 'is_running', False))
-        with patch.dict(NS, datetime=datetime, _join_transcription_segments=lambda segs: 'Synthetic',
+        with patch.dict(NS, datetime=datetime, _join_transcription_segments=lambda segs: segs[0].text,
             _append_transcript_state=Mock(), _append_transcript=disk, time=clock,
             _record_health_error=lambda code: self.fail(code)):
             t._transcribe_audio(1)
         return captured
+
+    def test_prompt_echo_retries_same_audio_without_context(self):
+        self.consume(retry_outputs=['Echo', 'Recovered'])
+        first, retry = self.t._test_model_options
+        self.assertEqual(first['initial_prompt'], 'Synthetic context')
+        self.assertEqual(retry, dict(first, initial_prompt=None))
+        np.testing.assert_array_equal(*self.t._test_model_calls)
+        self.assertEqual([record['text'] for record in self.t.transcriptions], ['Recovered'])
+        self.assertEqual(list(self.t.context_buffer), ['Recovered'])
+
+    def test_persistent_echo_is_never_committed(self):
+        self.consume(retry_outputs=['Echo', 'Echo'])
+        self.assertEqual(len(self.t._test_model_calls), 2)
+        self.assertFalse(self.t.transcriptions)
+        self.assertFalse(self.t.context_buffer)
+
+    def test_clear_during_decode_skips_retry(self):
+        self.consume(retry_outputs=['Echo'], invalidate=True)
+        self.assertEqual(len(self.t._test_model_calls), 1)
+        self.assertFalse(self.t.transcriptions)
 
     def test_queue_and_asr_delay_do_not_shift_source_timestamp(self):
         self.consume()
