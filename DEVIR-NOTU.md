@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-04 06:55 — Kesin transkriptte Whisper talimat yankısı (PR #83)](docs/devir/2026-11-04-0655.md)
+Güncel devir ve birleşik rapor: [2026-11-18 01:27 — Claude için 9 hata, düzeltme planı ve 9 geliştirme önerisi; kod değişmedi](docs/devir/2026-11-18-0127.md)
+
+Önceki devir notu: [2026-11-04 06:55 — Kesin transkriptte Whisper talimat yankısı (PR #83)](docs/devir/2026-11-04-0655.md)
 
 Önceki devir notu: [2026-11-01 23:10 — Sesli dinleme ve okuma modu güvenilirliği (PR #82)](docs/devir/2026-11-01-2310.md)
 
