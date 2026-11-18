@@ -458,6 +458,27 @@ def _append_state_line_locked(line, durable=False):
             f.flush()
             os.fsync(f.fileno())
 
+def _conversation_turn_for_record(rec):
+    """Kayittan AI baglam turu: canli yol ve geri yukleme AYNI eslemeyi kullanir.
+
+    Karsi tarafin turu her zaman ozgun metindir (ceviri degil); 'mic' yakalama
+    modu kullanicinin kendi konusmasidir. Alt-PTT ('ptt') taslagi soylenmis
+    sayilmaz, bu yuzden tur uretmez; yalniz 'Söyledim' onayi ekler.
+    """
+    source = rec.get('source')
+    if source == 'ptt':
+        return None
+    text = str(rec.get('text') or '').strip()
+    if not text:
+        return None
+    return {
+        'transcript_id': rec.get('id'),
+        'role': 'me' if source == 'mic' else 'other',
+        'text': text,
+        'turkish': None,
+    }
+
+
 def _load_transcript_state():
     """transcriptions.state.jsonl'den transkript listesini geri kur.
     Bozuk satirlar atlanir; ayni id icin en son yazim gecerlidir; en son
@@ -3087,12 +3108,18 @@ class WhisperWebTranscriber:
         # context_buffer'dan KASITLI OLARAK AYRI): context_buffer'a Turkce
         # metin (benim soylediklerim) karisirsa Whisper'in KARSI TARAFIN
         # dilini kilitleme amacini bozardi. Bu buffer'a: (1) ana pipeline'da
-        # capture_mode'a gore 'other'/'me' rolu, (2) Alt-PTT (process_mic_audio)
-        # sonuclari HER ZAMAN 'me' rolu, (3) kullanicinin sesli okudugunu
-        # onayladigi AI-onerisi cevaplar ('/api/mark_said') 'me' rolu ile
-        # eklenir. Eskiden AI hicbir zaman kullanicinin ne soyledigini/hangi
-        # cevabi sectigini bilmiyordu; ayni oneriler tekrar tekrar cikiyordu.
+        # capture_mode'a gore 'other'/'me' rolu, (2) kullanicinin sesli
+        # okudugunu onayladigi cevaplar ('/api/mark_said') 'me' rolu ile
+        # eklenir. Alt-PTT taslagi (process_mic_audio) kendiliginden EKLENMEZ:
+        # yabanci dildeki ceviri henuz karsi tarafa soylenmemistir; kullanici
+        # 'Söyledim' ile onaylayinca mark_said uzerinden girer.
         self.conversation_turns = deque(maxlen=20)
+        # Konusma nesli yalniz Temizle'de artar (Durdur'da DEGIL): gecikmis bir
+        # 'Söyledim' onayi temizlenmis konusmaya eski sozu geri ekleyemesin.
+        self._conversation_generation = 0
+        # Ayni onay kimligi (cift tiklama/ag tekrari) tek tur ekler; kimlikler
+        # konusma nesliyle birlikte sifirlanir.
+        self._said_confirmations = OrderedDict()
 
         # Backend crash/yeniden baslatma: bellek-ici liste sifirlanir ama
         # dayanikli kopya transcriptions.state.jsonl'de durur. Son kayitlari
@@ -3112,14 +3139,8 @@ class WhisperWebTranscriber:
                 (rec.get('id') or 0) for rec in restored_records)
             self.stats['total_transcriptions'] = len(restored_records)
             for rec in restored_records:
-                role = 'me' if rec.get('source') in ('mic', 'ptt') else 'other'
-                turn = {
-                    'transcript_id': rec.get('id'), 'role': role,
-                    'text': rec.get('translation') or rec.get('text') or '',
-                    'turkish': rec.get('text') if (
-                        rec.get('source') == 'ptt' and rec.get('translation')) else None,
-                }
-                if turn['text']:
+                turn = _conversation_turn_for_record(rec)
+                if turn:
                     self.conversation_turns.append(turn)
             self.context_buffer.extend(
                 rec['text'] for rec in restored_records[-10:]
@@ -5148,12 +5169,11 @@ class WhisperWebTranscriber:
 
                     # AI cevap-baglami hafizasi: capture_mode='system' ise KARSI
                     # TARAF konustu, 'mic' ise BEN dikte ettim.
-                    self.conversation_turns.append({
-                        'transcript_id': self._next_transcription_id + 1,
-                        'role': 'me' if self.capture_mode == 'mic' else 'other',
-                        'text': full_text,
-                        'turkish': None,
-                    })
+                    live_turn = _conversation_turn_for_record({
+                        'id': self._next_transcription_id + 1,
+                        'source': self.capture_mode, 'text': full_text})
+                    if live_turn:
+                        self.conversation_turns.append(live_turn)
 
                     # İstatistikleri güncelle
                     self.stats['total_transcriptions'] += 1
@@ -6350,8 +6370,11 @@ def process_mic_audio(
                 full_text, force=True, request_snapshot=translation_request
             )
 
-        if not translation:
-            translation = "[Çeviri başarısız]"
+        # Hata isareti ceviri icerigi olarak SAKLANMAZ: ASR basarisi, ceviri ve
+        # okunus durumu ayri alanlarla tasinir (istemci yanlis 'cevrildi'
+        # mesaji gostermesin, ozgun metin yeniden denemeye acik kalsin).
+        translation = str(translation or '').strip()
+        translation_status = 'done' if translation else 'failed'
 
         # Fallback yollarinda (OpenAI JSON parse hatasi / devre disi / basarisiz)
         # 'translation' DeepL/OpenAI ceviriden geliyor ama 'romanized' hep bos
@@ -6360,8 +6383,14 @@ def process_mic_audio(
         # fonetik sadelestirme, ru/el/ka'da GERCEK Kiril/Yunan/Gurcu harf haritasi
         # icerir; ja/zh/ko/ar'da ise boyle bir harf haritasi YOK (kanji/kana,
         # hanzi, Hangul, Arap harfleri oldugu gibi kalir) — o dillerde bos birak.
-        if not romanized and translation and translation != "[Çeviri başarısız]" and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
+        if not romanized and translation and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
             romanized = _normalize_turkish_pronunciation(translation, target_lang)
+        if target_lang == 'tr':
+            romanization_status = 'not_needed'
+        elif not translation:
+            romanization_status = 'failed'
+        else:
+            romanization_status = 'done' if str(romanized or '').strip() else 'missing'
 
         # Stop/Reset, mikrofon çözümlemesi sürerken geldiyse bayat sonucu yeni
         # konuşmaya veya arayüze ekleme.
@@ -6377,6 +6406,8 @@ def process_mic_audio(
             'original': full_text,
             'translation': translation,
             'romanized': romanized,
+            'translation_status': translation_status,
+            'romanization_status': romanization_status,
             'target_lang': target_lang.upper(),
             'timestamp': datetime.now().strftime('%H:%M:%S'),
             'date': datetime.now().strftime('%Y-%m-%d')
@@ -6401,16 +6432,13 @@ def process_mic_audio(
             socketio.emit('ptt_mic_result', result)
 
             transcript_line = (
-                f"[{result['timestamp']}] [Ben - PTT] {full_text} -> {translation} "
+                f"[{result['timestamp']}] [Ben - PTT] {full_text} -> "
+                f"{translation or '(çeviri alınamadı)'} "
                 f"(Okunuş: {romanized})\n")
 
-            # AI cevap-baglami hafizasina 'me' turu olarak ekle: Alt-PTT ile
-            # karsi tarafa GERCEKTEN soylenen (translation) budur; full_text
-            # (Turkce orijinal) anlam netligi icin turkish alaninda tutulur.
-            if translation and translation != "[Çeviri başarısız]":
-                transcriber.conversation_turns.append({
-                    'role': 'me', 'text': translation, 'turkish': full_text,
-                })
+            # Alt-PTT sonucu yalniz bir TASLAKTIR: kullanici yabanci dildeki
+            # ceviriyi henuz karsi tarafa soylemedi. Konusma hafizasina ancak
+            # 'Söyledim' onayi (/api/mark_said) ile girer.
 
         # Dosya yazimi yasam-dongusu kilidinin disinda: yavas disk yazimi
         # stop/reset/baslat gecislerini bloklamasin.
@@ -6489,6 +6517,8 @@ def get_status():
         # dusturuyordu — index.html resyncAfterReconnect bu alana bakar).
         'session_id': state['session_id'],
         'instance_id': INSTANCE_ID,
+        # 'Söyledim' onayi bu nesle baglanir (bkz. mark_said).
+        'conversation_generation': transcriber._conversation_generation,
     })
 
 
@@ -6776,11 +6806,14 @@ def clear_transcriptions():
         transcriber.stats['total_transcriptions'] = 0
         transcriber.context_buffer.clear()  # Context buffer'ı da temizle
         transcriber.conversation_turns.clear()  # AI cevap-baglami hafizasi da sifirlanir
+        transcriber._conversation_generation += 1
+        transcriber._said_confirmations.clear()
         # cleared_through: su ana kadar atanmis en yuksek id. Bu esik sayesinde
         # clear oncesi baslamis bir mic/PTT veya kuyrukta bekleyen kaydin sonucu
         # gec ulasip listeyi yeniden dolduramaz (id esigi frontend tutar).
         socketio.emit('transcriptions_cleared', {
             'instance_id': INSTANCE_ID,
+            'conversation_generation': transcriber._conversation_generation,
             'cleared_through': transcriber._next_transcription_id})
         # Audio kuyruğunu ve yan zaman damgalarini birlikte temizle.
         transcriber._drain_audio_queue()
@@ -6802,13 +6835,41 @@ def mark_said():
     gelecek AI cevap onerileri ayni seyi tekrar onermesin / konusma
     akisinin neresinde oldugunu bilsin."""
     data = request.json or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Geçersiz istek'}), 400
     text = str(data.get('text', '') or '').strip()
     turkish = str(data.get('turkish', '') or '').strip()
     if not text:
         return jsonify({'success': False, 'error': 'Metin gerekli'})
     if len(text) > 4000 or len(turkish) > 4000:
         return jsonify({'success': False, 'error': 'Metin çok uzun'}), 400
+    confirmation_id = data.get('confirmation_id')
+    if confirmation_id is not None and (
+            not isinstance(confirmation_id, str)
+            or not 1 <= len(confirmation_id) <= 100):
+        return jsonify({'success': False, 'error': 'confirmation_id geçersiz'}), 400
+    instance_id = data.get('instance_id')
+    generation = data.get('conversation_generation')
+    if generation is not None and type(generation) is not int:
+        return jsonify({'success': False, 'error': 'conversation_generation tam sayı olmalı'}), 400
+    stale_error = ('Bu onay temizlenmiş veya yeniden başlatılmış bir konuşmaya ait; '
+                   'kaydedilmedi.')
     with transcriber._lifecycle_lock:
+        # Sahiplik kilit altinda: clear ile yarisan gecikmis onay eski sozu
+        # yeni konusmaya ekleyemez; baska backend instance'inin onayi da.
+        if instance_id is not None and instance_id != INSTANCE_ID:
+            return jsonify({'success': False, 'stale': True, 'error': stale_error}), 409
+        if (generation is not None
+                and generation != transcriber._conversation_generation):
+            return jsonify({'success': False, 'stale': True, 'error': stale_error}), 409
+        if confirmation_id is not None:
+            if confirmation_id in transcriber._said_confirmations:
+                # Tekrar (cift tiklama / kaybolan yanit sonrasi yeniden deneme):
+                # ikinci tur eklemeden ayni basariyi don.
+                return jsonify({'success': True, 'duplicate': True})
+            transcriber._said_confirmations[confirmation_id] = True
+            while len(transcriber._said_confirmations) > 200:
+                transcriber._said_confirmations.popitem(last=False)
         transcriber.conversation_turns.append({
             'role': 'me', 'text': text, 'turkish': turkish or None,
         })
@@ -6931,16 +6992,16 @@ def generate_ai_response():
         logger.warning(f"generate_ai_response: text {len(text)} karakter, 4000'e kirpildi")
         text = text[:4000]
 
-    # Gürültü/halüsinasyon ve anlamsız metinleri tüm modlar için engelle
-    # (Turkce 'Altyazı M.K.' gibi kaliplar dahil; tek merkezi filtre kullanilir)
-    if transcriber._is_likely_hallucination(text):
+    # Akustik halusinasyon filtresi yalniz ses kaynakli cevap isteginde
+    # uygulanir. translate/translate_dual kullanicinin ACIK metin talebidir
+    # (yazilan 'Thank you.' veya 'Music' sesten gelmez); orada filtre gecerli
+    # metni sessizlik sanip saglayiciya hic gondermiyordu. Engellenen istek
+    # bos ceviriyle basari gibi de donmez.
+    if mode == 'answer' and transcriber._is_likely_hallucination(text):
         return jsonify({
-            'success': True,
-            'translation': '',
-            'romanized': '',
-            'turkish': '[Gürültü/Sessizlik algılandı]',
-            'options': [],
-            'detected_lang': ''
+            'success': False,
+            'filtered': True,
+            'error': 'Bu metin gürültü/sessizlik olarak algılandı; cevap üretilmedi.',
         })
 
     ai_slot, busy_response = _begin_ai_request(

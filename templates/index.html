@@ -2706,6 +2706,8 @@
         let _hydrationInFlight = null;
         let _hydrationGeneration = 0;
         let _backendInstanceId = null;
+        // 'Söyledim' onayi backend'in konusma nesline baglanir (yalniz Temizle'de artar).
+        let _conversationGeneration = null;
         let _configSyncedInstanceId = null;
         let _pageInitialized = false;
         const MAX_DOM_ITEMS = 100;  // DOM'da maksimum item sayısı (performance için)
@@ -2745,6 +2747,9 @@
                 const initialStatus = await fetch('/api/status').then(r => r.json());
                 initialInstanceId = initialStatus.instance_id || null;
                 if (!_backendInstanceId) _backendInstanceId = initialInstanceId;
+                if (Number.isInteger(initialStatus.conversation_generation)) {
+                    _conversationGeneration = initialStatus.conversation_generation;
+                }
                 renderAiKeyStatus(initialStatus.ai_key_status);
                 translationKeyAvailability = initialStatus.translation_key_available || {};
                 updateSetupChecklist(initialStatus);
@@ -3923,6 +3928,9 @@
                         && data.instance_id !== _backendInstanceId) return;
                 invalidateTranscriptSearch();
                 _clearedThroughId = Math.max(_clearedThroughId, Number(data.cleared_through) || 0);
+                if (Number.isInteger(data.conversation_generation)) {
+                    _conversationGeneration = data.conversation_generation;
+                }
                 const list = document.getElementById('transcriptionList');
                 if (list) {
                     const removedIds = new Set();
@@ -4034,6 +4042,9 @@
                 previousInstanceId && st.instance_id && previousInstanceId !== st.instance_id
             );
             _backendInstanceId = st.instance_id || _backendInstanceId;
+            if (Number.isInteger(st.conversation_generation)) {
+                _conversationGeneration = st.conversation_generation;
+            }
             renderAiKeyStatus(st.ai_key_status);
             translationKeyAvailability = st.translation_key_available || {};
             updateSetupChecklist(st);
@@ -6265,26 +6276,57 @@
         function markAsSaid(reply, meaning, btnEl) {
             const text = String(reply || '').trim();
             if (!text) return;
+            // Tiklama aninda kilitle: yavas agda cift tiklama ikinci tur
+            // eklemesin. Onay kimligi dugmede saklanir; hata sonrasi yeniden
+            // deneme ayni kimligi gonderir (sunucu idempotent).
+            if (btnEl) {
+                if (btnEl.dataset.saidState === 'pending' || btnEl.dataset.saidState === 'done') return;
+                if (!btnEl.dataset.confirmationId) {
+                    btnEl.dataset.confirmationId = (window.crypto && crypto.randomUUID)
+                        ? crypto.randomUUID()
+                        : 'said-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+                }
+                btnEl.dataset.saidState = 'pending';
+                btnEl.disabled = true;
+            }
+            const body = { text, turkish: meaning || '' };
+            if (btnEl) body.confirmation_id = btnEl.dataset.confirmationId;
+            if (_backendInstanceId) body.instance_id = _backendInstanceId;
+            if (Number.isInteger(_conversationGeneration)) body.conversation_generation = _conversationGeneration;
+            const reopen = () => {
+                if (!btnEl) return;
+                btnEl.dataset.saidState = '';
+                btnEl.disabled = false;
+            };
             fetch('/api/mark_said', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text, turkish: meaning || '' })
+                body: JSON.stringify(body)
             })
                 .then(r => r.json())
                 .then(data => {
                     if (data.success) {
                         showAlert('✓ Kaydedildi — AI artık bunu söylediğini biliyor', 'success');
                         if (btnEl) {
+                            btnEl.dataset.saidState = 'done';
                             btnEl.textContent = '✓';
                             btnEl.disabled = true;
                         }
                     } else {
                         showAlert(data.error || '❌ Kaydedilemedi', 'error');
+                        // Bayat (temizlenmis konusma) onayi tekrar denenemez.
+                        if (data.stale && btnEl) {
+                            btnEl.dataset.saidState = 'done';
+                            btnEl.disabled = true;
+                        } else {
+                            reopen();
+                        }
                     }
                 })
                 .catch(err => {
                     console.error('mark_said hatası:', err);
                     showAlert('❌ Bağlantı hatası', 'error');
+                    reopen();
                 });
         }
         function renderFavorites() {

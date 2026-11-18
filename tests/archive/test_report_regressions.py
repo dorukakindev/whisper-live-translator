@@ -204,7 +204,8 @@ class ReportRegressions(unittest.TestCase):
             records = self.client().get('/api/transcriptions').get_json()['transcriptions']
             self.assertEqual([record['id'] for record in records], [901, 902])
             self.assertTrue(all(record['source'] == 'ptt' and record['text'] == 'Merhaba' for record in records))
-            self.assertEqual(len(transcriber.conversation_turns), 2)
+            # B02: Alt-PTT taslagi 'Söyledim' onayi olmadan soylenmis tur sayilmaz.
+            self.assertEqual(len(transcriber.conversation_turns), 0)
 
     def test_rename_updates_export_and_event(self):
         records = b.deque([{'id': 1, 'speaker_id': '0', 'speaker_name': 'Eski'}])
