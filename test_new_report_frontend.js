@@ -87,6 +87,6 @@ const overlayCtx = vm.createContext({window: win, document: {readyState: 'comple
     fetch: (url, options) => {assert.strictEqual(JSON.parse(options.body).target_lang, 'auto'); sent = true; return Promise.resolve({json: async () => ({success: true, options: []})});}});
 vm.runInContext(fs.readFileSync('static/runtime-safety.js', 'utf8'), overlayCtx);
 overlayCtx.whisperStorage = win.whisperStorage;
-vm.runInContext(extract(overlay, '        function requestAnswer()', '        async function hydrateLatestTranscript()').replace('{{ app_token|tojson }}', '"synthetic"'), overlayCtx);
+vm.runInContext(extract(overlay, '        const RESPONSE_LENGTHS', '        async function hydrateLatestTranscript()').replace('{{ app_token|tojson }}', '"synthetic"'), overlayCtx);
 overlayCtx.requestAnswer(); assert(sent);
 console.log('13 maddelik rapor frontend testleri gecti');
