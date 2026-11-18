@@ -151,6 +151,10 @@ jobs:
             echo "== $f"
             xvfb-run -a ./node_modules/.bin/electron "$f"
           done
+          # Y6 cift-instance testi duz node ile kosar (kendi electron
+          # child'larini spawn eder); pencere acildigi icin xvfb gerekir.
+          # Backend python bulunamazsa canli bolum SKIP duser, statik bolum gecer.
+          xvfb-run -a node test_second_instance.js
 
   windows:
     # Asil kullanim ortami Windows (`D:\Whisper Local`): .bat dosyalari ve
