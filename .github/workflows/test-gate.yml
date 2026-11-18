@@ -114,6 +114,7 @@ jobs:
           for f in scripts/*.js static/*.js test_*.js; do node --check "$f"; done
           node scripts/check-inline-scripts.js
           node scripts/check-bat-files.js
+          node scripts/check-ipc-contract.js
 
       - name: i18n coverage audit
         # EN modda Turkce gorunecek metin kalmamali: statik literal/attr/govde
@@ -181,6 +182,8 @@ jobs:
           node scripts\check-inline-scripts.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts\check-bat-files.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts\check-ipc-contract.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: i18n coverage audit (Windows)
