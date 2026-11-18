@@ -4499,6 +4499,12 @@
                 const oldest = list.lastChild;
                 if (!oldest) break;
                 if (oldest.classList && oldest.classList.contains('empty-state')) break;
+                if (oldest.id === 'partialPreview' && typeof clearPartialPreview === 'function') {
+                    // Budanan onizlemenin 6sn'lik saklama timer'i da serbest kalir
+                    // (clearPartialPreview dugumu de kaldirir).
+                    clearPartialPreview();
+                    continue;
+                }
                 const removedId = oldest.dataset ? oldest.dataset.transcriptionId : null;
                 if (removedId != null) {
                     seenTranscriptionIds.delete(String(removedId));
@@ -7051,6 +7057,7 @@
             // dogrudan Python istisna metni); escapeHtml olmadan innerHTML'e ham
             // basmak XSS riski tasiyordu.
             const container = document.getElementById('alerts');
+            if (!container) return;  // alerts kutusu olmayan sayfada alert cagrisi patlamasin
             // Ayni mesaj+tur kisa aralikla sel yapiyorsa (orn. cihaz koptugunde
             // ardi ardina 'veri okunamadi' hatalari) yeni alert acma: var olani
             // tekrar sayaciyla guncelle ve yasam suresini uzat.
@@ -7081,6 +7088,9 @@
             // goruyordu. Artik eklenir; en fazla 3 alert bir arada tutulur.
             container.appendChild(alertDiv);
             while (container.children.length > 3) {
+                // Kapasite asiminda dusen alert'in zamanlayicisini da birak —
+                // aksi halde timer kopardigi dugumu 5sn boyunca tutar.
+                clearTimeout(container.firstChild._removeTimer);
                 container.firstChild.remove();
             }
 
