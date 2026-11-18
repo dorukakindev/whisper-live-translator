@@ -2,3 +2,4 @@
 # Urun icerigi / ornek veri — DOM'da cevirilmesi gereken UI metni degil.
 WHISPER TRANSKRIPSIYON + ÇEVİRİ KAYITLARI => indirilen TXT dosya basligi — disa aktarim icerigi, UI metni degil
 OpenAI | OpenAI | open ey ay | en&#10;渋谷 | Şibuya | şibuya | ja => sozluk editorunde gosterilen ornek veri satiri
+No audio recorded => backend mesaji zaten Ingilizce (PTT bos kayit); cevrilecek Turkce yok

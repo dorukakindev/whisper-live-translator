@@ -9,10 +9,18 @@ const {
     portListenCheckCommand,
     restrictWindowNavigation,
     restoreWindowBounds,
+    createStoreWithRecovery,
 } = require('./main_helpers');
 
 // Donanım hızlandırmayı kapat (GPU/CUDA çakışmalarını önlemek için)
 app.disableHardwareAcceleration();
+
+// Tek-instance kilidi modulun en basinda 'let' ile durur: uncaughtException
+// kilit satirina ulasilmadan once bile calisabilir; TDZ/ReferenceError'a
+// dusmemesi icin tanim erkenden yapilir. Yalniz kilidi tutan kopya port
+// temizligi/backend spawn yapabilir — ikinci kopyanin quit/crash yolu
+// birinci kopyanin backend'ine asla dokunmaz.
+let singleInstanceLockHeld = false;
 
 // Ana süreç çökme yakalayıcıları
 process.on('uncaughtException', (err) => {
@@ -28,14 +36,15 @@ process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled Rejection in Main Process at:', promise, 'reason:', reason);
 });
 
-let store;
-try {
-    const Store = require('electron-store');
-    store = new Store();
-} catch (e) {
-    console.warn('electron-store not available:', e.message);
-    store = null;
-}
+// Kalici ayarlar (pencere/overlay konumu): bozuk config.json'da (yarim
+// yazim/crash) Store kurucusu SyntaxError firlatir; dosyayi .corrupt olarak
+// koruyup bir kez yeniden dener, olmazsa null (cagirilar 'if (store)' ile
+// guard'li — uygulama kalici ayarsiz da calisir).
+let store = createStoreWithRecovery(
+    () => new (require('electron-store'))(),
+    () => path.join(app.getPath('userData'), 'config.json'),
+    (msg) => console.warn(msg),
+);
 
 let mainWindow;
 let overlayWindow;
@@ -131,6 +140,10 @@ if (String(PORT) !== String(configuredPort)) {
 }
 
 function killOrphanedPythonProcesses() {
+    // Porttaki python'i oldurmek yalniz kilidi tutan kopyanin yetkisi:
+    // ikinci instance quit/will-quit sirasinda bir uncaughtException yasarsa
+    // birinci instance'in calisan backend'ini oldurmemeli.
+    if (!singleInstanceLockHeld) return true;
     const { execSync } = require('child_process');
     let safeToStart = true;
     try {
@@ -876,8 +889,8 @@ function createTray() {
 
 // Tek instance: ayni anda yalnizca bir kopya calissin. Ikinci kez acilirsa
 // yeni kopya kapanir ve mevcut pencere one getirilir (port/pencere cakismasini onler).
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
+singleInstanceLockHeld = app.requestSingleInstanceLock();
+if (!singleInstanceLockHeld) {
     app.quit();
 } else {
     app.on('second-instance', () => {

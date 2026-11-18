@@ -122,6 +122,28 @@ def set_browser_security_headers(response):
     return response
 
 
+# kur.bat ilk kurulumda .env.example'i .env'e kopyalar. Ornek dosyadaki
+# 'your-openai-api-key-here' gibi yer tutucular gercek anahtar sanilip acilista
+# saglayiciya gonderiliyor, arayuzde 'anahtar var ama gecersiz' durumu uretiyordu.
+_ENV_PLACEHOLDER_RE = re.compile(
+    r'^(?:your[-_ ].*|.*[-_]here|changeme|change[-_]me|x{3,}|<[^>]*>|none|null)$',
+    re.IGNORECASE,
+)
+
+
+def _env_secret(name):
+    """Ortamdaki gizli degeri dondur; bos veya bilinen yer tutucuysa None."""
+    value = str(os.environ.get(name) or '').strip().strip('"').strip("'").strip()
+    if not value or _ENV_PLACEHOLDER_RE.match(value):
+        return None
+    return value
+
+
+def _env_placeholder_present(name):
+    """Deger tanimli ama yer tutucu oldugu icin yok sayildiysa True."""
+    return bool(str(os.environ.get(name) or '').strip()) and _env_secret(name) is None
+
+
 def _app_token_matches(supplied):
     """HTTP ve soket ayni sabit-zamanli, Unicode guvenli denetimi kullanir."""
     if not isinstance(supplied, str):
@@ -166,6 +188,36 @@ def authenticate_socket(auth=None):
         return False
 
 # Logging Setup
+class _SecretScrubFormatter(logging.Formatter):
+    """buyedektir.log makinede durur ve destek/paylasim icin kopyalanabilir;
+    hata mesajlarinin/traceback'lerin icine karismis secret-benzeri degerler
+    (API anahtarlari, bearer tokenlar, JWT, key=value parcaciklari) dosyaya
+    dusmemeli. Tum cikti (mesaj + exc_text) tek noktadan maskelenir; boylece
+    gelecekte eklenen log satirlari da otomatik korunur."""
+
+    _PATTERNS = [
+        # OpenAI/Anthropic (sk-..., sk-ant-...) ve benzeri prefix'li anahtarlar
+        (re.compile(r'\bsk-[A-Za-z0-9_\-]{8,}'), 'sk-***'),
+        # Hugging Face tokenlari
+        (re.compile(r'\bhf_[A-Za-z0-9]{8,}'), 'hf_***'),
+        # DeepL anahtarlari ':fx' ile biter
+        (re.compile(r'\b[0-9a-f]{8,}(?::[0-9a-f]{2,})?:fx\b', re.I), '***:fx'),
+        # JWT uc parcali imzali tokenlar
+        (re.compile(r'\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}'), '<jwt>'),
+        # Authorization: Bearer <token>
+        (re.compile(r'Bearer\s+[A-Za-z0-9._\-]{8,}', re.I), 'Bearer ***'),
+        # key=value / "key": "value" bicimindeki bilinen secret alanlari
+        (re.compile(r'((?:api[_-]?key|access[_-]?token|auth[_-]?token|app[_-]?token|secret|password|authorization|x-api-key)'
+                    r'["\']?\s*[:=]\s*["\']?)([^\s"\',}]{6,})', re.I), r'\1***'),
+    ]
+
+    def format(self, record):
+        out = super().format(record)
+        for rx, repl in self._PATTERNS:
+            out = rx.sub(repl, out)
+        return out
+
+
 def setup_logging():
     """Logging sistemi kur"""
     logger = logging.getLogger('buyedektir')
@@ -182,8 +234,8 @@ def setup_logging():
     ch = logging.StreamHandler(utf8_stdout)
     ch.setLevel(logging.INFO)
 
-    # Formatter
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    # Formatter (mesaj + traceback tek noktadan secret-taramali)
+    formatter = _SecretScrubFormatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     fh.setFormatter(formatter)
     ch.setFormatter(formatter)
 
@@ -1713,6 +1765,16 @@ def _normalize_openai_chat_url(value):
             or parsed.query
             or parsed.fragment):
         logger.warning("OPENAI_BASE_URL guvensiz/gecersiz; resmi OpenAI adresi kullaniliyor")
+        return _DEFAULT_OPENAI_CHAT_URL
+
+    # RFC 2606/6761 ayrilmis ornek alan adlari (eski .env.example'daki
+    # 'https://reseller.example.com/' gibi) gercek bir servis degildir; kur.bat
+    # ornegi .env'e kopyaladiginda reseller anahtari oraya gonderiliyordu.
+    host = (parsed.hostname or '').lower().rstrip('.')
+    if (host in {'example', 'invalid', 'test', 'example.com', 'example.net', 'example.org'}
+            or host.endswith(('.example.com', '.example.net', '.example.org',
+                              '.example', '.invalid', '.test'))):
+        logger.warning("OPENAI_BASE_URL ornek/yer tutucu bir alan adi; resmi OpenAI adresi kullaniliyor")
         return _DEFAULT_OPENAI_CHAT_URL
 
     url = raw.rstrip("/")
@@ -3371,7 +3433,11 @@ class WhisperWebTranscriber:
         # acilir; dogrulama testi ACILISI BEKLETMESIN diye arka planda yapilir
         # (senkron test cagrisi ag durumuna gore 15sn'ye kadar surebiliyordu).
         skip_verify = os.environ.get('WHISPER_SKIP_API_VERIFY', '').strip().lower()
-        openai_api_key = os.environ.get("OPENAI_API_KEY")
+        for _secret_name in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
+                             'ANTHROPIC_TRANSLATION_API_KEY', 'DEEPL_API_KEY', 'HF_TOKEN'):
+            if _env_placeholder_present(_secret_name):
+                logger.warning(f"{_secret_name} .env icinde ornek/yer tutucu deger tasiyor; yok sayildi")
+        openai_api_key = _env_secret("OPENAI_API_KEY")
         if openai_api_key:
             with self.openai_responder._config_lock:
                 self.openai_responder.api_key = openai_api_key
@@ -3395,8 +3461,8 @@ class WhisperWebTranscriber:
                 self.openai_responder._api_key_status = 'missing'
             logger.info("OPENAI_API_KEY .env dosyasinda bulunamadi")
 
-        anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY")
-        anthropic_translation_key = os.environ.get("ANTHROPIC_TRANSLATION_API_KEY")
+        anthropic_api_key = _env_secret("ANTHROPIC_API_KEY")
+        anthropic_translation_key = _env_secret("ANTHROPIC_TRANSLATION_API_KEY")
         if anthropic_translation_key:
             with self.openai_responder._config_lock:
                 self.openai_responder.translation_api_keys['anthropic'] = anthropic_translation_key
@@ -3429,7 +3495,17 @@ class WhisperWebTranscriber:
         # ⚠️ HUGGING FACE TOKEN - BU SATIRI DEĞİŞTİRİN! ⚠️
         # Token almak için: https://huggingface.co/settings/tokens
         # Kullanım şartlarını kabul edin: https://huggingface.co/pyannote/speaker-diarization-3.1
-        HF_TOKEN = os.environ.get("HF_TOKEN")  # yalnizca ortam degiskeni; koda gomulmez
+        # README/.env.example DEEPL_API_KEY'i belgeliyordu ama backend hic
+        # okumuyordu; anahtar yalniz arayuzden girilebiliyordu. Dogrulama
+        # acilisi bekletmesin diye burada test istegi atilmaz (ilk ceviride
+        # gecersizse normal DeepL hata yolu calisir).
+        deepl_api_key = _env_secret("DEEPL_API_KEY")
+        if deepl_api_key:
+            with self.translator._config_lock:
+                self.translator.api_key = deepl_api_key
+            logger.info("DeepL API key .env dosyasindan yuklendi")
+
+        HF_TOKEN = _env_secret("HF_TOKEN")  # yalnizca ortam degiskeni; koda gomulmez
         # Token'i sakla; Pyannote TEMBEL yuklenir - konusmaci tanima
         # acildiginda (ensure_ready) yuklenir, acilista degil. Boylece her
         # acilis hizli olur ve diarization kullanilmiyorsa torchcodec
@@ -4009,6 +4085,18 @@ class WhisperWebTranscriber:
                 self.current_model = new_model
                 self.current_model_name = model_name
             del old_model
+            # del yalniz referansi dusurur: ctranslate2 nesnesi dongusel bir
+            # referans yakaladiysa RAM/VRAM asil serbest kalma GC'ye kalirdi.
+            # Deterministik iade icin GC + CUDA havuz temizligi (pyannote
+            # release() ile ayni kalip).
+            try:
+                import gc as _gc
+                _gc.collect()
+                import torch as _torch
+                if _torch.cuda.is_available():
+                    _torch.cuda.empty_cache()
+            except Exception:
+                pass
 
             socketio.emit('model_download_progress', {
                 'model': model_name,
@@ -6347,8 +6435,7 @@ def _ptt_mic_command(data):
             if result_generation != current_generation:
                 logger.info("Mikrofon kaydi Clear/Stop oncesi basladi; ses atildi")
                 return jsonify({'success': False, 'discarded': True, 'stale': True,
-                                'error': 'Kayıt sürerken geçmiş temizlendi veya yakalama '
-                                         'durduruldu; bu kayıt iptal edildi. Lütfen yeniden konuşun.'}), 409
+                                'error': 'Kayıt sürerken geçmiş temizlendi veya yakalama durduruldu; bu kayıt iptal edildi. Lütfen yeniden konuşun.'}), 409
             target_lang = getattr(mic_recorder, 'target_lang', target_lang)
             if audio_data is None:
                 return jsonify({'success': False, 'error': 'No audio recorded'})
@@ -6963,9 +7050,7 @@ def clear_transcriptions():
             _record_health_error('transcript_clear_failed')
             return jsonify({
                 'success': False, 'retry': True,
-                'error': 'Geçmiş diske kaydedilemediği için temizlenmedi. '
-                         'Dosya başka bir program tarafından kullanılıyor ya da disk dolu olabilir; '
-                         'lütfen tekrar deneyin.'}), 503
+                'error': 'Geçmiş diske kaydedilemediği için temizlenmedi. Dosya başka bir program tarafından kullanılıyor ya da disk dolu olabilir; lütfen tekrar deneyin.'}), 503
         transcriber._result_generation += 1
         transcriber._utterance_seq += 1
         transcriber.flush_now = False

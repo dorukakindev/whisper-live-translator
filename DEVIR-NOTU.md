@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-18 05:00 — Birleşik denetim raporunun düzeltilmesi (B01–B25, T01–T04)](docs/devir/2026-11-18-0500.md)
+Güncel devir notu: [2026-11-18 06:00 — Açık Devin PR'ları (#50–#64) ve ara1'in güncel main'e taşınması](docs/devir/2026-11-18-0600.md)
+
+Önceki devir notu: [2026-11-18 05:00 — Birleşik denetim raporunun düzeltilmesi (B01–B25, T01–T04)](docs/devir/2026-11-18-0500.md)
 
 Önceki devir notu: [2026-11-04 06:55 — Kesin transkriptte Whisper talimat yankısı (PR #83)](docs/devir/2026-11-04-0655.md)
 

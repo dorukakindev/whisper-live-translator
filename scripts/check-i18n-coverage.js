@@ -89,6 +89,41 @@ const isLogPrefix = s => /(hatası|hatasi|hata|uyarı|warn):\s*$/i.test(s.trim()
 // Literal degil JS kodu parcasi (inline handler'dan kalan): UI metni degil.
 const isCodeFragment = s => /\b(function|const|let|var|return|innerHTML|getElementById)\b/.test(s);
 
+// --- backend (buyedektir.py) 'error'/'message' degerleri ---
+// Socket emit/jsonify ile UI'a akan Turkce mesajlar da EN'de cevrilmeli.
+// Anahtar sonrasi ilk ',', '}' veya ')' ayracina kadarki literal'ler alinir;
+// boylece ('A' if x else 'B') kosullu mesajlarinin iki dali da yakalanir.
+// Degisken degerler ('error': err_msg gibi) literal degildir, atlanir.
+function collectBackendCandidates() {
+    const src = stripComments(fs.readFileSync(path.join(ROOT, 'buyedektir.py'), 'utf8'));
+    const keyRe = /['"](?:error|message)['"]\s*:\s*|\[\s*['"](?:error|message)['"]\s*\]\s*=\s*/g;
+    const candidates = new Set();
+    for (const m of src.matchAll(keyRe)) {
+        let i = m.index + m[0].length;
+        const end = Math.min(i + 800, src.length);
+        let depth = 0;
+        while (i < end) {
+            const ch = src[i];
+            // Parantez disinda satir sonu / virgul / kapama: deger bitti.
+            // ('A' if x else 'B') kosullu mesaji icin parantez icinde
+            // satir atlama serbest; iki dal da okunur.
+            if (depth === 0 && (ch === ',' || ch === '}' || ch === '\n')) break;
+            if (ch === ')') { if (depth === 0) break; depth--; }
+            else if (ch === '(') depth++;
+            else if (ch === "'" || ch === '"') {
+                const close = src.indexOf(ch, i + 1);
+                if (close < 0 || close > end) break;
+                const val = src.slice(i + 1, close);
+                if (val.trim().length > 1) candidates.add(val);
+                i = close + 1;
+                continue;
+            }
+            i++;
+        }
+    }
+    return candidates;
+}
+
 function collectCandidates(phraseVals) {
     const candidates = new Set();
     // HTML parcali literal'ler: etiketleri ayirip gorunen metin parcalarini
@@ -117,6 +152,10 @@ function collectCandidates(phraseVals) {
     }
     return [...candidates].filter(s => !phraseVals.has(s));
 }
+
+// Python f-string {expr} yer tutuculari desen eslesmesinde 'x' olur
+// ('{field} gerekli' -> 'x gerekli' -> /^([A-Za-z_]+) gerekli$/).
+const normPy = s => norm(s).replace(/\{[^}]*\}/g, 'x');
 function scanLiteral(src, add) {
     const clean = stripComments(src);
     for (const m of clean.matchAll(LIT_RE)) add(m[1] || m[2] || m[3]);
@@ -141,14 +180,18 @@ function main() {
     const t = loadTranslator();
     const phraseVals = loadPhraseValues();
     const allowlist = loadAllowlist();
-    const candidates = collectCandidates(phraseVals);
+    const candidates = collectCandidates(phraseVals).map(s => ({s, py: false}));
+    for (const s of collectBackendCandidates()) candidates.push({s, py: true});
     const covered = [], logs = [], leaks = [], known = [];
-    for (const s of candidates) {
-        const probe = norm(s);
-        // ${...} icinde kalan Turkce, ayri literal olarak taranir; norm
+    for (const {s, py} of candidates) {
+        const probe = py ? normPy(s) : norm(s);
+        // ${...}/{...} icinde kalan Turkce, ayri literal olarak taranir; norm
         // sonrasi Turkce karakter kalmadiysa gorunur metin Ingilizce'dir
         // (or. 'Model · ${name}' -> 'Model · 1').
-        if (!TR.test(probe)) { covered.push(s); continue; }
+        // Backend adaylari bu kestirmeyi atlar: 'Gecersiz AI saglayicisi' gibi
+        // ASCII'ye kacirilmis Turkce'yi 'Ingilizce' saymamak icin cevirmenin
+        // degistirdigini gormek sart.
+        if (!py && !TR.test(probe)) { covered.push(s); continue; }
         // Kismi ceviri kapsamaz: sonuc hala Turkce iceriyorsa EN modda
         // gorunur metin Turkce kalir; 'cevrildi' saymak leak'i maskeler.
         const tr = t(probe);

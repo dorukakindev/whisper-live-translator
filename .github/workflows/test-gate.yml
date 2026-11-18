@@ -114,6 +114,8 @@ jobs:
           for f in scripts/*.js static/*.js test_*.js; do node --check "$f"; done
           node scripts/check-inline-scripts.js
           node scripts/check-bat-files.js
+          node scripts/check-ipc-contract.js
+          node scripts/check-env-hygiene.js
 
       - name: i18n coverage audit
         # EN modda Turkce gorunecek metin kalmamali: statik literal/attr/govde
@@ -129,7 +131,11 @@ jobs:
               test_game_overlay.js test_main_helpers.js test_window_state.js test_settings_responses.js test_speaker_name.js test_transcript_export.js \
               test_new_report_frontend.js test_third_frontend.js \
               test_i18n_runtime.js test_tts_contract.js test_i18n_leak.js \
-              test_translate_ownership.js test_ownership_sync.js test_dock_reattach.js; do
+              test_translate_ownership.js test_ownership_sync.js test_dock_reattach.js \
+              test_store_recovery.js \
+              test_alert_lifecycle.js \
+              test_glossary_sync.js \
+              test_transcript_scale.js; do
             echo "== $f"
             node "$f"
           done
@@ -150,6 +156,10 @@ jobs:
             echo "== $f"
             xvfb-run -a ./node_modules/.bin/electron "$f"
           done
+          # Y6 cift-instance testi duz node ile kosar (kendi electron
+          # child'larini spawn eder); pencere acildigi icin xvfb gerekir.
+          # Backend python bulunamazsa canli bolum SKIP duser, statik bolum gecer.
+          xvfb-run -a node test_second_instance.js
 
   windows:
     # Asil kullanim ortami Windows (`D:\Whisper Local`): .bat dosyalari ve
@@ -182,6 +192,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts\check-bat-files.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts\check-ipc-contract.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts\check-env-hygiene.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: i18n coverage audit (Windows)
         run: node scripts\check-i18n-coverage.js
@@ -196,7 +210,7 @@ jobs:
               'test_frontend_regressions.js','test_general_frontend.js','test_speaker_turns.js','test_speaker_diagnostics.js','test_speaker_assignment.js','test_discord_mode.js','test_live_flow_hardening.js','test_chat_lifecycle.js',
               'test_i18n_runtime.js','test_tts_contract.js','test_i18n_leak.js',
               'test_translate_ownership.js','test_ownership_sync.js',
-              'test_dock_reattach.js')) {
+              'test_dock_reattach.js','test_store_recovery.js','test_alert_lifecycle.js','test_glossary_sync.js','test_transcript_scale.js')) {
             Write-Host "== $f"
             node $f
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
