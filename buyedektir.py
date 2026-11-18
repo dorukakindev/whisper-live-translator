@@ -122,6 +122,28 @@ def set_browser_security_headers(response):
     return response
 
 
+# kur.bat ilk kurulumda .env.example'i .env'e kopyalar. Ornek dosyadaki
+# 'your-openai-api-key-here' gibi yer tutucular gercek anahtar sanilip acilista
+# saglayiciya gonderiliyor, arayuzde 'anahtar var ama gecersiz' durumu uretiyordu.
+_ENV_PLACEHOLDER_RE = re.compile(
+    r'^(?:your[-_ ].*|.*[-_]here|changeme|change[-_]me|x{3,}|<[^>]*>|none|null)$',
+    re.IGNORECASE,
+)
+
+
+def _env_secret(name):
+    """Ortamdaki gizli degeri dondur; bos veya bilinen yer tutucuysa None."""
+    value = str(os.environ.get(name) or '').strip().strip('"').strip("'").strip()
+    if not value or _ENV_PLACEHOLDER_RE.match(value):
+        return None
+    return value
+
+
+def _env_placeholder_present(name):
+    """Deger tanimli ama yer tutucu oldugu icin yok sayildiysa True."""
+    return bool(str(os.environ.get(name) or '').strip()) and _env_secret(name) is None
+
+
 def _app_token_matches(supplied):
     """HTTP ve soket ayni sabit-zamanli, Unicode guvenli denetimi kullanir."""
     if not isinstance(supplied, str):
@@ -1743,6 +1765,16 @@ def _normalize_openai_chat_url(value):
             or parsed.query
             or parsed.fragment):
         logger.warning("OPENAI_BASE_URL guvensiz/gecersiz; resmi OpenAI adresi kullaniliyor")
+        return _DEFAULT_OPENAI_CHAT_URL
+
+    # RFC 2606/6761 ayrilmis ornek alan adlari (eski .env.example'daki
+    # 'https://reseller.example.com/' gibi) gercek bir servis degildir; kur.bat
+    # ornegi .env'e kopyaladiginda reseller anahtari oraya gonderiliyordu.
+    host = (parsed.hostname or '').lower().rstrip('.')
+    if (host in {'example', 'invalid', 'test', 'example.com', 'example.net', 'example.org'}
+            or host.endswith(('.example.com', '.example.net', '.example.org',
+                              '.example', '.invalid', '.test'))):
+        logger.warning("OPENAI_BASE_URL ornek/yer tutucu bir alan adi; resmi OpenAI adresi kullaniliyor")
         return _DEFAULT_OPENAI_CHAT_URL
 
     url = raw.rstrip("/")
@@ -3401,7 +3433,11 @@ class WhisperWebTranscriber:
         # acilir; dogrulama testi ACILISI BEKLETMESIN diye arka planda yapilir
         # (senkron test cagrisi ag durumuna gore 15sn'ye kadar surebiliyordu).
         skip_verify = os.environ.get('WHISPER_SKIP_API_VERIFY', '').strip().lower()
-        openai_api_key = os.environ.get("OPENAI_API_KEY")
+        for _secret_name in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
+                             'ANTHROPIC_TRANSLATION_API_KEY', 'DEEPL_API_KEY', 'HF_TOKEN'):
+            if _env_placeholder_present(_secret_name):
+                logger.warning(f"{_secret_name} .env icinde ornek/yer tutucu deger tasiyor; yok sayildi")
+        openai_api_key = _env_secret("OPENAI_API_KEY")
         if openai_api_key:
             with self.openai_responder._config_lock:
                 self.openai_responder.api_key = openai_api_key
@@ -3425,8 +3461,8 @@ class WhisperWebTranscriber:
                 self.openai_responder._api_key_status = 'missing'
             logger.info("OPENAI_API_KEY .env dosyasinda bulunamadi")
 
-        anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY")
-        anthropic_translation_key = os.environ.get("ANTHROPIC_TRANSLATION_API_KEY")
+        anthropic_api_key = _env_secret("ANTHROPIC_API_KEY")
+        anthropic_translation_key = _env_secret("ANTHROPIC_TRANSLATION_API_KEY")
         if anthropic_translation_key:
             with self.openai_responder._config_lock:
                 self.openai_responder.translation_api_keys['anthropic'] = anthropic_translation_key
@@ -3459,7 +3495,17 @@ class WhisperWebTranscriber:
         # ⚠️ HUGGING FACE TOKEN - BU SATIRI DEĞİŞTİRİN! ⚠️
         # Token almak için: https://huggingface.co/settings/tokens
         # Kullanım şartlarını kabul edin: https://huggingface.co/pyannote/speaker-diarization-3.1
-        HF_TOKEN = os.environ.get("HF_TOKEN")  # yalnizca ortam degiskeni; koda gomulmez
+        # README/.env.example DEEPL_API_KEY'i belgeliyordu ama backend hic
+        # okumuyordu; anahtar yalniz arayuzden girilebiliyordu. Dogrulama
+        # acilisi bekletmesin diye burada test istegi atilmaz (ilk ceviride
+        # gecersizse normal DeepL hata yolu calisir).
+        deepl_api_key = _env_secret("DEEPL_API_KEY")
+        if deepl_api_key:
+            with self.translator._config_lock:
+                self.translator.api_key = deepl_api_key
+            logger.info("DeepL API key .env dosyasindan yuklendi")
+
+        HF_TOKEN = _env_secret("HF_TOKEN")  # yalnizca ortam degiskeni; koda gomulmez
         # Token'i sakla; Pyannote TEMBEL yuklenir - konusmaci tanima
         # acildiginda (ensure_ready) yuklenir, acilista degil. Boylece her
         # acilis hizli olur ve diarization kullanilmiyorsa torchcodec
