@@ -3381,6 +3381,8 @@ class WhisperWebTranscriber:
         self._partial_interval_current = self.PARTIAL_INTERVAL
         self.PARTIAL_TARGET_MS = 700.0     # onizleme bu sureyi asarsa seyreklesir
         self._partial_model_busy_skips = 0
+        # Bos kesin transkript icin gevsek ikinci deneme sonuclari (olcum).
+        self._empty_final_retry = self._new_empty_retry_stats()
         # Final worker ses aldigi anda bu olayi kurar. Partial worker modeli
         # bloklamadan once kontrol eder; final metin her zaman onceliklidir.
         self._final_model_pending = threading.Event()
@@ -3681,7 +3683,15 @@ class WhisperWebTranscriber:
                 'partial_snapshot_s': round(self._partial_snapshot_s_current, 2),
                 'partial_busy_skips': self._partial_model_busy_skips,
                 'diarization_busy_skips': self._diarize_busy_skips,
+                'empty_final_retry': dict(self._empty_final_retry),
             }
+
+    @staticmethod
+    def _new_empty_retry_stats():
+        # attempted: bos donen final sayisi; recovered: ikinci denemede metin
+        # cikti; filtered: cikan metin halusinasyon filtresine takildi;
+        # still_empty: ikinci deneme de bos.
+        return {'attempted': 0, 'recovered': 0, 'filtered': 0, 'still_empty': 0}
 
     def _update_partial_parts(self, text, utterance_seq):
         with self._partial_state_lock:
@@ -4397,6 +4407,7 @@ class WhisperWebTranscriber:
             self._partial_snapshot_s_current = self.PARTIAL_SNAPSHOT_S
             self._partial_model_busy_skips = 0
             self._diarize_busy_skips = 0
+            self._empty_final_retry = self._new_empty_retry_stats()
             self._final_model_pending.clear()
             # Token sayacini sifirla (yeni oturum = taze sayim) ve UI'yi de sifirla
             with self.openai_responder._token_lock:
@@ -5273,6 +5284,7 @@ class WhisperWebTranscriber:
                 # Model kilidi: kismi onizleme worker'i ayni modeli kullanabildiginden
                 # es zamanli transcribe'i onler (final her zaman tam islenir).
                 asr_started = time.perf_counter()
+                empty_retry = False
                 self._final_model_pending.set()
                 try:
                     with self._model_lock:
@@ -5313,6 +5325,32 @@ class WhisperWebTranscriber:
                             hallucinated = bool(full_text and self._is_likely_hallucination(full_text))
                             if not hallucinated:
                                 break
+                        # Sik ayarlar (vad_filter + no_speech 0.85) kisa/alcak sesli
+                        # bir cumleyi tamamen yutabiliyor: gercek kullanim loglarinda
+                        # finallerin ~%26'si (Kasim'da %39, 1-2 sn segmentlerde %84)
+                        # bos donuyordu. WebRTC VAD bu segmentte konusma gordugu icin
+                        # onizleme yolunun gevsek ayarlariyla bir kez daha denenir;
+                        # cikan metin asagida ayni halusinasyon filtresinden gecer.
+                        if (not full_text
+                                and session_id == self._session_id
+                                and result_generation == self._result_generation
+                                and self.is_running):
+                            empty_retry = True
+                            segments, info = self.current_model.transcribe(
+                                audio_float,
+                                beam_size=1, best_of=1, temperature=0.0,
+                                compression_ratio_threshold=2.4,
+                                log_prob_threshold=-1.0,
+                                no_speech_threshold=0.6,
+                                condition_on_previous_text=False,
+                                initial_prompt=None,
+                                language=whisper_lang,
+                                vad_filter=False,
+                                word_timestamps=bool(self.diarizer.enabled and self.capture_mode != 'mic'),
+                            )
+                            segments = list(segments)
+                            full_text = _join_transcription_segments(segments)
+                            hallucinated = bool(full_text and self._is_likely_hallucination(full_text))
                 finally:
                     self._final_model_pending.clear()
                     if session_id == self._session_id:
@@ -5348,7 +5386,22 @@ class WhisperWebTranscriber:
                     f"asr={asr_elapsed_ms:.0f}ms rtf={realtime_factor:.2f} "
                     f"queue={self.audio_queue.qsize()} "
                     f"-> {('BOS' if not full_text else f'{len(full_text)}chr')}"
+                    f"{' (gevsek ikinci deneme)' if empty_retry else ''}"
                 )
+                if empty_retry:
+                    outcome = ('still_empty' if not full_text
+                               else 'filtered' if hallucinated else 'recovered')
+                    retry_stats = getattr(self, '_empty_final_retry', None)
+                    if retry_stats is None:
+                        retry_stats = self._empty_final_retry = {
+                            'attempted': 0, 'recovered': 0, 'filtered': 0, 'still_empty': 0}
+                    retry_stats['attempted'] += 1
+                    retry_stats[outcome] += 1
+                    logger.info(
+                        f"[bos final] ikinci deneme -> {outcome} "
+                        f"(oturum toplami: {retry_stats['recovered']} kurtarildi, "
+                        f"{retry_stats['filtered']} filtrelendi, "
+                        f"{retry_stats['still_empty']} yine bos)")
 
                 # Halusinasyon filtresi: sahte/anlamsiz transkriptleri at
                 if hallucinated:
@@ -7009,6 +7062,7 @@ def get_stats():
         'partial_snapshot_s': state['partial_snapshot_s'],
         'partial_busy_skips': state['partial_busy_skips'],
         'diarization_busy_skips': state['diarization_busy_skips'],
+        'empty_final_retry': state['empty_final_retry'],
         'audio_queue_size': transcriber.audio_queue.qsize(),
     }
     return jsonify(stats)
