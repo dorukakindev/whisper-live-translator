@@ -206,18 +206,49 @@ class DiscordDiarizationTests(unittest.TestCase):
         self.ns['_append_transcript_state'].assert_called_once_with(record)
 
     def test_correction_removes_saved_word_alignment(self):
+        # Güncel kabul yolu: gerçek _submit_translation_unlocked + gerçek sınırlı kuyruk.
+        from translation_scheduler import BoundedTranslationExecutor, TranslationQueueFull
+        cls = next(n for n in SOURCE.body if isinstance(n, ast.ClassDef) and n.name == 'WhisperWebTranscriber')
+        func = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_submit_translation_unlocked')
+        self.ns['TranslationQueueFull'] = TranslationQueueFull
+        exec(compile(ast.Module(body=[func], type_ignores=[]), 'buyedektir.py', 'exec'), self.ns)
+        executor = BoundedTranslationExecutor(max_workers=1, max_pending=2)
+        self.addCleanup(executor.shutdown, wait=True, cancel_futures=True)
+        submitted = []
+        real_submit = executor.submit_bounded
+
+        def spy_submit(fn, *args, **kwargs):
+            future, dropped = real_submit(fn, *args, **kwargs)
+            submitted.append((future, args, kwargs))
+            return future, dropped
+        executor.submit_bounded = spy_submit
         record = {'id': 1, 'revision': 0, 'text': 'old', 'source': 'system',
-                  'speaker_turns': [{'text': 'old', 'speaker_id': 'a'}]}
+                  'speaker_turns': [{'text': 'old', 'speaker_id': 'a'}],
+                  'speaker_undo': {'speaker_id': 'a'}}
         t = SimpleNamespace(transcriptions=[record], _lifecycle_lock=threading.RLock(),
                             translator=SimpleNamespace(snapshot_request=lambda **kw: dict(target_lang='TR')),
                             _translation_context_unlocked=lambda tid: [], get_glossary_prompt=lambda *a: '',
                             conversation_turns=[], context_buffer=deque(), _session_id=1, _result_generation=0,
-                            translate_executor=SimpleNamespace(submit=Mock()), _translate_async=Mock())
+                            translate_executor=executor, _translate_async=Mock())
+        t._submit_translation_unlocked = self.ns['_submit_translation_unlocked'].__get__(t)
         response = self.route_client('correct_transcription', t).post('/probe', json={
             'instance_id': 'synthetic-instance', 'text': 'edited', 'revision': 0})
         self.assertEqual(response.status_code, 200)
-        self.assertNotIn('speaker_turns', response.get_json()['record'])
-
+        body = response.get_json()['record']
+        self.assertNotIn('speaker_turns', body)
+        self.assertNotIn('speaker_undo', body)
+        # Bayat kelime hizalaması yalnız yanıtta değil, saklı kayıtta da silinmeli.
+        self.assertNotIn('speaker_turns', record)
+        self.assertNotIn('speaker_undo', record)
+        self.assertEqual((record['text'], record['revision']), ('edited', 1))
+        self.ns['_append_transcript_state'].assert_called_once_with(record)
+        # Düzeltme işi korumalı olarak yeni revision ile kuyruğa alınmış olmalı.
+        self.assertEqual(len(submitted), 1)
+        future, args, kwargs = submitted[0]
+        self.assertTrue(kwargs.get('user_initiated'))
+        self.assertEqual((args[0], args[1], args[6], args[7]), (1, 'edited', 1, True))
+        future.result(timeout=5)
+        t._translate_async.assert_called_once_with(*args)
 
 if __name__ == '__main__':
     unittest.main()

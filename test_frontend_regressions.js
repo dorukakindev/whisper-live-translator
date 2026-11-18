@@ -209,7 +209,8 @@ pttTest().then(() => console.log('Frontend rapor regresyonlari gecti')).catch(er
 
     // overlay: ceviri kapali/bilinmiyorken sonsuz 'bekleniyor' etiketi basilmasin
     const oStart = overlay.indexOf('const translationHtml = data.translation');
-    const oEnd = overlay.indexOf('renderBody(`', oStart);
+    // B21: durum etiketi render'da degil, translation_status'a bagli ayri adimda kurulur.
+    const oEnd = overlay.indexOf('const TRANSLATION_STATUS_LABELS', oStart);
     assert(oStart >= 0 && oEnd > oStart, 'overlay translationHtml siniri yok');
     const pendingSnippet = overlay.slice(oStart, oEnd);
     assert(pendingSnippet.includes('data.translation_status'),

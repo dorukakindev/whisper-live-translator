@@ -18,6 +18,9 @@ CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == '
 NAMES = {'get_capture_profile', 'get_settings_snapshot', '_enqueue_audio_unlocked', '_drain_audio_queue', 'get_pressure_snapshot', '_partial_under_pressure', '_capture_audio', '_find_quiet_split_index', '_transcribe_audio'}
 NS = dict(INSTANCE_ID='discord-test-instance', np=np, deque=deque, queue=queue, time=time, logger=logging.getLogger(__name__), socketio=types.SimpleNamespace(emit=lambda *a: None))
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(name='Subject', bases=[], keywords=[], body=[n for n in CLASS.body if isinstance(n, ast.FunctionDef) and n.name in NAMES], decorator_list=[])], type_ignores=[])), str(SOURCE), 'exec'), NS)
+# Canli yol ve restore ayni modul duzeyi tur eslemesini kullanir.
+MODULE_FUNCS = {'_conversation_turn_for_record'}
+exec(compile(ast.Module(body=[n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in MODULE_FUNCS], type_ignores=[]), str(SOURCE), 'exec'), NS)
 
 class DiscordLiveTests(unittest.TestCase):
     def setUp(self):

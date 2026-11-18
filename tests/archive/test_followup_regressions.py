@@ -26,7 +26,8 @@ class FollowupRegressions(unittest.TestCase):
         slots.acquire()
         slots.acquire()
         recorder = b.MicRecorder()
-        with patch.object(b, 'mic_recorder', recorder), patch.object(b, '_mic_job_slots', slots), patch.object(recorder, 'start', return_value=True) as start:
+        # Model yuklu varsayilir: model onkosulu (B19) kuyruk denetiminden once gelir.
+        with patch.object(b.transcriber, 'current_model', object()), patch.object(b, 'mic_recorder', recorder), patch.object(b, '_mic_job_slots', slots), patch.object(recorder, 'start', return_value=True) as start:
             response = self.client().post('/api/ptt_mic', json={'active': True, 'target_lang': 'ja'})
             self.assertEqual(response.status_code, 429)
             start.assert_not_called()

@@ -6,7 +6,6 @@ import os
 import threading
 import queue
 import tkinter as tk
-from contextlib import ExitStack
 from tkinter import ttk, filedialog, scrolledtext, messagebox
 from faster_whisper import WhisperModel
 
@@ -56,10 +55,22 @@ def detect_device():
     return "cpu", "CPU"
 
 
-def remove_overlap(history, new_text):
+def _times_overlap(prev_start, prev_end, new_start, new_end, min_overlap):
+    """Iki zaman araliginin kesisimi min_overlap saniyeyi asiyor mu."""
+    return min(prev_end, new_end) - max(prev_start, new_start) > min_overlap
+
+
+def remove_overlap(history, new_text, new_start=None, new_end=None, min_overlap=0.1):
     """
     Yeni segmentin tamamı veya başı, son N flush'tan biriyle örtüşüyorsa sil.
-    history: son flushed metinlerin listesi (en yeni sonda).
+    history: son flushed kayıtların listesi (en yeni sonda). Her kayıt
+    (start, end, text) üçlüsü ya da zamansız eski biçimde düz metindir.
+
+    Bu savunma, çözümleyicinin pencere sınırında aynı sesi ikinci kez
+    çözmesine karşıdır; o durumda yeni segmentin zamanı öncekiyle örtüşür.
+    Zamanları örtüşmeyen aynı cümle (ör. 0-1 sn ve 10-11 sn "Please
+    continue.") gerçek bir tekrardır ve korunur. Zaman bilgisi olmayan
+    kayıtlarda eski metin-tabanlı davranış sürer.
     """
     if not new_text:
         return new_text
@@ -72,7 +83,18 @@ def remove_overlap(history, new_text):
     new_words = [word for word, _ in new_pairs]
     new_lower_words = [normalized for _, normalized in new_pairs]
 
-    for prev_text in reversed(history):
+    for entry in reversed(history):
+        if isinstance(entry, str):
+            prev_text = entry
+        else:
+            prev_start, prev_end, prev_text = entry
+            # Ayni ses bolgesini kapsamayan kayit, metni ayni olsa bile
+            # pencere tekrari degildir; dogal konusma tekrarini silme.
+            if (new_start is not None and new_end is not None
+                    and prev_start is not None and prev_end is not None
+                    and not _times_overlap(prev_start, prev_end,
+                                           new_start, new_end, min_overlap)):
+                continue
         if not prev_text:
             continue
         prev_lower = prev_text.lower().strip()
@@ -108,6 +130,104 @@ def merge_overlapping_cues(cues):
         else:
             merged.append((start, end, text))
     return merged
+
+
+def write_outputs(processed, srt_path=None, txt_path=None):
+    """
+    Cue listesini SRT/TXT hedeflerine güvenli biçimde yazar (None = kapalı).
+
+    Önce her çıktı aynı klasörde benzersiz bir geçici dosyaya yazılıp kapatılır;
+    mevcut hedeflerin yedeği alınır. Ancak hepsi hazırsa os.replace ile yerine
+    konur. Hazırlıkta hata olursa hiçbir hedefe dokunulmaz; yerine koyma
+    sırasında hata olursa önceden yerine konanlar yedekten geri alınır. Geri
+    alma da başarısız olursa yedek dosya silinmez ve yolu hata mesajında
+    bildirilir. Her durumda geçici dosyalar temizlenir.
+    """
+    # Yerel import: _run testleri modul govdesini AST ile calistiriyor.
+    import shutil
+    import tempfile
+
+    targets = [
+        (path, kind) for path, kind in ((srt_path, "srt"), (txt_path, "txt")) if path
+    ]
+    temps = {}      # hedef -> henüz yerine konmamış geçici dosya
+    backups = {}    # hedef -> önceki içeriğin yedeği
+    committed = []  # yerine konmuş hedefler (geri alma sırası için)
+    kept_backups = []
+
+    def _scratch(path, suffix):
+        fd, scratch = tempfile.mkstemp(
+            dir=os.path.dirname(os.path.abspath(path)),
+            prefix="." + os.path.basename(path) + ".", suffix=suffix,
+        )
+        return fd, scratch
+
+    try:
+        try:
+            # 1) Hazırlık: geçici dosyalara yaz ve kapat, mevcut hedefleri yedekle.
+            for path, kind in targets:
+                fd, scratch = _scratch(path, ".tmp")
+                temps[path] = scratch
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    for i, (t_start, t_end, text) in enumerate(processed, start=1):
+                        start = format_timestamp(t_start)
+                        end = format_timestamp(t_end)
+                        if kind == "srt":
+                            stream.write(f"{i}\n{start} --> {end}\n{text}\n\n")
+                        else:
+                            stream.write(f"[{start} --> {end}] {text}\n")
+            for path, _ in targets:
+                if os.path.exists(path):
+                    fd, backup = _scratch(path, ".bak")
+                    os.close(fd)
+                    backups[path] = backup
+                    shutil.copy2(path, backup)
+        except Exception as exc:
+            raise OSError(
+                f"Çıktı hazırlanamadı, mevcut dosyalara dokunulmadı: {exc}"
+            ) from exc
+
+        # 2) Yerine koyma: her adım atomik; sonraki adım düşerse öncekiler geri alınır.
+        try:
+            for path, _ in targets:
+                os.replace(temps[path], path)
+                del temps[path]
+                committed.append(path)
+        except Exception as exc:
+            restore_failed = []
+            for path in reversed(committed):
+                try:
+                    if path in backups:
+                        os.replace(backups[path], path)
+                        del backups[path]
+                    else:
+                        os.remove(path)  # önceden yoktu; yarım çıktı bırakma
+                except OSError:
+                    restore_failed.append(path)
+            if restore_failed:
+                kept_backups.extend(
+                    backups[path] for path in restore_failed if path in backups
+                )
+                detail = ", ".join(os.path.basename(p) for p in restore_failed)
+                saved = (
+                    "; önceki içerik yedekte: " + ", ".join(kept_backups)
+                    if kept_backups else ""
+                )
+                raise OSError(
+                    f"Çıktı yerine konamadı ve geri alma tamamlanamadı ({detail}){saved}: {exc}"
+                ) from exc
+            raise OSError(
+                f"Çıktı yerine konamadı, önceki dosyalar geri yüklendi: {exc}"
+            ) from exc
+    finally:
+        for scratch in list(temps.values()) + [
+                b for b in backups.values() if b not in kept_backups]:
+            try:
+                os.remove(scratch)
+            except OSError:
+                pass
+
+    return [path for path, _ in targets]
 
 
 def format_timestamp(seconds):
@@ -457,7 +577,7 @@ class App(tk.Tk):
             buf_start = None
             buf_end = None
             processed = []
-            flush_history = []  # son 5 flushed metin
+            flush_history = []  # son 5 flushed (start, end, metin) kaydı
 
             for seg in segments:
                 if getattr(self, '_cancel_event', None) is not None and self._cancel_event.is_set():
@@ -468,8 +588,9 @@ class App(tk.Tk):
                 if not text:
                     continue
 
-                # Tekrar tespiti: son flush geçmişine bakarak örtüşen kısmı sil
-                text = remove_overlap(flush_history, text)
+                # Tekrar tespiti: yalnız zamanı örtüşen son flush'larda
+                # pencere tekrarını sil; farklı zamandaki aynı söz korunur.
+                text = remove_overlap(flush_history, text, seg.start, seg.end)
                 if not text:
                     continue
 
@@ -494,7 +615,7 @@ class App(tk.Tk):
                     if too_long or (ends_sentence and long_enough):
                         processed.append((buf_start, buf_end, buf_text))
                         self._log(f"[{format_timestamp(buf_start)}] {buf_text}")
-                        flush_history.append(buf_text)
+                        flush_history.append((buf_start, buf_end, buf_text))
                         if len(flush_history) > 5:
                             flush_history.pop(0)
                         buf_text = ""
@@ -503,7 +624,7 @@ class App(tk.Tk):
                 else:
                     processed.append((seg.start, seg.end, text))
                     self._log(f"[{format_timestamp(seg.start)}] {text}")
-                    flush_history.append(text)
+                    flush_history.append((seg.start, seg.end, text))
                     if len(flush_history) > 5:
                         flush_history.pop(0)
 
@@ -524,25 +645,13 @@ class App(tk.Tk):
             srt_path = base + ".srt"
             txt_path = base + ".txt"
 
-            # Iki cikti secenegi birbirinden bagimsizdir; yazim ortasinda hata
-            # olsa bile acilan tum dosyalar ExitStack ile mutlaka kapatilir.
-            with ExitStack() as stack:
-                srt_file = (
-                    stack.enter_context(open(srt_path, "w", encoding="utf-8"))
-                    if options['srt'] else None
-                )
-                txt_file = (
-                    stack.enter_context(open(txt_path, "w", encoding="utf-8"))
-                    if options['txt'] else None
-                )
-
-                for i, (t_start, t_end, text) in enumerate(processed, start=1):
-                    start = format_timestamp(t_start)
-                    end = format_timestamp(t_end)
-                    if srt_file:
-                        srt_file.write(f"{i}\n{start} --> {end}\n{text}\n\n")
-                    if txt_file:
-                        txt_file.write(f"[{start} --> {end}] {text}\n")
+            # Ciktilar once gecici dosyalara yazilir, hepsi hazirsa yerine konur;
+            # ikinci cikti acilamazsa/yazilamazsa mevcut SRT/TXT bosaltilmaz.
+            write_outputs(
+                processed,
+                srt_path if options['srt'] else None,
+                txt_path if options['txt'] else None,
+            )
 
             elapsed_total = _time.time() - t0
             outputs = []

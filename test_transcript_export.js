@@ -32,13 +32,44 @@ test('Gercekten bos gecmis dosya uretmez',async()=>{
     const w=world(async()=>reply([]));await w.ctx.downloadTranscriptions();
     assert.strictEqual(w.files.length,0);assert.strictEqual(w.alerts[0].message,'İndirilecek kayıt yok');
 });
-test('SRT eksik/null/bos/gecersiz zamanlarda sirali varsayilana doner',async()=>{
+// B07: olcumsuz kayitlara uydurma zaman (index*3, +2.5 sn) yazilmaz; sayisi bildirilir.
+test('SRT olcumsuz kayitlari uydurma zamanla yazmaz ve bildirir',async()=>{
     const w=world(async()=>reply([{text:'Bir'}, {text:'Iki',start_seconds:null,end_seconds:null},
         {text:'Uc',start_seconds:'',end_seconds:''}, {text:'Dort',start_seconds:false,end_seconds:-2},
         {text:'Bes',start_seconds:12.345,end_seconds:14.5}]),'srt');
     await w.ctx.downloadTranscriptions();const text=await w.files[0].blob.text();
-    for(const cue of ['00:00:00,000 --> 00:00:02,500','00:00:03,000 --> 00:00:05,500',
-        '00:00:06,000 --> 00:00:08,500','00:00:09,000 --> 00:00:11,500','00:00:12,345 --> 00:00:14,500']) assert(text.includes(cue),cue);
+    assert(text.includes('1\r\n00:00:12,345 --> 00:00:14,500\r\nBes'));
+    for(const word of ['Bir','Iki','Uc','Dort']) assert(!text.includes(word),word);
+    assert(!text.includes('00:00:00,000 --> 00:00:02,500'));
+    assert(/4 kaydın ölçülmüş zamanı yok/.test(w.alerts.at(-1).message),w.alerts.at(-1).message);
+});
+test('SRT yalniz olcumsuz kayit varsa dosya uretmez',async()=>{
+    const w=world(async()=>reply([{text:'PTT',source:'ptt'}]),'srt');
+    await w.ctx.downloadTranscriptions();
+    assert.strictEqual(w.files.length,0);assert.strictEqual(w.alerts.at(-1).type,'error');
+});
+// B06: her Baslat ekseni sifirlar; farkli oturumlar ust uste bindirilmez.
+test('SRT farkli yakalama oturumlarini tek eksende birlestirmez',async()=>{
+    const w=world(async()=>reply([
+        {text:'First session',start_seconds:60,end_seconds:62,timeline_id:'i:1'},
+        {text:'Second session',start_seconds:1,end_seconds:3,timeline_id:'i:2'},
+        {text:'Second again',start_seconds:4,end_seconds:5.5,timeline_id:'i:2'},
+        {text:'PTT',source:'ptt'}]),'srt');
+    await w.ctx.downloadTranscriptions();const text=await w.files[0].blob.text();
+    assert(!text.includes('First session'));
+    assert(text.includes('1\r\n00:00:01,000 --> 00:00:03,000\r\nSecond session'));
+    assert(text.includes('2\r\n00:00:04,000 --> 00:00:05,500\r\nSecond again'));
+    const msg=w.alerts.at(-1).message;
+    assert(/1 kayıt önceki yakalama oturumlarına ait/.test(msg)&&/1 kaydın ölçülmüş zamanı yok/.test(msg),msg);
+});
+test('SRT ayni oturumdaki normal kayitlarda uyari vermez',async()=>{
+    const w=world(async()=>reply([
+        {text:'A',start_seconds:1,end_seconds:2,timeline_id:'i:3'},
+        {text:'B',start_seconds:2.5,end_seconds:4,timeline_id:'i:3'}]),'srt');
+    await w.ctx.downloadTranscriptions();const text=await w.files[0].blob.text();
+    assert(text.includes('00:00:01,000 --> 00:00:02,000')&&text.includes('00:00:02,500 --> 00:00:04,000'));
+    assert.deepStrictEqual(w.alerts.map(a=>a.type),['success']);
+    assert.strictEqual(w.alerts[0].message,'2 kayıt SRT olarak indirildi');
 });
 test('Beklerken degisen format ilk indirme tercihini ezmez',async()=>{
     let finish;const pending=new Promise(resolve=>{finish=resolve;});const w=world(()=>pending,'txt');

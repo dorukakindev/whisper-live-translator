@@ -207,8 +207,26 @@ function showOwnMicResult(data, restore = false) {
         setCockpitValue('ownReplyStatus', data?.error || 'Ses işlenemedi. Tekrar dene.');
         return;
     }
-    setCockpitValue('ownReplyStatus', 'Sesin çevrildi. Konuşma akışından okuma modunu açabilirsin.');
-    if (!data.romanized || !data.translation) return;
+    // Durum mesaji ciktinin gercek durumundan kurulur: ASR basarili olsa da
+    // ceviri veya okunus eksikse 'cevrildi' denmez. Turkce hedefte okunus
+    // gerekmez; yabanci dilde eksik okunus ayrica belirtilir.
+    const translationOk = Boolean(String(data.translation || '').trim())
+        && data.translation_status !== 'failed';
+    if (!translationOk) {
+        setCockpitValue('ownReplyStatus', `Sesin anlaşıldı ("${String(data.original || '').slice(0, 80)}") ama çeviri alınamadı. Metni yazarak çevirmeyi yeniden deneyebilirsin.`, 'error');
+        // Ozgun metin korunur: kullanici ayni cumleyi yeniden soylemeden
+        // 'Çevir' ile yalniz ceviri asamasini tekrar calistirabilir.
+        const composer = document.getElementById('ownReplyText');
+        if (composer && !composer.value.trim()) composer.value = String(data.original || '');
+        return;
+    }
+    const romanizationMissing = data.romanization_status === 'missing'
+        || (data.romanization_status !== 'not_needed'
+            && String(data.target_lang || '').toLowerCase() !== 'tr'
+            && !String(data.romanized || '').trim());
+    setCockpitValue('ownReplyStatus', romanizationMissing
+        ? 'Çeviri hazır ama Türkçe okunuş alınamadı. Yabancı metni okuma; tekrar dene veya yazarak çevir.'
+        : 'Taslak hazır. Karşı tarafa söyleyince “Söyledim” ile onayla.', romanizationMissing ? 'warn' : '');
     if (_ownMicGeneration !== _replyGeneration) {
         // Soket kopmasi reply panelini 'yeniden kuruluyor' diye sifirlar ve
         // nesli arttirir; kaydin sahipligi hala bu sayfada oldugundan hydrate
@@ -413,17 +431,31 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
     host.innerHTML = choices + unique.map((opt, idx) => {
         const nativeText = String(opt.translation || opt.turkish || '');
         const meaning = opt.turkish && opt.turkish.trim() !== nativeText.trim() ? opt.turkish : '';
-        const pronunciation = String(opt.romanized || nativeText);
         const lang = String(opt.language || effectiveLang || '');
+        // Turkce hedefte metnin kendisi okunur; yabanci dilde bos okunus
+        // yerli yazi ile DOLDURULMAZ (こんにちは 'Türkçe okunuş' olarak
+        // gosterilemez). Eksik okunus acik bir durum olarak gosterilir.
+        const isTurkishTarget = lang.toLowerCase() === 'tr';
+        const romanized = String(opt.romanized || '').trim();
+        const pronunciation = romanized || (isTurkishTarget ? nativeText : '');
+        const pronunciationMissing = !pronunciation;
         const key = answerStableKey(opt);
-        return `<article class="reply-option-card" id="reply-option-${idx}" data-answer-key="${escapeHtml(key)}" ${idx === selectedIndex ? '' : 'hidden'}>
+        const readingLabel = isTurkishTarget && !romanized
+            ? 'Böyle söyle <span>Türkçe metin</span>'
+            : 'Böyle söyle <span>Türkçe okunuş</span>';
+        const pronunciationHtml = pronunciationMissing
+            ? '<div class="reply-option-pronunciation reply-option-pronunciation-missing" data-state="warn" role="status">Okunuş alınamadı. Yabancı metni okunuş yerine kullanma; Cevap öner ile tekrar dene.</div>'
+            : `<div class="reply-option-pronunciation">${escapeHtml(pronunciation)}</div>`;
+        const disabledAttr = pronunciationMissing ? ' disabled aria-disabled="true"' : '';
+        return `<article class="reply-option-card" id="reply-option-${idx}" data-answer-key="${escapeHtml(key)}" data-pronunciation-state="${pronunciationMissing ? 'missing' : 'ready'}" ${idx === selectedIndex ? '' : 'hidden'}>
             <div class="reply-option-topline"><span class="reply-option-number">Seçenek ${idx + 1}</span><span class="reply-option-language">${escapeHtml(langLabel || lang)}</span></div>
-            <div class="reply-reading-label">Böyle söyle <span>Türkçe okunuş</span></div><div class="reply-option-pronunciation">${escapeHtml(pronunciation)}</div>
+            <div class="reply-reading-label">${readingLabel}</div>${pronunciationHtml}
             <div class="reply-detail-grid"><div class="reply-option-native"><span class="reply-detail-label">Orijinal cümle</span><span dir="auto">${escapeHtml(nativeText)}</span></div>
             ${meaning ? `<div class="reply-option-meaning"><span class="reply-detail-label">Türkçe anlamı</span>${escapeHtml(meaning)}</div>` : ''}
             </div><div class="reply-option-actions">
-                <button type="button" class="reply-read-button" data-reply-action="read" onclick="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
-                <button type="button" data-reply-action="copy" onclick="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
+                <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} onclick="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
+                <button type="button" data-reply-action="copy"${disabledAttr} onclick="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
+                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" onclick="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this)">Söyledim</button>
                 <button type="button" data-reply-action="listen" onclick="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}')">Dinle</button>
                 <button type="button" data-reply-action="save" onclick="saveFavorite('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}','${escapeJsString(opt.romanized || '')}','${escapeJsString(lang)}')">Kalıplara kaydet</button>
             </div>

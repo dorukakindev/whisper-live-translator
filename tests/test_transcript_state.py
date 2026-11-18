@@ -107,14 +107,13 @@ class TestStateFileRestore:
         assert t.transcriptions[0]['id'] == 100
         assert t._next_transcription_id == 1099
 
-    def test_ptt_turn_restores_turkish(self, state_path):
+    def test_ptt_draft_not_restored_as_said_turn(self, state_path):
+        # B02/B25: Alt-PTT kaydi bir taslaktir; soylendigi 'Söyledim' ile
+        # onaylanir. Restart'ta soylenmis 'me' turuna donusmemeli.
         buyedektir._append_transcript_state(_record(
             1, 'merhaba orjinal', source='ptt', translation='hello translated'))
         t = buyedektir.WhisperWebTranscriber()
-        turn = t.conversation_turns[0]
-        assert turn['role'] == 'me'
-        assert turn['text'] == 'hello translated'
-        assert turn['turkish'] == 'merhaba orjinal'
+        assert len(t.conversation_turns) == 0
 
 
 class TestWritePathWiring:

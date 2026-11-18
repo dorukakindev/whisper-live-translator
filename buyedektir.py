@@ -216,6 +216,24 @@ _ai_active_request_ids = set()
 _AI_MAX_ACTIVE_REQUESTS = 2
 
 
+_BOOL_FIELD_MISSING = object()
+
+
+def _bool_field(data, key, default=False):
+    """JSON alanini KATI boolean oku: (deger, hata_yaniti).
+
+    bool("false") True'dur; eski/bozuk istemcinin metin degeri mikrofon,
+    model cihazi veya ucuz mod kararini sessizce tersine cevirmesin. Eksik
+    alan varsayilani alir; gercek bool disindaki her deger 400 doner.
+    """
+    value = data.get(key, _BOOL_FIELD_MISSING) if isinstance(data, dict) else None
+    if value is _BOOL_FIELD_MISSING:
+        return default, None
+    if type(value) is not bool:
+        return None, (jsonify({'success': False, 'error': f'{key} boolean olmalı'}), 400)
+    return value, None
+
+
 def _begin_ai_request(kind, text, request_id='', transcript_id=''):
     """Ayni transkript/request icin tek aktif AI isi ve kuresel ust sinir."""
     clean_request_id = str(request_id or '')[:64]
@@ -246,6 +264,22 @@ def _finish_ai_request(slot):
         _ai_active_keys.discard(key)
         if request_id:
             _ai_active_request_ids.discard(request_id)
+
+def _release_ai_slot_when_done(slot, futures):
+    """Kabul kaydini verilen tum future'lar bitince TEK kez birak."""
+    remaining = [len(futures)]
+    lock = threading.Lock()
+
+    def _done(_future):
+        with lock:
+            remaining[0] -= 1
+            last = remaining[0] == 0
+        if last:
+            _finish_ai_request(slot)
+
+    for future in futures:
+        # Zaten bitmisse callback hemen calisir; sayac yine tek kez sifira iner.
+        future.add_done_callback(_done)
 
 # PTT mikrofon transkripsiyonu (process_mic_audio) tek-worker havuzda calisir:
 # her PTT birakisinda yeni thread acmak yerine sira korunur; ust uste mic istekleri
@@ -314,40 +348,60 @@ def _append_transcript_state(record):
             snapshot.pop('translation_status', None)
         line = json.dumps(snapshot, ensure_ascii=False, default=str) + "\n"
         with _transcript_file_lock:
-            _append_line_locked(TRANSCRIPT_STATE_FILE, line)
+            _append_state_line_locked(line)
     except Exception as e:
         logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
 
 def _mark_transcript_state_cleared():
     """Clear: son isaret satirindan onceki kayitlar geri yuklenmez. Isaret de
     ayni kilit sirasindan gectigi icin bellekteki clear ile dosya icergi
-    cakismaz."""
-    try:
-        with _transcript_file_lock:
-            _append_line_locked(TRANSCRIPT_STATE_FILE, '{"clear": true}\n')
-    except Exception as e:
-        logger.warning(f"Transkript durum isareti yazilamadi: {e}")
+    cakismaz. Yazim/fsync hatasi YUTULMAZ, cagirana OSError olarak firlar:
+    diske ulasmayan clear'i /api/clear basari diye bildirmemeli (restart
+    eski kayitlari geri getirirdi)."""
+    with _transcript_file_lock:
+        _append_state_line_locked('{"clear": true}\n', durable=True)
 
-def _load_transcript_state():
-    """transcriptions.state.jsonl kuyrugundan transkript listesini geri kur.
-    Bozuk satirlar atlanir; ayni id icin en son yazim gecerlidir; en son
-    clear isaretinden onceki her sey dusurulur. Dosya yoksa bos liste."""
-    if not os.path.exists(TRANSCRIPT_STATE_FILE):
+# Durum dosyasi log degil, bellek listesinin dayanikli kopyasidir. Eskiden
+# .txt ile ayni rotasyonu kullaniyordu: sinirda tum dosya .1'e tasiniyor,
+# loader yalniz aktif dosyayi okudugu icin restart'ta yalniz rotasyon sonrasi
+# kayitlar donuyordu (700 kayittan 49'u). Simdi sinirda dosya, guncel durumun
+# snapshot'iyla (id basina son revizyon, son clear sonrasi, en fazla 1000)
+# gecici dosya + os.replace ile atomik olarak yeniden yazilir.
+# Sikistirma sonrasi boyut: snapshot'in kendisi siniri asiyorsa (cok uzun
+# kayitlar) her eklemede yeniden sikistirmamak icin esik buna gore buyur.
+_state_compacted_bytes = 0
+# Snapshot'in ilk satiri: clear gibi kendinden onceki her seyi keser, boylece
+# eski surumun biraktigi .1 yedegi snapshot'tan sonra yeniden okunmaz.
+_STATE_SNAPSHOT_MARKER = '{"snapshot": true}\n'
+_STATE_MAX_RECORDS = 1000  # transcriber.transcriptions deque maxlen ile ayni
+
+def _read_state_lines(path):
+    try:
+        with open(path, 'rb') as f:
+            return f.readlines()
+    except FileNotFoundError:
+        return []
+
+def _legacy_state_lines(path):
+    """Eski surum rotasyonunun biraktigi .1 yedegi aktif dosyanin dogrudan
+    oncesidir; ikisi tek log gibi okunur (clear/snapshot isaretleri .1'i de
+    keser). Yedek kopyalama yolu .2/.3 de uretmisse sira belirsizdir;
+    temizlenmis kaydi diriltmemek icin hicbir yedek birlestirilmez."""
+    if any(os.path.exists(path + suffix) for suffix in ('.2', '.3')):
         return []
     try:
-        # Kesilen son UTF-8 satiri saglam onceki kayitlari engellemesin.
-        with open(TRANSCRIPT_STATE_FILE, 'rb') as f:
-            lines = f.readlines()[-8000:]
+        return _read_state_lines(path + '.1')
     except OSError:
         return []
-    cut = 0
-    for idx, line in enumerate(lines):
-        if line.strip() == b'{"clear": true}':
-            cut = idx + 1
+
+def _fold_transcript_state_lines(lines):
+    """Satirlari sirayla katla: clear/snapshot isareti oncesini sifirlar, ayni
+    id icin son yazim gecerli. Bozuk/kesik satirlar (crash'te yarim kalan son
+    satir dahil) atlanir."""
     by_id = {}
-    for line in lines[cut:]:
+    for raw in lines:
         try:
-            line = line.decode('utf-8').strip()
+            line = raw.decode('utf-8').strip()
         except UnicodeError:
             continue
         if not line.startswith('{'):
@@ -356,10 +410,121 @@ def _load_transcript_state():
             record = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(record, dict):
+            continue
+        if 'id' not in record and (record.get('clear') is True
+                                   or record.get('snapshot') is True):
+            by_id = {}
+            continue
         rid = record.get('id')
         if isinstance(rid, int) and not isinstance(rid, bool) and rid > 0:
             by_id[rid] = record
-    return [by_id[rid] for rid in sorted(by_id)[-1000:]]
+    return [by_id[rid] for rid in sorted(by_id)[-_STATE_MAX_RECORDS:]]
+
+def _compact_transcript_state_locked(pending_line):
+    """_transcript_file_lock altinda: mevcut durum + pending_line'i katlayip
+    dosyayi snapshot ile degistir. Basariliysa True (pending_line snapshot'a
+    dahildir, ayrica eklenmez). Okuma/yazma/os.replace hatasinda (orn. Windows
+    dosya kilidi) eski dosya oldugu gibi kalir, gecici dosya silinir ve False
+    doner; cagiran satiri eski dosyaya ekler — veri kaybi yerine sinir asilir."""
+    global _state_compacted_bytes
+    path = TRANSCRIPT_STATE_FILE
+    tmp_path = path + '.tmp'
+    try:
+        lines = _legacy_state_lines(path) + _read_state_lines(path)
+        lines.append(pending_line.encode('utf-8'))
+        records = _fold_transcript_state_lines(lines)
+        payload = _STATE_SNAPSHOT_MARKER + ''.join(
+            json.dumps(rec, ensure_ascii=False, default=str) + '\n'
+            for rec in records)
+        with open(tmp_path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except OSError as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        # Kilit surerse her eklemede 5MB'i yeniden okumayalim: esigi buyut.
+        try:
+            _state_compacted_bytes = max(_state_compacted_bytes,
+                                         os.path.getsize(path))
+        except OSError:
+            pass
+        logger.warning(f"Transkript durum dosyasi sikistirilamadi ({type(e).__name__}); "
+                       "kayitlar mevcut dosyaya eklenmeye devam ediyor")
+        return False
+    _state_compacted_bytes = len(payload.encode('utf-8'))
+    # Snapshot isareti eski .1 yedegini zaten keser; yine de birakmayalim.
+    # (.2/.3 varken .1 okunmadigi icin o durumda dokunulmaz.)
+    if not any(os.path.exists(path + s) for s in ('.2', '.3')):
+        try:
+            os.remove(path + '.1')
+        except OSError:
+            pass
+    return True
+
+def _append_state_line_locked(line, durable=False):
+    """_transcript_file_lock tutulurken durum dosyasina satir ekle. Sinir
+    asilirsa once atomik sikistirmayi dene. Hata cagirana firlar.
+    durable=True (clear isareti) satiri fsync ile diske indirir."""
+    path = TRANSCRIPT_STATE_FILE
+    try:
+        size = os.path.getsize(path)
+    except FileNotFoundError:
+        size = 0
+    limit = max(TRANSCRIPT_MAX_BYTES, 2 * _state_compacted_bytes)
+    if size and size + len(line.encode('utf-8')) > limit:
+        if _compact_transcript_state_locked(line):
+            return
+    prefix = ''
+    if size:
+        # Crash'te yarim kalan son satir yeni kaydi kendine yapistirmasin.
+        with open(path, 'rb') as f:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b'\n':
+                prefix = '\n'
+    with open(path, 'a', encoding='utf-8', newline='\n') as f:
+        f.write(prefix + line)
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
+
+def _conversation_turn_for_record(rec):
+    """Kayittan AI baglam turu: canli yol ve geri yukleme AYNI eslemeyi kullanir.
+
+    Karsi tarafin turu her zaman ozgun metindir (ceviri degil); 'mic' yakalama
+    modu kullanicinin kendi konusmasidir. Alt-PTT ('ptt') taslagi soylenmis
+    sayilmaz, bu yuzden tur uretmez; yalniz 'Söyledim' onayi ekler.
+    """
+    source = rec.get('source')
+    if source == 'ptt':
+        return None
+    text = str(rec.get('text') or '').strip()
+    if not text:
+        return None
+    return {
+        'transcript_id': rec.get('id'),
+        'role': 'me' if source == 'mic' else 'other',
+        'text': text,
+        'turkish': None,
+    }
+
+
+def _load_transcript_state():
+    """transcriptions.state.jsonl'den transkript listesini geri kur.
+    Bozuk satirlar atlanir; ayni id icin en son yazim gecerlidir; en son
+    clear/snapshot isaretinden onceki her sey dusurulur. Eski surumden kalan
+    .1 rotasyon yedegi aktif dosyanin onune eklenerek okunur. Dosya yoksa
+    bos liste."""
+    path = TRANSCRIPT_STATE_FILE
+    try:
+        lines = _legacy_state_lines(path) + _read_state_lines(path)
+    except OSError:
+        return []
+    return _fold_transcript_state_lines(lines)
 
 @lru_cache(maxsize=8)
 def _resample_filter(up, down):
@@ -1600,6 +1765,9 @@ class OpenAIResponder:
         self.translation_base_url = self.reseller_base_url
         self.model = self.DEFAULT_MODEL
         self.response_model = self.DEFAULT_MODEL
+        # Aday anahtar denemelerinin sirasi ve son sonucu (bkz. set_api_key).
+        self._key_candidate_seq = 0
+        self.last_key_candidate_status = None
         # Ucuz mod: acikken TUM cagrilar (cevap dahil) minimal reasoning kullanir.
         # Maliyet kritik oldugunda tek anahtarla token tuketimini dusurur (cevap
         # kalitesini hafif etkileyebilir). Kapaliyken cevap 'low', ceviri zaten 'minimal'.
@@ -1609,6 +1777,9 @@ class OpenAIResponder:
         # (read-modify-write) kilitsiz artirim sayim kaybina yol acardi.
         self.session_tokens = {'prompt': 0, 'completion': 0, 'reasoning': 0, 'total': 0}
         self._token_lock = threading.Lock()
+        # Sayac nesli: her sifirlamada artar. Sifirlamadan ONCE baslamis bir
+        # cagrinin gec gelen kullanimi yeni oturumun sayacina eklenmez.
+        self._token_generation = 0
         self.allowed_models = {
             "gpt-5.4-mini": "gpt-5.4-mini",
             "gpt-5.4-nano": "gpt-5.4-nano",
@@ -1694,6 +1865,8 @@ class OpenAIResponder:
 
     def set_model(self, model_id):
         """Secili AI modelini ayarla (Translation model)"""
+        if not isinstance(model_id, str):
+            return False
         anthropic_model = self.allowed_anthropic_models.get(model_id)
         if anthropic_model:
             with self._config_lock:
@@ -1718,6 +1891,8 @@ class OpenAIResponder:
 
     def set_response_model(self, model_id):
         """Secili cevap/okunus AI modelini ayarla (Response model)"""
+        if not isinstance(model_id, str):
+            return False
         anthropic_model = self.allowed_anthropic_models.get(model_id)
         if anthropic_model:
             with self._config_lock:
@@ -1743,22 +1918,81 @@ class OpenAIResponder:
             return False
         try:
             normalized_key = str(api_key or "").strip() or None
+            if not normalized_key:
+                self.last_key_candidate_status = 'missing'
+                return False
+            # Aday anahtar CALISAN yapilandirmaya dokunmadan dogrulanir; yalniz
+            # basarida uygulanir. Eskiden aday once yaziliyordu: reddedilen
+            # anahtar (401) calisan anahtarin yerini aliyor, durum 'invalid'
+            # kaliyordu. Sira numarasi, art arda gelen iki adaydan yalniz SON
+            # kullanici seciminin uygulanmasini saglar.
             with self._config_lock:
+                self._key_candidate_seq = getattr(self, '_key_candidate_seq', 0) + 1
+                seq = self._key_candidate_seq
+                verified = (self._verified_anthropic_api_key
+                            if normalized_provider == 'anthropic'
+                            else self._verified_api_key)
+            result = ('valid' if verified == normalized_key
+                      else self._probe_api_key(normalized_provider, normalized_key))
+            with self._config_lock:
+                if seq != self._key_candidate_seq:
+                    self.last_key_candidate_status = 'superseded'
+                    return False
+                self.last_key_candidate_status = result
+                if result != 'valid':
+                    # Ag kesintisi ('unavailable') ile gecersiz anahtar
+                    # ('invalid') ayrilir; ikisinde de mevcut ayar korunur.
+                    return False
                 self.response_provider = normalized_provider
                 if normalized_provider == 'anthropic':
                     self.anthropic_api_key = normalized_key
-                    if self._verified_anthropic_api_key != normalized_key:
-                        self._verified_anthropic_api_key = None
-                    self._anthropic_api_key_status = 'checking' if normalized_key else 'missing'
+                    self._verified_anthropic_api_key = normalized_key
+                    self._anthropic_api_key_status = 'valid'
                 else:
                     self.api_key = normalized_key
-                    self._api_key_status = 'checking' if normalized_key else 'missing'
-                    if self._verified_api_key != normalized_key:
-                        self._verified_api_key = None
-            return self.test_connection(normalized_provider)
+                    self._verified_api_key = normalized_key
+                    self._api_key_status = 'valid'
+            logger.info(f"{normalized_provider} anahtari dogrulandi ve uygulandi")
+            return True
         except Exception as exc:
-            logger.error(f"AI API anahtari ayarlanirken hata: {exc}")
+            logger.error(f"AI API anahtari ayarlanirken hata: {type(exc).__name__}")
+            self.last_key_candidate_status = 'unavailable'
             return False
+
+    def _probe_api_key(self, selected, request_key):
+        """Anahtari yapilandirmayi degistirmeden dene: 'valid'|'invalid'|'unavailable'."""
+        try:
+            if selected == 'anthropic':
+                response = _http_session.get(
+                    _ANTHROPIC_MODELS_URL,
+                    headers=self._build_headers(request_key, selected),
+                    params={'limit': 1}, timeout=(5, 15)
+                )
+            else:
+                with self._config_lock:
+                    probe_model = self.model
+                    probe_url = self.base_url
+                response = _http_session.post(
+                    probe_url,
+                    headers=self._build_headers(request_key, selected),
+                    json={
+                        "model": probe_model,
+                        "messages": [{"role": "user", "content": "Merhaba"}],
+                        "max_completion_tokens": 10,
+                        "stream": False,
+                    }, timeout=(5, 15)
+                )
+        except Exception as exc:
+            logger.error(f"{selected} anahtar denemesi: baglanti hatasi ({type(exc).__name__})")
+            return 'unavailable'
+        status = response.status_code
+        if status == 200:
+            return 'valid'
+        logger.error(f"{selected} anahtar denemesi: HTTP {status}")
+        # Gecici sunucu/oran sinirlamasi anahtarin gecersiz oldugunu kanitlamaz.
+        if status in (408, 429) or status >= 500:
+            return 'unavailable'
+        return 'invalid'
 
     def configure_translation(self, provider, api_key=None):
         """Ceviri cagrilari icin saglayici, endpoint ve anahtari ayarla."""
@@ -1807,6 +2041,23 @@ class OpenAIResponder:
                 "model": self.anthropic_model if selected == 'anthropic' else self.model,
                 "cheap_mode": self.cheap_mode,
             }
+
+    def snapshot_response_request(self):
+        """Cevap istegi icin saglayici/model/endpoint/anahtari TEK anlik goruntude yakala.
+
+        Bir cevap istegindeki paralel cagrilar ayni goruntuyu paylasir; istek
+        surerken degisen ayar ancak bir sonraki istege yansir.
+        """
+        with self._config_lock:
+            provider = self.response_provider
+            if provider == 'anthropic':
+                return {'provider': provider, 'api_key': self.anthropic_api_key,
+                        'url': _ANTHROPIC_MESSAGES_URL,
+                        'model': self.anthropic_response_model,
+                        'cheap_mode': self.cheap_mode}
+            return {'provider': provider, 'api_key': self.api_key,
+                    'url': self.base_url, 'model': self.response_model,
+                    'cheap_mode': self.cheap_mode}
 
     def test_connection(self, provider=None):
         """Secili resmi AI saglayicisinin anahtarini dusuk maliyetli olarak test et."""
@@ -1868,19 +2119,16 @@ class OpenAIResponder:
     def answer_question(
             self, text, context_list=None, json_mode=False, model_type="response",
             max_tokens=None, reasoning=None, translation_provider=None,
-            translation_snapshot=None):
+            translation_snapshot=None, response_snapshot=None):
         """Secili OpenAI veya Anthropic saglayicisiyla cevap uret."""
-        with self._config_lock:
-            provider = self.response_provider
-            if provider == 'anthropic':
-                request_key = self.anthropic_api_key
-                request_url = _ANTHROPIC_MESSAGES_URL
-                model_name = self.anthropic_response_model
-            else:
-                request_key = self.api_key
-                request_url = self.base_url
-                model_name = self.response_model
-            cheap_mode = self.cheap_mode
+        snap = response_snapshot or self.snapshot_response_request()
+        with self._token_lock:
+            token_generation = self._token_generation
+        provider = snap['provider']
+        request_key = snap['api_key']
+        request_url = snap['url']
+        model_name = snap['model']
+        cheap_mode = snap['cheap_mode']
 
         if model_type == "translation":
             snapshot = translation_snapshot or self.snapshot_translation_request(
@@ -2001,15 +2249,22 @@ class OpenAIResponder:
                     f"reasoning={reasoning_tokens} toplam={total_tokens}"
                 )
                 with self._token_lock:
-                    self.session_tokens['prompt'] += prompt_tokens
-                    self.session_tokens['completion'] += completion_tokens
-                    self.session_tokens['reasoning'] += reasoning_tokens
-                    self.session_tokens['total'] += total_tokens
-                    snapshot = dict(self.session_tokens)
-                try:
-                    socketio.emit('ai_token_usage', snapshot)
-                except Exception:
-                    pass
+                    # Cagri sayac sifirlanmadan once basladiysa kullanimi yeni
+                    # oturuma yazma; eski neslin olayi yeni sayaci da ezmesin.
+                    current_counter = token_generation == self._token_generation
+                    if current_counter:
+                        self.session_tokens['prompt'] += prompt_tokens
+                        self.session_tokens['completion'] += completion_tokens
+                        self.session_tokens['reasoning'] += reasoning_tokens
+                        self.session_tokens['total'] += total_tokens
+                        snapshot = dict(self.session_tokens)
+                if current_counter:
+                    try:
+                        socketio.emit('ai_token_usage', snapshot)
+                    except Exception:
+                        pass
+                else:
+                    logger.info("Sifirlama oncesi cagrinin token kullanimi yeni sayaca eklenmedi")
 
             ai_response = self._extract_text_from_response(result, provider)
             if not ai_response:
@@ -2673,6 +2928,10 @@ class MicRecorder:
         self._command_lock = threading.Lock()
         self._cancelled_recordings = deque(maxlen=64)
         self.recording_id = None
+        # (recording_id, _result_generation) — kaydin BASLADIGI nesil. Bitiste
+        # guncel nesil degil bu kullanilir: Clear/Stop'tan once baslayan ses
+        # yeni gecmise dusmez (bkz. _ptt_mic_command).
+        self._recording_owner = None
         self._job_slot_reserved = False
         self._slot_reservation_timer = None
         self.is_recording = False
@@ -2973,12 +3232,18 @@ class WhisperWebTranscriber:
         # context_buffer'dan KASITLI OLARAK AYRI): context_buffer'a Turkce
         # metin (benim soylediklerim) karisirsa Whisper'in KARSI TARAFIN
         # dilini kilitleme amacini bozardi. Bu buffer'a: (1) ana pipeline'da
-        # capture_mode'a gore 'other'/'me' rolu, (2) Alt-PTT (process_mic_audio)
-        # sonuclari HER ZAMAN 'me' rolu, (3) kullanicinin sesli okudugunu
-        # onayladigi AI-onerisi cevaplar ('/api/mark_said') 'me' rolu ile
-        # eklenir. Eskiden AI hicbir zaman kullanicinin ne soyledigini/hangi
-        # cevabi sectigini bilmiyordu; ayni oneriler tekrar tekrar cikiyordu.
+        # capture_mode'a gore 'other'/'me' rolu, (2) kullanicinin sesli
+        # okudugunu onayladigi cevaplar ('/api/mark_said') 'me' rolu ile
+        # eklenir. Alt-PTT taslagi (process_mic_audio) kendiliginden EKLENMEZ:
+        # yabanci dildeki ceviri henuz karsi tarafa soylenmemistir; kullanici
+        # 'Söyledim' ile onaylayinca mark_said uzerinden girer.
         self.conversation_turns = deque(maxlen=20)
+        # Konusma nesli yalniz Temizle'de artar (Durdur'da DEGIL): gecikmis bir
+        # 'Söyledim' onayi temizlenmis konusmaya eski sozu geri ekleyemesin.
+        self._conversation_generation = 0
+        # Ayni onay kimligi (cift tiklama/ag tekrari) tek tur ekler; kimlikler
+        # konusma nesliyle birlikte sifirlanir.
+        self._said_confirmations = OrderedDict()
 
         # Backend crash/yeniden baslatma: bellek-ici liste sifirlanir ama
         # dayanikli kopya transcriptions.state.jsonl'de durur. Son kayitlari
@@ -2998,14 +3263,8 @@ class WhisperWebTranscriber:
                 (rec.get('id') or 0) for rec in restored_records)
             self.stats['total_transcriptions'] = len(restored_records)
             for rec in restored_records:
-                role = 'me' if rec.get('source') in ('mic', 'ptt') else 'other'
-                turn = {
-                    'transcript_id': rec.get('id'), 'role': role,
-                    'text': rec.get('translation') or rec.get('text') or '',
-                    'turkish': rec.get('text') if (
-                        rec.get('source') == 'ptt' and rec.get('translation')) else None,
-                }
-                if turn['text']:
+                turn = _conversation_turn_for_record(rec)
+                if turn:
                     self.conversation_turns.append(turn)
             self.context_buffer.extend(
                 rec['text'] for rec in restored_records[-10:]
@@ -4054,6 +4313,8 @@ class WhisperWebTranscriber:
             # Token sayacini sifirla (yeni oturum = taze sayim) ve UI'yi de sifirla
             with self.openai_responder._token_lock:
                 self.openai_responder.session_tokens = {'prompt': 0, 'completion': 0, 'reasoning': 0, 'total': 0}
+                self.openai_responder._token_generation = getattr(
+                    self.openai_responder, '_token_generation', 0) + 1
             socketio.emit('ai_token_usage', {'prompt': 0, 'completion': 0, 'reasoning': 0, 'total': 0})
             self.capture_mode = capture_mode if capture_mode in ('system', 'mic') else 'system'
             self._signal_snapshot = {}
@@ -5034,12 +5295,11 @@ class WhisperWebTranscriber:
 
                     # AI cevap-baglami hafizasi: capture_mode='system' ise KARSI
                     # TARAF konustu, 'mic' ise BEN dikte ettim.
-                    self.conversation_turns.append({
-                        'transcript_id': self._next_transcription_id + 1,
-                        'role': 'me' if self.capture_mode == 'mic' else 'other',
-                        'text': full_text,
-                        'turkish': None,
-                    })
+                    live_turn = _conversation_turn_for_record({
+                        'id': self._next_transcription_id + 1,
+                        'source': self.capture_mode, 'text': full_text})
+                    if live_turn:
+                        self.conversation_turns.append(live_turn)
 
                     # İstatistikleri güncelle
                     self.stats['total_transcriptions'] += 1
@@ -5069,6 +5329,11 @@ class WhisperWebTranscriber:
                         'date': datetime.now().strftime('%Y-%m-%d'),
                         'start_seconds': round(audio_metadata.get('start_seconds', max(0.0, segment_end - dur)), 3),
                         'end_seconds': round(segment_end, 3),
+                        # start/end_seconds bu yakalama oturumunun ekseninde
+                        # olculur (her Baslat'ta sifirlanir). SRT farkli
+                        # eksenleri sessizce ust uste bindirmesin diye kayit
+                        # ait oldugu ekseni tasir.
+                        'timeline_id': f'{INSTANCE_ID}:{session_id}',
                         'confidence': info.language_probability if hasattr(info, 'language_probability') else None,
                         # Whisper'in dil tahminini script analiziyle dogrula/duzelt
                         # (Kiril metin KA diye etiketlenmesi gibi vakalari yakalar)
@@ -5378,6 +5643,12 @@ class WhisperWebTranscriber:
                     record['translation_status'] = status
                     if status in ('done', 'failed', 'skipped'):
                         record.pop('correction_translating', None)
+                        # Kabul edilen terminal gecis kalici olsun: eskiden
+                        # yalniz bellekte degisiyordu, restart'ta 'neden
+                        # cevrilmedi' aciklamasi kayboluyordu. Kilit altinda
+                        # yazildigi icin clear isaretiyle sirasi tutarlidir;
+                        # bayat oturum/revision yukarida zaten reddedildi.
+                        _append_transcript_state(record)
                     socketio.emit('transcription_translation_status', {
                         'id': transcription_id, 'status': status, 'revision': transcript_revision})
                     return True
@@ -5571,7 +5842,9 @@ def load_model():
     """Model yükle"""
     data = request.json or {}
     model_name = data.get('model', 'medium')
-    force_cpu = bool(data.get('use_cpu', False))
+    force_cpu, bool_error = _bool_field(data, 'use_cpu', False)
+    if bool_error:
+        return bool_error
     result = transcriber.load_model(model_name, force_cpu=force_cpu)
     return jsonify(result)
 
@@ -5654,7 +5927,9 @@ def hf_token():
 def speaker_settings():
     """Konuşmacı tanıma ayarları"""
     data = request.json or {}
-    enabled = bool(data.get('enabled', False))
+    enabled, bool_error = _bool_field(data, 'enabled', False)
+    if bool_error:
+        return bool_error
     transcriber.diarizer.enabled = enabled
     if not enabled:
         # Kapatilirken pipeline bellegi (ozellikle VRAM) geri verilsin.
@@ -5812,17 +6087,32 @@ def translation_settings():
 @app.route('/api/start', methods=['POST'])
 def start_capture():
     """Yakalamayı başlat"""
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Geçersiz istek'}), 400
     device_id = data.get('device_id')
     if device_id is not None:
+        # Gecersiz cihaz sessizce varsayilan cihaza donusmez.
+        if isinstance(device_id, bool):
+            return jsonify({'success': False, 'error': 'device_id tam sayı olmalı'}), 400
         try:
             device_id = int(device_id)
         except (ValueError, TypeError):
-            device_id = None
+            return jsonify({'success': False, 'error': 'device_id tam sayı olmalı'}), 400
     settings = data.get('settings')
+    if settings is not None and not isinstance(settings, dict):
+        return jsonify({'success': False, 'error': 'settings nesne olmalı'}), 400
     whisper_language = data.get('whisper_language', 'tr')
-    speaker_diarization = data.get('speaker_diarization', False)
+    if not isinstance(whisper_language, str) or whisper_language not in _WHISPER_LANGUAGES:
+        return jsonify({'success': False, 'error': 'Desteklenmeyen dil'}), 400
+    speaker_diarization, bool_error = _bool_field(data, 'speaker_diarization', False)
+    if bool_error:
+        return bool_error
     capture_mode = data.get('capture_mode', 'system')
+    if capture_mode not in ('system', 'mic'):
+        return jsonify({'success': False, 'error': 'capture_mode system veya mic olmalı'}), 400
 
     success, error, session_id = transcriber.start_capture(
         device_id, settings, whisper_language, speaker_diarization, capture_mode
@@ -5947,7 +6237,10 @@ def ptt_mic():
 
 def _ptt_mic_command(data):
     recording_id = str(data.get('recording_id') or '')[:128]
-    active = bool(data.get('active', False))
+    active, bool_error = _bool_field(data, 'active', False)
+    if bool_error:
+        # Gecersiz komut baslat/durdur'a donusmez; kayit/slot yan etkisi yok.
+        return bool_error
     target_lang = str(data.get('target_lang', 'ja') or '').lower()
     device_index = data.get('device_index')
     if device_index is not None:
@@ -5960,6 +6253,12 @@ def _ptt_mic_command(data):
         with transcriber._lifecycle_lock:
             if transcriber._audio_test_active:
                 return jsonify({'success': False, 'error': 'Ses testi sürüyor.'}), 409
+        # Model onkosulu kayit/slot/cihaz acilmadan ONCE: eskiden kullanici
+        # konusup bitirdikten sonra 'Model yüklü değil' ogreniyordu. Ana
+        # yakalama Start yolu ile ayni hazirlik guvencesi.
+        if transcriber.current_model is None:
+            return jsonify({'success': False, 'model_missing': True,
+                            'error': 'Önce bir Whisper modeli seç ve yükle; ardından mikrofonla söyleyebilirsin.'}), 409
         if recording_id and recording_id in mic_recorder._cancelled_recordings:
             # Iptal edilmis id ile start: success+discarded donmek istemciyi
             # 'dinleniyor' gosteriminde birakiyordu (false-success); acik hata don.
@@ -5984,6 +6283,10 @@ def _ptt_mic_command(data):
         # diyerek sesini atmayalim. Rezervasyon stop/iptal yoluna devredilir.
         if not _mic_job_slots.acquire(blocking=False):
             return jsonify({'success': False, 'error': 'Önceki mikrofon kayıtları hâlâ işleniyor; lütfen kısa bir süre bekleyin.'}), 429
+        # Kayit, aygit acilmadan ONCEKI nesle baglanir: start ile bu ornek
+        # arasinda gelen Clear da kaydi bayat sayar (ihtiyatli taraf).
+        with transcriber._lifecycle_lock:
+            start_generation = transcriber._result_generation
         try:
             started = mic_recorder.start(device_index=device_index)
         except Exception:
@@ -6001,6 +6304,7 @@ def _ptt_mic_command(data):
         mic_recorder._job_slot_reserved = True
         mic_recorder.target_lang = target_lang
         mic_recorder.recording_id = recording_id
+        mic_recorder._recording_owner = (recording_id, start_generation)
         _schedule_mic_slot_guard(recording_id)
         return jsonify({'success': True, 'recording': True, 'target_lang': target_lang})
     else:
@@ -6019,13 +6323,32 @@ def _ptt_mic_command(data):
                 owns_slot = _mic_job_slots.acquire(blocking=False)
                 if not owns_slot:
                     return jsonify({'success': False, 'error': 'Önceki mikrofon kayıtları hâlâ işleniyor.'}), 429
-            # Sonuc nesli, kaydin bitis emri islenirken orneklenir: stop()'un
-            # ~1.5sn join'i sirasinda gelen Stop/Reset sonucu bayat isaretler.
+            # Sonuc nesli kaydin BASLADIGI nesildir (B15): bitis anindaki
+            # guncel nesli almak, Clear/Stop'tan once kaydedilmis sesi
+            # temizlenmis yeni gecmise sokuyordu (yeni id aldigi icin
+            # cleared_through esigi de engelleyemiyordu). Sozlesme: kayit
+            # surerken Clear/Stop gelirse kayit IPTAL edilir — aygit kapatilir,
+            # ses atilir, slot bir kez birakilir; Clear sonrasi konusma yeni
+            # bir kayitla yapilir. Sahiplik kaydi olmayan (eski istemci/test)
+            # yolda nesil bitiste orneklenir. Her iki durumda da stop()'un
+            # ~1.5sn join'i sirasinda gelen Stop/Reset, process_mic_audio'nun
+            # nesil denetimiyle bayat isaretlenir.
+            owner = mic_recorder._recording_owner
+            mic_recorder._recording_owner = None
             with transcriber._lifecycle_lock:
-                result_generation = transcriber._result_generation
+                current_generation = transcriber._result_generation
+            if owner is not None and owner[0] == recording_id:
+                result_generation = owner[1]
+            else:
+                result_generation = current_generation
             audio_data = mic_recorder.stop()
             if data.get('discard'):
                 return jsonify({'success': True, 'discarded': True})
+            if result_generation != current_generation:
+                logger.info("Mikrofon kaydi Clear/Stop oncesi basladi; ses atildi")
+                return jsonify({'success': False, 'discarded': True, 'stale': True,
+                                'error': 'Kayıt sürerken geçmiş temizlendi veya yakalama '
+                                         'durduruldu; bu kayıt iptal edildi. Lütfen yeniden konuşun.'}), 409
             target_lang = getattr(mic_recorder, 'target_lang', target_lang)
             if audio_data is None:
                 return jsonify({'success': False, 'error': 'No audio recorded'})
@@ -6121,6 +6444,13 @@ def process_mic_audio(
         # Icerik degil uzunluk: kendi ses kaydiniz da duz-metin logda durmaz
         logger.info(f"Mic transcription tamamlandi ({len(full_text)} karakter)")
 
+        # ASR surerken Clear/Stop geldiyse sonuc zaten yazilmayacak; ceviri
+        # saglayicisina bosuna (ucretli) bir istek daha gitmesin.
+        if (result_generation is not None
+                and result_generation != transcriber._result_generation):
+            emit_stale_result()
+            return
+
         # Translate and Romanize
         translation = ""
         romanized = ""
@@ -6205,8 +6535,11 @@ def process_mic_audio(
                 full_text, force=True, request_snapshot=translation_request
             )
 
-        if not translation:
-            translation = "[Çeviri başarısız]"
+        # Hata isareti ceviri icerigi olarak SAKLANMAZ: ASR basarisi, ceviri ve
+        # okunus durumu ayri alanlarla tasinir (istemci yanlis 'cevrildi'
+        # mesaji gostermesin, ozgun metin yeniden denemeye acik kalsin).
+        translation = str(translation or '').strip()
+        translation_status = 'done' if translation else 'failed'
 
         # Fallback yollarinda (OpenAI JSON parse hatasi / devre disi / basarisiz)
         # 'translation' DeepL/OpenAI ceviriden geliyor ama 'romanized' hep bos
@@ -6215,8 +6548,14 @@ def process_mic_audio(
         # fonetik sadelestirme, ru/el/ka'da GERCEK Kiril/Yunan/Gurcu harf haritasi
         # icerir; ja/zh/ko/ar'da ise boyle bir harf haritasi YOK (kanji/kana,
         # hanzi, Hangul, Arap harfleri oldugu gibi kalir) — o dillerde bos birak.
-        if not romanized and translation and translation != "[Çeviri başarısız]" and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
+        if not romanized and translation and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
             romanized = _normalize_turkish_pronunciation(translation, target_lang)
+        if target_lang == 'tr':
+            romanization_status = 'not_needed'
+        elif not translation:
+            romanization_status = 'failed'
+        else:
+            romanization_status = 'done' if str(romanized or '').strip() else 'missing'
 
         # Stop/Reset, mikrofon çözümlemesi sürerken geldiyse bayat sonucu yeni
         # konuşmaya veya arayüze ekleme.
@@ -6232,6 +6571,8 @@ def process_mic_audio(
             'original': full_text,
             'translation': translation,
             'romanized': romanized,
+            'translation_status': translation_status,
+            'romanization_status': romanization_status,
             'target_lang': target_lang.upper(),
             'timestamp': datetime.now().strftime('%H:%M:%S'),
             'date': datetime.now().strftime('%Y-%m-%d')
@@ -6256,16 +6597,13 @@ def process_mic_audio(
             socketio.emit('ptt_mic_result', result)
 
             transcript_line = (
-                f"[{result['timestamp']}] [Ben - PTT] {full_text} -> {translation} "
+                f"[{result['timestamp']}] [Ben - PTT] {full_text} -> "
+                f"{translation or '(çeviri alınamadı)'} "
                 f"(Okunuş: {romanized})\n")
 
-            # AI cevap-baglami hafizasina 'me' turu olarak ekle: Alt-PTT ile
-            # karsi tarafa GERCEKTEN soylenen (translation) budur; full_text
-            # (Turkce orijinal) anlam netligi icin turkish alaninda tutulur.
-            if translation and translation != "[Çeviri başarısız]":
-                transcriber.conversation_turns.append({
-                    'role': 'me', 'text': translation, 'turkish': full_text,
-                })
+            # Alt-PTT sonucu yalniz bir TASLAKTIR: kullanici yabanci dildeki
+            # ceviriyi henuz karsi tarafa soylemedi. Konusma hafizasina ancak
+            # 'Söyledim' onayi (/api/mark_said) ile girer.
 
         # Dosya yazimi yasam-dongusu kilidinin disinda: yavas disk yazimi
         # stop/reset/baslat gecislerini bloklamasin.
@@ -6281,6 +6619,14 @@ def process_mic_audio(
                 'error': 'Mikrofon sesi işlenirken beklenmeyen bir hata oluştu.'
             })
 
+# Whisper'in destekledigi dil kodlari (yeterince genis); Start ve canli dil
+# degisimi ayni listeyi kullanir.
+_WHISPER_LANGUAGES = frozenset({
+    'auto', 'tr', 'en', 'de', 'ja', 'zh', 'ar', 'fr', 'es',
+    'da', 'sv', 'ka', 'ru', 'ko', 'it', 'pt', 'el', 'sk', 'az', 'fi'
+})
+
+
 @app.route('/api/whisper_language', methods=['POST'])
 def set_whisper_language():
     """Whisper transkripsiyon dilini runtime'da degistir.
@@ -6293,12 +6639,7 @@ def set_whisper_language():
     if not isinstance(lang, str):
         return jsonify({'success': False, 'error': 'language string olmali'}), 400
 
-    # Whisper'in destekledigi dil kodlari (yeterince genis)
-    allowed = {
-        'auto', 'tr', 'en', 'de', 'ja', 'zh', 'ar', 'fr', 'es',
-        'da', 'sv', 'ka', 'ru', 'ko', 'it', 'pt', 'el', 'sk', 'az', 'fi'
-    }
-    if lang not in allowed:
+    if lang not in _WHISPER_LANGUAGES:
         return jsonify({'success': False, 'error': f'Desteklenmeyen dil: {lang}'}), 400
 
     transcriber.whisper_language = None if lang == 'auto' else lang
@@ -6344,6 +6685,8 @@ def get_status():
         # dusturuyordu — index.html resyncAfterReconnect bu alana bakar).
         'session_id': state['session_id'],
         'instance_id': INSTANCE_ID,
+        # 'Söyledim' onayi bu nesle baglanir (bkz. mark_said).
+        'conversation_generation': transcriber._conversation_generation,
     })
 
 
@@ -6606,21 +6949,39 @@ def clear_transcriptions():
     # Model/ceviri icinde bekleyen eski isler, clear'dan sonra listeyi yeniden
     # doldurmasin. Yakalama aciksa sonraki sesler yeni nesille normal devam eder.
     with transcriber._lifecycle_lock:
+        # Commit sirasi: ONCE dayanikli clear isareti (fsync'li), sonra bellek.
+        # Isaret diske yazilamazsa hicbir sey temizlenmez (nesil de ilerlemez):
+        # bellek ve dosya tutarli kalir, restart eski kayitlari "temizlenmis"
+        # sanilan halde geri getirmez; kullanici ayni dugmeyle yeniden dener.
+        # Kilit sirasi korunur: kayit ekleyenler de yasam-dongusu kilidi
+        # altinda yazdigi icin isaretle bellek temizligi arasina kayit giremez.
+        try:
+            _mark_transcript_state_cleared()
+        except OSError as e:
+            # Hata metni yol/icerik tasiyabilir; kullaniciya yalniz genel mesaj.
+            logger.error(f"Kalici temizleme yazilamadi ({type(e).__name__}); gecmis korunuyor")
+            _record_health_error('transcript_clear_failed')
+            return jsonify({
+                'success': False, 'retry': True,
+                'error': 'Geçmiş diske kaydedilemediği için temizlenmedi. '
+                         'Dosya başka bir program tarafından kullanılıyor ya da disk dolu olabilir; '
+                         'lütfen tekrar deneyin.'}), 503
         transcriber._result_generation += 1
         transcriber._utterance_seq += 1
         transcriber.flush_now = False
         transcriber.transcriptions.clear()  # deque'u maxlen ozelligi koruyarak temizle
         transcriber.translate_executor.discard_pending(include_user=True)
-        # Dayanikli kopyaya da isaret birak: restart'ta temizlenmis kayitlar dirilmesin.
-        _mark_transcript_state_cleared()
         transcriber.stats['total_transcriptions'] = 0
         transcriber.context_buffer.clear()  # Context buffer'ı da temizle
         transcriber.conversation_turns.clear()  # AI cevap-baglami hafizasi da sifirlanir
+        transcriber._conversation_generation += 1
+        transcriber._said_confirmations.clear()
         # cleared_through: su ana kadar atanmis en yuksek id. Bu esik sayesinde
         # clear oncesi baslamis bir mic/PTT veya kuyrukta bekleyen kaydin sonucu
         # gec ulasip listeyi yeniden dolduramaz (id esigi frontend tutar).
         socketio.emit('transcriptions_cleared', {
             'instance_id': INSTANCE_ID,
+            'conversation_generation': transcriber._conversation_generation,
             'cleared_through': transcriber._next_transcription_id})
         # Audio kuyruğunu ve yan zaman damgalarini birlikte temizle.
         transcriber._drain_audio_queue()
@@ -6631,6 +6992,7 @@ def clear_transcriptions():
             zero = {'prompt': 0, 'completion': 0, 'reasoning': 0, 'total': 0}
             with resp._token_lock:
                 resp.session_tokens = dict(zero)
+                resp._token_generation = getattr(resp, '_token_generation', 0) + 1
             socketio.emit('ai_token_usage', zero)
     logger.info("Sistem ve ses kuyrugu sifirlandi (Reset)")
     return jsonify({'success': True})
@@ -6642,13 +7004,41 @@ def mark_said():
     gelecek AI cevap onerileri ayni seyi tekrar onermesin / konusma
     akisinin neresinde oldugunu bilsin."""
     data = request.json or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Geçersiz istek'}), 400
     text = str(data.get('text', '') or '').strip()
     turkish = str(data.get('turkish', '') or '').strip()
     if not text:
         return jsonify({'success': False, 'error': 'Metin gerekli'})
     if len(text) > 4000 or len(turkish) > 4000:
         return jsonify({'success': False, 'error': 'Metin çok uzun'}), 400
+    confirmation_id = data.get('confirmation_id')
+    if confirmation_id is not None and (
+            not isinstance(confirmation_id, str)
+            or not 1 <= len(confirmation_id) <= 100):
+        return jsonify({'success': False, 'error': 'confirmation_id geçersiz'}), 400
+    instance_id = data.get('instance_id')
+    generation = data.get('conversation_generation')
+    if generation is not None and type(generation) is not int:
+        return jsonify({'success': False, 'error': 'conversation_generation tam sayı olmalı'}), 400
+    stale_error = ('Bu onay temizlenmiş veya yeniden başlatılmış bir konuşmaya ait; '
+                   'kaydedilmedi.')
     with transcriber._lifecycle_lock:
+        # Sahiplik kilit altinda: clear ile yarisan gecikmis onay eski sozu
+        # yeni konusmaya ekleyemez; baska backend instance'inin onayi da.
+        if instance_id is not None and instance_id != INSTANCE_ID:
+            return jsonify({'success': False, 'stale': True, 'error': stale_error}), 409
+        if (generation is not None
+                and generation != transcriber._conversation_generation):
+            return jsonify({'success': False, 'stale': True, 'error': stale_error}), 409
+        if confirmation_id is not None:
+            if confirmation_id in transcriber._said_confirmations:
+                # Tekrar (cift tiklama / kaybolan yanit sonrasi yeniden deneme):
+                # ikinci tur eklemeden ayni basariyi don.
+                return jsonify({'success': True, 'duplicate': True})
+            transcriber._said_confirmations[confirmation_id] = True
+            while len(transcriber._said_confirmations) > 200:
+                transcriber._said_confirmations.popitem(last=False)
         transcriber.conversation_turns.append({
             'role': 'me', 'text': text, 'turkish': turkish or None,
         })
@@ -6683,7 +7073,10 @@ def cheap_mode():
     """Ucuz mod aç/kapat: acikken tum AI cagrilari (cevap dahil) minimal reasoning
     kullanir; token tuketimi belirgin duser, cevap kalitesi hafif etkilenebilir."""
     data = request.json or {}
-    transcriber.openai_responder.cheap_mode = bool(data.get('enabled', False))
+    enabled, bool_error = _bool_field(data, 'enabled', False)
+    if bool_error:
+        return bool_error
+    transcriber.openai_responder.cheap_mode = enabled
     return jsonify({'success': True, 'enabled': transcriber.openai_responder.cheap_mode})
 
 @app.route('/api/ai_provider', methods=['POST'])
@@ -6702,6 +7095,8 @@ def ai_response_model():
     data = request.json or {}
     model_id = data.get('model')
 
+    if not isinstance(model_id, str):
+        return jsonify({'success': False, 'error': 'model metin olmalı'}), 400
     if transcriber.openai_responder.set_response_model(model_id):
         return jsonify({'success': True, 'model': model_id})
     return jsonify({'success': False, 'error': 'Geçersiz model'})
@@ -6712,6 +7107,8 @@ def ai_translation_model():
     data = request.json or {}
     model_id = data.get('model')
 
+    if not isinstance(model_id, str):
+        return jsonify({'success': False, 'error': 'model metin olmalı'}), 400
     if transcriber.openai_responder.set_model(model_id):
         return jsonify({'success': True, 'model': model_id})
     return jsonify({'success': False, 'error': 'Geçersiz model'})
@@ -6736,7 +7133,16 @@ def ai_response_config():
             label = 'Anthropic' if provider == 'anthropic' else 'OpenAI'
             return jsonify({'success': True, 'provider': provider,
                             'message': f'{label} API key kaydedildi'})
-        return jsonify({'success': False, 'error': 'AI saglayicisi baglantisi basarisiz'})
+        candidate_status = getattr(transcriber.openai_responder,
+                                   'last_key_candidate_status', 'invalid')
+        messages = {
+            'invalid': 'Anahtar sağlayıcı tarafından reddedildi. Mevcut ayar korunuyor.',
+            'unavailable': 'Sağlayıcıya ulaşılamadı; anahtar doğrulanamadı. Mevcut ayar korunuyor, tekrar deneyin.',
+            'superseded': 'Daha yeni bir anahtar denemesi başladı; bu deneme uygulanmadı.',
+        }
+        return jsonify({'success': False, 'key_status': candidate_status,
+                        'error': messages.get(candidate_status,
+                                              'AI saglayicisi baglantisi basarisiz')})
     except Exception as exc:
         logger.error(f"AI Config Error: {exc}", exc_info=True)
         return jsonify({'success': False,
@@ -6771,16 +7177,16 @@ def generate_ai_response():
         logger.warning(f"generate_ai_response: text {len(text)} karakter, 4000'e kirpildi")
         text = text[:4000]
 
-    # Gürültü/halüsinasyon ve anlamsız metinleri tüm modlar için engelle
-    # (Turkce 'Altyazı M.K.' gibi kaliplar dahil; tek merkezi filtre kullanilir)
-    if transcriber._is_likely_hallucination(text):
+    # Akustik halusinasyon filtresi yalniz ses kaynakli cevap isteginde
+    # uygulanir. translate/translate_dual kullanicinin ACIK metin talebidir
+    # (yazilan 'Thank you.' veya 'Music' sesten gelmez); orada filtre gecerli
+    # metni sessizlik sanip saglayiciya hic gondermiyordu. Engellenen istek
+    # bos ceviriyle basari gibi de donmez.
+    if mode == 'answer' and transcriber._is_likely_hallucination(text):
         return jsonify({
-            'success': True,
-            'translation': '',
-            'romanized': '',
-            'turkish': '[Gürültü/Sessizlik algılandı]',
-            'options': [],
-            'detected_lang': ''
+            'success': False,
+            'filtered': True,
+            'error': 'Bu metin gürültü/sessizlik olarak algılandı; cevap üretilmedi.',
         })
 
     ai_slot, busy_response = _begin_ai_request(
@@ -7028,12 +7434,17 @@ def generate_ai_response():
                            + ' Kelime sayısı dile göre yaklaşık hedeftir. Önceki kısa cevap '
                            + 'önerileri yerine bu uzunluğu uygula; kolay seslendirme kuralını koru.\n\n')
             future_order = {}
+            # Iki paralel cagri AYNI saglayici/model/anahtar goruntusunu kullanir;
+            # istek surerken degisen ayar karisik bir cevap uretmez (sonraki
+            # istege yansir).
+            response_snapshot = transcriber.openai_responder.snapshot_response_request()
             for call_index, (style_line, token_cap) in enumerate(style_splits):
                 fut = _ai_executor.submit(
                     transcriber.openai_responder.answer_question,
                     static_head + style_line + length_rule + message_tail,
                     json_mode=True,
                     max_tokens=1800 if response_length == 'detailed' else token_cap,
+                    response_snapshot=response_snapshot,
                 )
                 future_order[fut] = call_index
 
@@ -7072,9 +7483,17 @@ def generate_ai_response():
                         except Exception as emit_err:
                             logger.warning("Kismi oneri socket olayi gonderilemedi: %s", emit_err)
             except FuturesTimeoutError:
-                # Calisan HTTP cagrisi zorla kesilemez; bekleyenleri iptal et.
-                for pending_future in future_order:
-                    pending_future.cancel()
+                # Calisan HTTP cagrisi zorla kesilemez; yalniz bekleyenler iptal
+                # edilir. Hala calisan saglayici isi oldugu surece bu transkriptin
+                # kabul kaydi/kapasitesi BIRAKILMAZ: HTTP yaniti zamaninda doner,
+                # rezervasyon son calisan is bitince callback ile serbest kalir.
+                # Eskiden kayit hemen birakiliyor, ayni transkript icin ikinci
+                # istek eski iki cagri surerken iki cagri daha baslatabiliyordu.
+                still_running = [f for f in future_order
+                                 if not f.cancel() and not f.done()]
+                if still_running:
+                    _release_ai_slot_when_done(ai_slot, still_running)
+                    ai_slot = None
                 done_count = sum(1 for f in future_order if f.done())
                 logger.warning(
                     f"Paralel cevap cagrisi 30sn'de bitmedi; "
