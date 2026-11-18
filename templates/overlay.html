@@ -236,7 +236,11 @@
             const el = document.querySelector('#body .translation-text');
             if (el) {
                 el.textContent = translation;
+                // Durum etiketi gercek ceviriye donusur: canli bolge rolu ve
+                // durum isareti artik bu elemana ait degil.
                 el.classList.remove('translation-pending');
+                el.removeAttribute('role');
+                el.removeAttribute('data-status');
                 return;
             }
             const transcriptEl = document.querySelector('#body .transcript-text');
@@ -258,39 +262,71 @@
             if (lastTranscriptId !== null && Number(data.id) < Number(lastTranscriptId)) return;
             if (lastTranscriptId !== null && Number(data.id) === Number(lastTranscriptId)) {
                 if ((data.revision || 0) < lastTranscriptRevision) return;
-                if ((data.revision || 0) === lastTranscriptRevision) { updateTranslation(data.translation); return; }
+                if ((data.revision || 0) === lastTranscriptRevision) {
+                    // Ayni kaydin ayni surumu (hydrate snapshot'i): yalniz ceviri
+                    // degil, kacirilmis olabilecek ceviri durumu da uygulanir.
+                    if (data.translation) updateTranslation(data.translation);
+                    else if (data.translation_status) updateTranslationState(data.translation_status);
+                    return;
+                }
             }
             document.getElementById('emptyHint')?.remove();
             lastTranscriptId = data.id;
             lastTranscriptText = data.text || '';
             lastTranscriptRevision = data.revision || 0;
-            // Bekleme etiketi yalniz backend'in bir ceviri durumu izledigi
-            // kayitlarda gosterilir; ceviri kapaliyken (status alani yok)
-            // sonsuza dek 'bekleniyor' kalan yapay bir etiket basilmaz.
+            // Durum etiketi render'da basilmaz: backend yeni kaydi status alani
+            // OLMADAN yayinlar, durum ayri olayla gelir. Ceviri kapali kayitta
+            // (status hic gelmez) sonsuza dek 'bekleniyor' kalan etiket olusmaz.
             const translationHtml = data.translation
                 ? `<div class="translation-text">${escapeHtml(data.translation)}</div>`
-                : (data.translation_status
-                    ? '<div class="translation-text translation-pending" role="status">Çeviri bekleniyor…</div>'
-                    : '');
+                : '';
             renderBody(`
                 <div class="transcript-text">${escapeHtml(lastTranscriptText)}</div>
                 ${translationHtml}
                 <button id="aiBtn" onclick="requestAnswer()">Cevap Önerisi</button>
                 <div id="answerArea"></div>
             `);
-            // status alani yoksa render'daki 'Ceviri bekleniyor' etiketi kalsin —
-            // takip eden status olaylari zaten bu el uzerinden gunceller.
-            if (data.translation_status) updateTranslationState(data.translation_status);
+            // Snapshot/duzeltme payload'i durumu tasiyorsa (or. 'pending') hemen goster.
+            if (!data.translation && data.translation_status) updateTranslationState(data.translation_status);
         }
 
+        const TRANSLATION_STATUS_LABELS = {
+            pending: 'Çeviri sırada…',
+            translating: 'Çevriliyor…',
+            failed: 'Çeviri alınamadı · ana pencerede tekrar dene',
+            skipped: 'Çeviri atlandı',
+        };
+
         function updateTranslationState(status) {
-            const el = document.querySelector('.translation-pending');
-            if (!el) return;
-            // 'done' pending etiketin isi degildir: ceviri olayi kacirilmissa
-            // 'ana pencerede ac' diye yaniltici metin birakmak yerine etiketi kaldir.
-            if (status === 'done') { el.remove(); return; }
-            const labels = {failed: 'Çeviri alınamadı · ana pencerede tekrar dene', skipped: 'Çeviri atlandı', pending: 'Çeviri sırada…', translating: 'Çevriliyor…'};
-            el.textContent = labels[status] || 'Çeviri için ana pencerede çeviriyi aç';
+            // Gercek ceviri zaten ekrandaysa durum etiketi onu ezmez.
+            if (document.querySelector('#body .translation-text:not(.translation-pending)')) return;
+            let el = document.querySelector('#body .translation-pending');
+            // 'done' etiketin isi degildir: ceviri olayi kacirilmissa yaniltici
+            // metin birakmak yerine etiketi kaldir (ceviri ayri olayla gelir).
+            if (status === 'done') { el?.remove(); return; }
+            const label = TRANSLATION_STATUS_LABELS[status];
+            if (!label) return;  // bilinmeyen durum icin sahte etiket uretme
+            if (!el) {
+                // Yeni kayit status'suz geldiyse etiket ilk durum olayinda
+                // olusturulur; role=status ekran okuyucuya degisimi duyurur.
+                const transcriptEl = document.querySelector('#body .transcript-text');
+                if (!transcriptEl) return;
+                el = document.createElement('div');
+                el.className = 'translation-text translation-pending';
+                el.setAttribute('role', 'status');
+                transcriptEl.insertAdjacentElement('afterend', el);
+            }
+            el.dataset.status = status;
+            el.textContent = label;
+        }
+
+        // Ana penceredeki 'Öneri uzunluğu' secimi ayni anahtarla saklanir;
+        // backend yalniz bu uc degeri kabul eder, gerisi 'normal'a duser.
+        const RESPONSE_LENGTHS = ['short', 'normal', 'detailed'];
+        function getStoredResponseLength() {
+            let value = null;
+            try { value = whisperStorage.getItem('responseLength'); } catch (_) { /* depolama yoksa varsayilan */ }
+            return RESPONSE_LENGTHS.includes(value) ? value : 'normal';
         }
 
         function requestAnswer() {
@@ -313,6 +349,7 @@
                     text: requestTranscriptText, mode: 'answer',
                     target_lang: whisperStorage.getItem('aiTargetLang') || 'auto',
                     tone: whisperStorage.getItem('aiResponseTone') || 'arkadasca',
+                    response_length: getStoredResponseLength(),
                     request_id: `overlay-${requestInstanceId || 'local'}-${requestTranscriptId}`,
                     transcript_id: requestTranscriptId,
                 })
