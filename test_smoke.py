@@ -969,13 +969,34 @@ def test_translation_backlog():
         t.transcriptions.append({'id': 90, 'text': 'eski'})
         t._translate_async(90, 'eski', request_snapshot, session_id=1, result_generation=7)
         check(t.transcriptions[-1]['translation_status'] == 'skipped', 'atlanmış çeviri görünür değil')
-        t.translator.translate = lambda *args, **kwargs: None
+        provider_calls = []
+        t.translator.translate = lambda *args, **kwargs: (provider_calls.append(args), None)[1]
+        # Terminal 'done' kayıt aynı revision için yeniden çevrilip 'failed'a dönmemeli.
+        done_record = t.transcriptions[1]
         t._translate_async(100, 'hata', request_snapshot, session_id=1, result_generation=7)
-        check(t.transcriptions[1]['translation_status'] == 'failed', 'başarısız çeviri bekliyor görünüyor')
-        event_count = len(emitted)
-        t._set_translation_status(100, 'pending', 999, 7)
-        check(len(emitted) == event_count and t.transcriptions[1]['translation_status'] == 'failed',
-              'eski oturum çeviri durumunu değiştirdi')
+        check(done_record['translation_status'] == 'done' and done_record.get('translation') == 'x',
+              f"tamamlanmış çeviri sonradan bozuldu: {done_record}")
+        check(not provider_calls, 'tamamlanmış kayıt için sağlayıcı yeniden çağrıldı')
+        # Başarısız sağlayıcı: ayrı, henüz bekleyen yeni kayıt kullanılır.
+        failing = {'id': 101, 'text': 'c', 'revision': 0, 'translation_status': 'pending'}
+        t.transcriptions.append(failing)
+        t._translate_async(101, 'hata', request_snapshot, session_id=1, result_generation=7)
+        check(len(provider_calls) == 1, f'bekleyen kayıt sağlayıcıya gitmedi: {provider_calls}')
+        check(failing['translation_status'] == 'failed', 'başarısız çeviri bekliyor görünüyor')
+        # Eski oturum: terminal olmayan kaydı da değiştirememeli (oturum korumasını sına).
+        waiting = {'id': 102, 'text': 'd', 'revision': 0, 'translation_status': 'pending'}
+        t.transcriptions.append(waiting)
+        before = (len(emitted), failing['translation_status'], waiting['translation_status'])
+        t._set_translation_status(101, 'pending', 999, 7)
+        t._set_translation_status(102, 'translating', 999, 7)
+        t._set_translation_status(102, 'translating', 1, 6)
+        check((len(emitted), failing['translation_status'], waiting['translation_status']) == before,
+              f'eski oturum çeviri durumunu değiştirdi: {before} -> '
+              f"{(len(emitted), failing['translation_status'], waiting['translation_status'])}")
+        # Kontrol: güncel oturum aynı bekleyen kaydı gerçekten ilerletebiliyor.
+        check(t._set_translation_status(102, 'translating', 1, 7) is True
+              and waiting['translation_status'] == 'translating',
+              'güncel oturum bekleyen çeviri durumunu ilerletemedi')
     finally:
         t._session_id = saved_sess
         t._result_generation = saved_generation

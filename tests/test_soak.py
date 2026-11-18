@@ -43,17 +43,69 @@ SAMPLE_EVERY = 5.0
 STOP_CYCLE_EVERY = 45
 PTT_CYCLE_EVERY = 7
 AI_CYCLE_EVERY = 11
+# Stub yukte bellek buyumesi sinir (MiB); Windows olcumlu 180sn kosu ~+2 MiB verdi.
+RSS_MAX_GROWTH_MB = float(os.environ.get('SOAK_RSS_MAX_GROWTH_MB', '128'))
+
+
+def _windows_working_set_mb():
+    """GetProcessMemoryInfo ile calisma kumesi (yeni bagimlilik yok)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class _Counters(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD),
+                    ('PageFaultCount', wintypes.DWORD),
+                    ('PeakWorkingSetSize', ctypes.c_size_t),
+                    ('WorkingSetSize', ctypes.c_size_t),
+                    ('QuotaPeakPagedPoolUsage', ctypes.c_size_t),
+                    ('QuotaPagedPoolUsage', ctypes.c_size_t),
+                    ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),
+                    ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+                    ('PagefileUsage', ctypes.c_size_t),
+                    ('PeakPagefileUsage', ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    # 64-bit handle kesilmesin diye imzalar acikca verilir.
+    query = kernel32.K32GetProcessMemoryInfo
+    query.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+    query.restype = wintypes.BOOL
+    counters = _Counters()
+    counters.cb = ctypes.sizeof(_Counters)
+    if not query(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+        return None
+    return counters.WorkingSetSize / (1024.0 * 1024.0)
 
 
 def _rss_mb():
+    """Yerlesik bellek (MiB); olculemiyorsa None — sahte -1 degeri uretilmez."""
+    if sys.platform == 'win32':
+        try:
+            value = _windows_working_set_mb()
+            if value:
+                return value
+        except (OSError, AttributeError, ValueError):
+            pass
     try:
         with open('/proc/self/status') as f:
             for line in f:
                 if line.startswith('VmRSS'):
                     return int(line.split()[1]) / 1024.0
-    except OSError:
+    except (OSError, ValueError, IndexError):
         pass
-    return -1.0
+    try:
+        import psutil  # yalniz kuruluysa; zorunlu bagimlilik degil
+        return psutil.Process().memory_info().rss / (1024.0 * 1024.0)
+    except Exception:                              # noqa: BLE001
+        return None
+
+
+def _rss_supported():
+    return sys.platform == 'win32' or os.path.exists('/proc/self/status')
+
+
+def _round_mb(value):
+    return None if value is None else round(value, 1)
 
 
 class _FeederStream:
@@ -266,7 +318,7 @@ def run_soak(duration):
         while not stop_flag.is_set():
             samples.append({
                 't': round(time.monotonic() - t0, 1),
-                'rss': round(_rss_mb(), 1),
+                'rss': _round_mb(_rss_mb()),
                 'threads': threading.active_count(),
                 'queue': t.audio_queue.qsize(),
                 'news': emitted['news'],
@@ -310,7 +362,7 @@ def run_soak(duration):
         'errors': errors[:20],
         'http_status_tail': http_status[-10:],
         'http_non2xx': sum(1 for _p, s in http_status if s >= 400),
-        'rss_start': baseline_rss, 'rss_end': _rss_mb(),
+        'rss_start': _round_mb(baseline_rss), 'rss_end': _round_mb(_rss_mb()),
         'threads_start': baseline_threads,
         'threads_end': threading.active_count(),
         'model_calls': model_calls,
@@ -322,12 +374,42 @@ def run_soak(duration):
         'ai_responder_calls': fake_responder.calls,
     }
     q = [s['queue'] for s in samples] or [0]
-    rss = [s['rss'] for s in samples] or [0]
+    rss = [s['rss'] for s in samples if s['rss'] is not None]
     report['queue_max'] = max(q)
-    report['rss_max'] = max(rss)
-    report['rss_delta'] = round(report['rss_end'] - baseline_rss, 1)
+    # Desteklenmeyen olcum 'unsupported' kalir; -1 farki 0 buyume gibi gorunmez.
+    report['rss_samples'] = len(rss)
+    report['rss_supported'] = (baseline_rss is not None and report['rss_end'] is not None
+                               and bool(rss))
+    if report['rss_supported']:
+        report['rss_max'] = max(rss)
+        report['rss_delta'] = round(report['rss_end'] - baseline_rss, 1)
+        report['rss_peak_delta'] = round(max(rss) - baseline_rss, 1)
+    else:
+        report['rss_max'] = report['rss_delta'] = report['rss_peak_delta'] = 'unsupported'
     report['threads_delta'] = report['threads_end'] - baseline_threads
     return report, t
+
+
+class MemoryProbeTests(unittest.TestCase):
+    """Hizli: soak kosmadan bellek olcumunun gercekten alindigini dogrular."""
+
+    def test_rss_probe_measures_on_supported_platforms(self):
+        value = _rss_mb()
+        if not _rss_supported():
+            self.skipTest('bu platformda bellek olcumu desteklenmiyor')
+        self.assertIsNotNone(value, 'desteklenen platformda bellek olculemedi')
+        self.assertGreater(value, 1.0, f'gercekci olmayan bellek degeri: {value}')
+        self.assertLess(value, 1024.0 * 1024.0, f'gercekci olmayan bellek degeri: {value}')
+
+    def test_rss_probe_tracks_allocation(self):
+        if not _rss_supported():
+            self.skipTest('bu platformda bellek olcumu desteklenmiyor')
+        before = _rss_mb()
+        block = np.ones(64 * 1024 * 1024, dtype=np.uint8)  # 64 MiB, sayfalari dokunulmus
+        after = _rss_mb()
+        del block
+        self.assertGreater(after - before, 32.0,
+                           f'olcum ayrilan bellegi gormedi: {before} -> {after}')
 
 
 class SoakTests(unittest.TestCase):
@@ -341,6 +423,14 @@ class SoakTests(unittest.TestCase):
                 print(f'{k}: {v}')
         print('=== /SOAK RAPORU ===\n')
         self.assertFalse(t.is_running, 'soak sonunda capture hala calisiyor')
+        if _rss_supported():
+            self.assertTrue(report['rss_supported'],
+                            'bellek olcumu desteklenen platformda alinamadi')
+            self.assertGreaterEqual(report['rss_samples'], 1, 'hic bellek ornegi yok')
+            self.assertLessEqual(report['rss_delta'], RSS_MAX_GROWTH_MB,
+                                 f'bellek buyumesi supheli: +{report["rss_delta"]} MiB')
+            self.assertLessEqual(report['rss_peak_delta'], RSS_MAX_GROWTH_MB,
+                                 f'tepe bellek buyumesi supheli: +{report["rss_peak_delta"]} MiB')
         self.assertFalse(report['errors'],
                          f'soak sirasinda hata: {report["errors"]}')
         self.assertLessEqual(report['threads_delta'], 25,

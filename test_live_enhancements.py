@@ -2,9 +2,12 @@
 
 import os
 import tempfile
+import threading
 import unittest
 from collections import deque
 from unittest.mock import patch
+
+from concurrent.futures import Future
 
 import numpy as np
 
@@ -14,14 +17,31 @@ os.environ['WHISPER_SKIP_API_VERIFY'] = '1'
 os.environ['WHISPER_SPEAKER_PROFILE_FILE'] = os.path.join(_private_state.name, 'speakers.json')
 
 import buyedektir  # noqa: E402
+from translation_scheduler import BoundedTranslationExecutor, TranslationQueueFull  # noqa: E402
 
 
 class DeferredExecutor:
+    """BoundedTranslationExecutor sözleşmesi; işler çalıştırılmadan bekletilir."""
+
     def __init__(self):
         self.jobs = []
 
-    def submit(self, fn, *args, **kwargs):
-        self.jobs.append((fn, args, kwargs))
+    def submit_bounded(self, fn, *args, user_initiated=False):
+        future = Future()
+        self.jobs.append((fn, args, {'user_initiated': user_initiated}, future))
+        return future, []
+
+    def submit(self, fn, *args):
+        return self.submit_bounded(fn, *args, user_initiated=True)[0]
+
+    def discard_pending(self, include_user=False):
+        kept, discarded = [], []
+        for job in self.jobs:
+            (discarded if include_user or not job[2]['user_initiated'] else kept).append(job)
+        self.jobs = kept
+        for job in discarded:
+            job[3].cancel()
+        return [job[1] for job in discarded]
 
 
 class LiveEnhancementTests(unittest.TestCase):
@@ -81,7 +101,10 @@ class LiveEnhancementTests(unittest.TestCase):
         self.assertEqual(self.t.conversation_turns[0]['text'], 'yeni söz')
         self.assertEqual(self.t.context_buffer[0], 'yeni söz')
         self.assertEqual(len(self.t.translate_executor.jobs), 1)
-        self.assertEqual(self.t.translate_executor.jobs[0][1][-1], 1)
+        job_args, job_options = self.t.translate_executor.jobs[0][1:3]
+        # (id, metin, snapshot, oturum, nesil, sıra, revision, persist)
+        self.assertEqual((job_args[0], job_args[1], job_args[6], job_args[7]), (7, 'yeni söz', 1, True))
+        self.assertTrue(job_options['user_initiated'])
         stale = self.client.post('/api/transcriptions/7/correct', json={
             'text': 'geç gelen', 'revision': 0})
         self.assertEqual(stale.status_code, 409)
@@ -183,16 +206,42 @@ class LiveEnhancementTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(captured[0]['source_lang'], 'EN')
 
+    def assert_correction_rejected_unchanged(self, response, before, emit):
+        # Kapasite reddi: 503, metin/revision/çeviri ve bellek hiç değişmemeli.
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json['success'])
+        self.assertEqual(self.t.transcriptions[0], before)
+        self.assertEqual(self.t.conversation_turns[0]['text'], 'eski söz')
+        self.assertEqual(list(self.t.context_buffer), ['eski söz'])
+        self.assertFalse([c for c in emit.call_args_list
+                          if c.args and c.args[0] in ('transcription_corrected',
+                                                      'transcription_translation_status')])
+
     def test_correction_queue_failure_is_broadcast(self):
-        with patch.object(self.t.translate_executor, 'submit', side_effect=RuntimeError('closed')), \
-                patch.object(buyedektir.socketio, 'emit') as emit:
+        before = dict(self.t.transcriptions[0])
+        for error in (RuntimeError('closed'), TranslationQueueFull('full')):
+            with self.subTest(error=type(error).__name__),                     patch.object(self.t.translate_executor, 'submit_bounded', side_effect=error),                     patch.object(buyedektir.socketio, 'emit') as emit:
+                response = self.client.post('/api/transcriptions/7/correct', json={
+                    'text': 'yeni söz', 'revision': 0})
+                self.assert_correction_rejected_unchanged(response, before, emit)
+        buyedektir._append_transcript.assert_not_called()
+
+    def test_correction_rejected_by_real_full_scheduler(self):
+        # Gerçek sınırlı kuyruk: tek worker meşgul, tek bekleme yeri korumalı işle dolu.
+        executor = BoundedTranslationExecutor(max_workers=1, max_pending=1)
+        release, started = threading.Event(), threading.Event()
+        self.addCleanup(executor.shutdown, wait=True, cancel_futures=True)
+        self.addCleanup(release.set)
+        executor.submit_bounded(lambda: (started.set(), release.wait(5)), user_initiated=True)
+        self.assertTrue(started.wait(5))
+        executor.submit_bounded(lambda: None, user_initiated=True)
+        self.t.translate_executor = executor
+        before = dict(self.t.transcriptions[0])
+        with patch.object(buyedektir.socketio, 'emit') as emit:
             response = self.client.post('/api/transcriptions/7/correct', json={
                 'text': 'yeni söz', 'revision': 0})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json['record']['translation_status'], 'failed')
-        events = [call.args[1] for call in emit.call_args_list
-                  if call.args[0] == 'transcription_translation_status']
-        self.assertEqual(events, [{'id': 7, 'status': 'failed', 'revision': 1}])
+        self.assert_correction_rejected_unchanged(response, before, emit)
+        self.assertEqual(executor.snapshot()['pending'], 1)
 
     def test_correction_log_failure_does_not_undo_success(self):
         with patch.object(buyedektir, '_append_transcript', side_effect=OSError('disk full')):
