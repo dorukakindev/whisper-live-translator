@@ -20,7 +20,6 @@
 
 const path = require('path');
 const fs = require('fs');
-const packager = require('electron-packager');
 
 const KEEP_FILES = new Set([
   'main.js',
@@ -63,15 +62,74 @@ const SUSPECT_PATTERNS = [
   /secret/i,
   /credential/i,
 ];
-const SECRET_PATTERNS = [
-  /\b(?:sk-|csk-|gsk_|hf_)[A-Za-z0-9_-]{20,}\b/g,
-  /\bAIza[A-Za-z0-9_-]{25,}\b/g,
-  /\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:fx\b/ig,
+// Her kuralin kisa bir kodu var: rapora yalnizca dosya yolu + kural kodu
+// yazilir, eslesen degerin kendisi ASLA loglanmaz (log da sizinti olur).
+const SECRET_RULES = [
+  { code: 'ANAHTAR_ONEKLI', re: /\b(?:sk-|csk-|gsk_|hf_)[A-Za-z0-9_-]{20,}\b/g },
+  { code: 'GOOGLE_API', re: /\bAIza[A-Za-z0-9_-]{25,}\b/g },
+  { code: 'DEEPL_FREE', re: /\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:fx\b/ig },
 ];
 
 function isPlaceholderSecret(value) {
   const body = value.replace(/^(?:sk-|csk-|gsk_|hf_|AIza)/i, '');
-  return /^x+$/i.test(body) || /(?:example|your[_-]?key|buraya)/i.test(value);
+  // xxxx..., 0000..., ***... gibi tek karakter tekrarlari ve acik yer tutucu
+  // kelimeleri (.env.example ve belgelerdeki ornekler) alarm uretmemeli.
+  return /^x+$/i.test(body)
+    || /^(.)\1+$/.test(body.replace(/[-_]/g, ''))
+    || /(?:example|ornek|your[_-]?(?:api[_-]?)?key|buraya|placeholder|dummy|changeme|replace[_-]?me)/i.test(value);
+}
+
+// Ozel (git-ignore'lu, yayimlanmayan) yerel dosyalar: kaynak modunda hem ad
+// hem icerik taramasindan muaf. .env.example BURADA YOK: Git'te takipli ve
+// yayimlanabilir bir sablondur; ad kontrolunden muaf ama ICERIGI taranir.
+const PRIVATE_LOCAL_FILES = new Set([
+  '.env', 'speaker_profiles.json', 'transcriptions.txt', 'buyedektir.log'
+]);
+const ENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template|dist)$/i;
+
+// Icerik taramasi politikasi: bilinen metin uzantilari dogrudan, bilinmeyen
+// uzantilar ise boyut sinirinin altindaysa ve ilk baytlarda NUL yoksa (metin
+// koklama) taranir. Bilinen ikili uzantilar hic okunmaz.
+const TEXT_EXT_RE = /\.(?:js|cjs|mjs|ts|jsx|tsx|py|pyw|html?|css|json|jsonc|txt|md|markdown|ya?ml|toml|ini|cfg|conf|env|properties|xml|svg|csv|bat|cmd|ps1|sh|log)$/i;
+const BINARY_EXT_RE = /\.(?:png|jpe?g|gif|ico|icns|webp|bmp|woff2?|ttf|otf|eot|mp3|wav|ogg|flac|m4a|mp4|webm|zip|7z|gz|tar|exe|dll|node|pak|bin|dat|asar|pdf|pyc|so|dylib|onnx|pt|pth|safetensors)$/i;
+const MAX_TEXT_SCAN_BYTES = 8 * 1024 * 1024;   // bilinen metin uzantisi
+const MAX_SNIFF_SCAN_BYTES = 1024 * 1024;      // uzantisiz/bilinmeyen dosya
+const SNIFF_BYTES = 8192;
+
+function looksLikeText(full) {
+  let fd;
+  try {
+    fd = fs.openSync(full, 'r');
+    const buf = Buffer.alloc(SNIFF_BYTES);
+    const n = fs.readSync(fd, buf, 0, SNIFF_BYTES, 0);
+    return !buf.subarray(0, n).includes(0);
+  } catch (_) {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function shouldScanContent(full, name) {
+  if (BINARY_EXT_RE.test(name)) return false;
+  let size;
+  try { size = fs.statSync(full).size; } catch (_) { return false; }
+  if (TEXT_EXT_RE.test(name) || ENV_TEMPLATE_RE.test(name)) {
+    return size <= MAX_TEXT_SCAN_BYTES;
+  }
+  return size <= MAX_SNIFF_SCAN_BYTES && looksLikeText(full);
+}
+
+// Eslesen kural kodlarini dondurur (deger degil).
+function findSecretRules(content) {
+  const codes = [];
+  for (const rule of SECRET_RULES) {
+    rule.re.lastIndex = 0;
+    const hit = Array.from(content.matchAll(rule.re))
+      .some((match) => !isPlaceholderSecret(match[0]));
+    if (hit) codes.push(rule.code);
+  }
+  return codes;
 }
 
 function scanForLeaks(rootDir, sourceMode = false) {
@@ -80,39 +138,35 @@ function scanForLeaks(rootDir, sourceMode = false) {
     '.git', '.venv', 'venv', 'node_modules', 'dist', 'artifacts', '.claude', '.codex',
     'whisper_models', '.pytest_cache', '__pycache__'
   ]);
-  const allowedLocalFiles = new Set([
-    '.env', '.env.example', 'speaker_profiles.json', 'transcriptions.txt', 'buyedektir.log'
-  ]);
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (sourceMode && skippedSourceDirs.has(entry.name)) continue;
         walk(full);
-      } else {
+      } else if (entry.isFile()) {
         const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+        // Paket modunda node_modules ucuncu taraf koddur: hem bize ait degil
+        // hem de ornek anahtar metinleri tasiyabilir; tarama suresini de korur.
         const isThirdParty = rel.split('/').includes('node_modules');
-        const allowedLocal = sourceMode && (
-          allowedLocalFiles.has(rel) || /^transcriptions\.txt\.\d+$/i.test(rel)
+        if (isThirdParty) continue;
+        const privateLocal = sourceMode && (
+          PRIVATE_LOCAL_FILES.has(rel) || /^transcriptions\.txt\.\d+$/i.test(rel)
         );
-        if (!isThirdParty && !allowedLocal
+        if (privateLocal) continue;
+        // Kaynak deposundaki .env.example ad kontrolunden muaf (beklenen
+        // sablon), ama icerigi asagida taranir. Pakette ise hic olmamali.
+        const envTemplate = sourceMode && ENV_TEMPLATE_RE.test(entry.name);
+        if (!envTemplate
             && (SUSPECT_PATTERNS.some((re) => re.test(entry.name))
                 || /^1\s*saat\.txt$/i.test(entry.name))) {
           leaks.push(full);
         }
-        // Kendi metin kaynaklarinin ICERIGINI de tara. node_modules ve ikili
-        // dosyalar hem bize ait degil hem de ornek anahtar metinleri tasiyabilir.
-        if (!isThirdParty && !allowedLocal
-            && (sourceMode
-              ? /\.(?:js|py|html|json|txt)$/i.test(entry.name)
-              : /\.(?:js|py|html|json)$/i.test(entry.name))) {
-          const content = fs.readFileSync(full, 'utf8');
-          const hasSecret = SECRET_PATTERNS.some((re) => {
-            re.lastIndex = 0;
-            return Array.from(content.matchAll(re))
-              .some((match) => !isPlaceholderSecret(match[0]));
-          });
-          if (hasSecret) leaks.push(full + ' [icerik]');
+        if (shouldScanContent(full, entry.name)) {
+          let content;
+          try { content = fs.readFileSync(full, 'utf8'); } catch (_) { continue; }
+          const codes = findSecretRules(content);
+          if (codes.length) leaks.push(full + ' [icerik:' + codes.join(',') + ']');
         }
       }
     }
@@ -150,6 +204,8 @@ function scanSourceOrFail() {
 }
 
 async function build() {
+  // Modul olarak (testten) yuklenince electron-packager gerekmesin diye gec yukle.
+  const packager = require('electron-packager');
   warnIfDistStale();
   if (!scanSourceOrFail()) {
     process.exitCode = 1;
@@ -203,11 +259,17 @@ async function build() {
   console.log('Guvenlik taramasi temiz: hassas/kisisel dosya adi bulunamadi.');
 }
 
-if (process.argv.includes('--scan-source')) {
-  if (!scanSourceOrFail()) process.exitCode = 1;
-} else {
-  build().catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-  });
+module.exports = { scanForLeaks, isKept, isPlaceholderSecret, SECRET_RULES };
+
+// Yalnizca dogrudan calistirilinca (node build.js) paketle/tara; test
+// require() ettiginde hicbir yan etki olmasin.
+if (require.main === module) {
+  if (process.argv.includes('--scan-source')) {
+    if (!scanSourceOrFail()) process.exitCode = 1;
+  } else {
+    build().catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    });
+  }
 }
