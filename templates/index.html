@@ -4973,6 +4973,10 @@
                     invalidateReplyCockpit('Geçmiş temizlendi.');
                     invalidateAiChat();
                     showAlert('Sistem ve hafıza sıfırlandı', 'success');
+                } else {
+                    // Kalici temizleme diske yazilamadi: backend hicbir seyi
+                    // silmedi; liste korunur, kullanici yeniden deneyebilir.
+                    showAlert(data.error || 'Sıfırlama kaydedilemedi; lütfen tekrar deneyin.', 'error');
                 }
             } catch (error) {
                 showAlert(`Sıfırlama hatası: ${error.message}`, 'error');
@@ -5015,6 +5019,10 @@
                     invalidateReplyCockpit('Geçmiş temizlendi.');
                     invalidateAiChat();
                     showAlert('Kayıtlar temizlendi', 'success');
+                } else {
+                    // Kalici temizleme diske yazilamadi: backend hicbir seyi
+                    // silmedi; liste korunur, kullanici yeniden deneyebilir.
+                    showAlert(data.error || 'Kayıtlar temizlenemedi; lütfen tekrar deneyin.', 'error');
                 }
             } catch (error) {
                 showAlert(`Hata: ${error.message}`, 'error');

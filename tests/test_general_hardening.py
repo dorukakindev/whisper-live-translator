@@ -35,8 +35,12 @@ class TranscriptDurabilityTests(unittest.TestCase):
         self.ns = dict(os=__import__('os'), json=json, logger=logging.getLogger(__name__),
                        TRANSCRIPT_STATE_FILE=str(self.path), TRANSCRIPT_MAX_BYTES=1024 * 1024,
                        INSTANCE_ID='synthetic-durability-instance',
-                       _transcript_file_lock=threading.Lock())
-        for name in ('_append_line_locked', '_append_transcript_state', '_load_transcript_state'):
+                       _transcript_file_lock=threading.Lock(),
+                       _state_compacted_bytes=0, _STATE_SNAPSHOT_MARKER='{"snapshot": true}\n',
+                       _STATE_MAX_RECORDS=1000)
+        for name in ('_append_line_locked', '_append_transcript_state', '_load_transcript_state',
+                     '_append_state_line_locked', '_compact_transcript_state_locked',
+                     '_read_state_lines', '_legacy_state_lines', '_fold_transcript_state_lines'):
             load_function(name, self.ns)
 
     def test_partial_utf8_line_does_not_hide_healthy_history(self):

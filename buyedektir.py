@@ -314,40 +314,60 @@ def _append_transcript_state(record):
             snapshot.pop('translation_status', None)
         line = json.dumps(snapshot, ensure_ascii=False, default=str) + "\n"
         with _transcript_file_lock:
-            _append_line_locked(TRANSCRIPT_STATE_FILE, line)
+            _append_state_line_locked(line)
     except Exception as e:
         logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
 
 def _mark_transcript_state_cleared():
     """Clear: son isaret satirindan onceki kayitlar geri yuklenmez. Isaret de
     ayni kilit sirasindan gectigi icin bellekteki clear ile dosya icergi
-    cakismaz."""
-    try:
-        with _transcript_file_lock:
-            _append_line_locked(TRANSCRIPT_STATE_FILE, '{"clear": true}\n')
-    except Exception as e:
-        logger.warning(f"Transkript durum isareti yazilamadi: {e}")
+    cakismaz. Yazim/fsync hatasi YUTULMAZ, cagirana OSError olarak firlar:
+    diske ulasmayan clear'i /api/clear basari diye bildirmemeli (restart
+    eski kayitlari geri getirirdi)."""
+    with _transcript_file_lock:
+        _append_state_line_locked('{"clear": true}\n', durable=True)
 
-def _load_transcript_state():
-    """transcriptions.state.jsonl kuyrugundan transkript listesini geri kur.
-    Bozuk satirlar atlanir; ayni id icin en son yazim gecerlidir; en son
-    clear isaretinden onceki her sey dusurulur. Dosya yoksa bos liste."""
-    if not os.path.exists(TRANSCRIPT_STATE_FILE):
+# Durum dosyasi log degil, bellek listesinin dayanikli kopyasidir. Eskiden
+# .txt ile ayni rotasyonu kullaniyordu: sinirda tum dosya .1'e tasiniyor,
+# loader yalniz aktif dosyayi okudugu icin restart'ta yalniz rotasyon sonrasi
+# kayitlar donuyordu (700 kayittan 49'u). Simdi sinirda dosya, guncel durumun
+# snapshot'iyla (id basina son revizyon, son clear sonrasi, en fazla 1000)
+# gecici dosya + os.replace ile atomik olarak yeniden yazilir.
+# Sikistirma sonrasi boyut: snapshot'in kendisi siniri asiyorsa (cok uzun
+# kayitlar) her eklemede yeniden sikistirmamak icin esik buna gore buyur.
+_state_compacted_bytes = 0
+# Snapshot'in ilk satiri: clear gibi kendinden onceki her seyi keser, boylece
+# eski surumun biraktigi .1 yedegi snapshot'tan sonra yeniden okunmaz.
+_STATE_SNAPSHOT_MARKER = '{"snapshot": true}\n'
+_STATE_MAX_RECORDS = 1000  # transcriber.transcriptions deque maxlen ile ayni
+
+def _read_state_lines(path):
+    try:
+        with open(path, 'rb') as f:
+            return f.readlines()
+    except FileNotFoundError:
+        return []
+
+def _legacy_state_lines(path):
+    """Eski surum rotasyonunun biraktigi .1 yedegi aktif dosyanin dogrudan
+    oncesidir; ikisi tek log gibi okunur (clear/snapshot isaretleri .1'i de
+    keser). Yedek kopyalama yolu .2/.3 de uretmisse sira belirsizdir;
+    temizlenmis kaydi diriltmemek icin hicbir yedek birlestirilmez."""
+    if any(os.path.exists(path + suffix) for suffix in ('.2', '.3')):
         return []
     try:
-        # Kesilen son UTF-8 satiri saglam onceki kayitlari engellemesin.
-        with open(TRANSCRIPT_STATE_FILE, 'rb') as f:
-            lines = f.readlines()[-8000:]
+        return _read_state_lines(path + '.1')
     except OSError:
         return []
-    cut = 0
-    for idx, line in enumerate(lines):
-        if line.strip() == b'{"clear": true}':
-            cut = idx + 1
+
+def _fold_transcript_state_lines(lines):
+    """Satirlari sirayla katla: clear/snapshot isareti oncesini sifirlar, ayni
+    id icin son yazim gecerli. Bozuk/kesik satirlar (crash'te yarim kalan son
+    satir dahil) atlanir."""
     by_id = {}
-    for line in lines[cut:]:
+    for raw in lines:
         try:
-            line = line.decode('utf-8').strip()
+            line = raw.decode('utf-8').strip()
         except UnicodeError:
             continue
         if not line.startswith('{'):
@@ -356,10 +376,100 @@ def _load_transcript_state():
             record = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(record, dict):
+            continue
+        if 'id' not in record and (record.get('clear') is True
+                                   or record.get('snapshot') is True):
+            by_id = {}
+            continue
         rid = record.get('id')
         if isinstance(rid, int) and not isinstance(rid, bool) and rid > 0:
             by_id[rid] = record
-    return [by_id[rid] for rid in sorted(by_id)[-1000:]]
+    return [by_id[rid] for rid in sorted(by_id)[-_STATE_MAX_RECORDS:]]
+
+def _compact_transcript_state_locked(pending_line):
+    """_transcript_file_lock altinda: mevcut durum + pending_line'i katlayip
+    dosyayi snapshot ile degistir. Basariliysa True (pending_line snapshot'a
+    dahildir, ayrica eklenmez). Okuma/yazma/os.replace hatasinda (orn. Windows
+    dosya kilidi) eski dosya oldugu gibi kalir, gecici dosya silinir ve False
+    doner; cagiran satiri eski dosyaya ekler — veri kaybi yerine sinir asilir."""
+    global _state_compacted_bytes
+    path = TRANSCRIPT_STATE_FILE
+    tmp_path = path + '.tmp'
+    try:
+        lines = _legacy_state_lines(path) + _read_state_lines(path)
+        lines.append(pending_line.encode('utf-8'))
+        records = _fold_transcript_state_lines(lines)
+        payload = _STATE_SNAPSHOT_MARKER + ''.join(
+            json.dumps(rec, ensure_ascii=False, default=str) + '\n'
+            for rec in records)
+        with open(tmp_path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except OSError as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        # Kilit surerse her eklemede 5MB'i yeniden okumayalim: esigi buyut.
+        try:
+            _state_compacted_bytes = max(_state_compacted_bytes,
+                                         os.path.getsize(path))
+        except OSError:
+            pass
+        logger.warning(f"Transkript durum dosyasi sikistirilamadi ({type(e).__name__}); "
+                       "kayitlar mevcut dosyaya eklenmeye devam ediyor")
+        return False
+    _state_compacted_bytes = len(payload.encode('utf-8'))
+    # Snapshot isareti eski .1 yedegini zaten keser; yine de birakmayalim.
+    # (.2/.3 varken .1 okunmadigi icin o durumda dokunulmaz.)
+    if not any(os.path.exists(path + s) for s in ('.2', '.3')):
+        try:
+            os.remove(path + '.1')
+        except OSError:
+            pass
+    return True
+
+def _append_state_line_locked(line, durable=False):
+    """_transcript_file_lock tutulurken durum dosyasina satir ekle. Sinir
+    asilirsa once atomik sikistirmayi dene. Hata cagirana firlar.
+    durable=True (clear isareti) satiri fsync ile diske indirir."""
+    path = TRANSCRIPT_STATE_FILE
+    try:
+        size = os.path.getsize(path)
+    except FileNotFoundError:
+        size = 0
+    limit = max(TRANSCRIPT_MAX_BYTES, 2 * _state_compacted_bytes)
+    if size and size + len(line.encode('utf-8')) > limit:
+        if _compact_transcript_state_locked(line):
+            return
+    prefix = ''
+    if size:
+        # Crash'te yarim kalan son satir yeni kaydi kendine yapistirmasin.
+        with open(path, 'rb') as f:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b'\n':
+                prefix = '\n'
+    with open(path, 'a', encoding='utf-8', newline='\n') as f:
+        f.write(prefix + line)
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
+
+def _load_transcript_state():
+    """transcriptions.state.jsonl'den transkript listesini geri kur.
+    Bozuk satirlar atlanir; ayni id icin en son yazim gecerlidir; en son
+    clear/snapshot isaretinden onceki her sey dusurulur. Eski surumden kalan
+    .1 rotasyon yedegi aktif dosyanin onune eklenerek okunur. Dosya yoksa
+    bos liste."""
+    path = TRANSCRIPT_STATE_FILE
+    try:
+        lines = _legacy_state_lines(path) + _read_state_lines(path)
+    except OSError:
+        return []
+    return _fold_transcript_state_lines(lines)
 
 @lru_cache(maxsize=8)
 def _resample_filter(up, down):
@@ -2673,6 +2783,10 @@ class MicRecorder:
         self._command_lock = threading.Lock()
         self._cancelled_recordings = deque(maxlen=64)
         self.recording_id = None
+        # (recording_id, _result_generation) — kaydin BASLADIGI nesil. Bitiste
+        # guncel nesil degil bu kullanilir: Clear/Stop'tan once baslayan ses
+        # yeni gecmise dusmez (bkz. _ptt_mic_command).
+        self._recording_owner = None
         self._job_slot_reserved = False
         self._slot_reservation_timer = None
         self.is_recording = False
@@ -5984,6 +6098,10 @@ def _ptt_mic_command(data):
         # diyerek sesini atmayalim. Rezervasyon stop/iptal yoluna devredilir.
         if not _mic_job_slots.acquire(blocking=False):
             return jsonify({'success': False, 'error': 'Önceki mikrofon kayıtları hâlâ işleniyor; lütfen kısa bir süre bekleyin.'}), 429
+        # Kayit, aygit acilmadan ONCEKI nesle baglanir: start ile bu ornek
+        # arasinda gelen Clear da kaydi bayat sayar (ihtiyatli taraf).
+        with transcriber._lifecycle_lock:
+            start_generation = transcriber._result_generation
         try:
             started = mic_recorder.start(device_index=device_index)
         except Exception:
@@ -6001,6 +6119,7 @@ def _ptt_mic_command(data):
         mic_recorder._job_slot_reserved = True
         mic_recorder.target_lang = target_lang
         mic_recorder.recording_id = recording_id
+        mic_recorder._recording_owner = (recording_id, start_generation)
         _schedule_mic_slot_guard(recording_id)
         return jsonify({'success': True, 'recording': True, 'target_lang': target_lang})
     else:
@@ -6019,13 +6138,32 @@ def _ptt_mic_command(data):
                 owns_slot = _mic_job_slots.acquire(blocking=False)
                 if not owns_slot:
                     return jsonify({'success': False, 'error': 'Önceki mikrofon kayıtları hâlâ işleniyor.'}), 429
-            # Sonuc nesli, kaydin bitis emri islenirken orneklenir: stop()'un
-            # ~1.5sn join'i sirasinda gelen Stop/Reset sonucu bayat isaretler.
+            # Sonuc nesli kaydin BASLADIGI nesildir (B15): bitis anindaki
+            # guncel nesli almak, Clear/Stop'tan once kaydedilmis sesi
+            # temizlenmis yeni gecmise sokuyordu (yeni id aldigi icin
+            # cleared_through esigi de engelleyemiyordu). Sozlesme: kayit
+            # surerken Clear/Stop gelirse kayit IPTAL edilir — aygit kapatilir,
+            # ses atilir, slot bir kez birakilir; Clear sonrasi konusma yeni
+            # bir kayitla yapilir. Sahiplik kaydi olmayan (eski istemci/test)
+            # yolda nesil bitiste orneklenir. Her iki durumda da stop()'un
+            # ~1.5sn join'i sirasinda gelen Stop/Reset, process_mic_audio'nun
+            # nesil denetimiyle bayat isaretlenir.
+            owner = mic_recorder._recording_owner
+            mic_recorder._recording_owner = None
             with transcriber._lifecycle_lock:
-                result_generation = transcriber._result_generation
+                current_generation = transcriber._result_generation
+            if owner is not None and owner[0] == recording_id:
+                result_generation = owner[1]
+            else:
+                result_generation = current_generation
             audio_data = mic_recorder.stop()
             if data.get('discard'):
                 return jsonify({'success': True, 'discarded': True})
+            if result_generation != current_generation:
+                logger.info("Mikrofon kaydi Clear/Stop oncesi basladi; ses atildi")
+                return jsonify({'success': False, 'discarded': True, 'stale': True,
+                                'error': 'Kayıt sürerken geçmiş temizlendi veya yakalama '
+                                         'durduruldu; bu kayıt iptal edildi. Lütfen yeniden konuşun.'}), 409
             target_lang = getattr(mic_recorder, 'target_lang', target_lang)
             if audio_data is None:
                 return jsonify({'success': False, 'error': 'No audio recorded'})
@@ -6120,6 +6258,13 @@ def process_mic_audio(
 
         # Icerik degil uzunluk: kendi ses kaydiniz da duz-metin logda durmaz
         logger.info(f"Mic transcription tamamlandi ({len(full_text)} karakter)")
+
+        # ASR surerken Clear/Stop geldiyse sonuc zaten yazilmayacak; ceviri
+        # saglayicisina bosuna (ucretli) bir istek daha gitmesin.
+        if (result_generation is not None
+                and result_generation != transcriber._result_generation):
+            emit_stale_result()
+            return
 
         # Translate and Romanize
         translation = ""
@@ -6606,13 +6751,28 @@ def clear_transcriptions():
     # Model/ceviri icinde bekleyen eski isler, clear'dan sonra listeyi yeniden
     # doldurmasin. Yakalama aciksa sonraki sesler yeni nesille normal devam eder.
     with transcriber._lifecycle_lock:
+        # Commit sirasi: ONCE dayanikli clear isareti (fsync'li), sonra bellek.
+        # Isaret diske yazilamazsa hicbir sey temizlenmez (nesil de ilerlemez):
+        # bellek ve dosya tutarli kalir, restart eski kayitlari "temizlenmis"
+        # sanilan halde geri getirmez; kullanici ayni dugmeyle yeniden dener.
+        # Kilit sirasi korunur: kayit ekleyenler de yasam-dongusu kilidi
+        # altinda yazdigi icin isaretle bellek temizligi arasina kayit giremez.
+        try:
+            _mark_transcript_state_cleared()
+        except OSError as e:
+            # Hata metni yol/icerik tasiyabilir; kullaniciya yalniz genel mesaj.
+            logger.error(f"Kalici temizleme yazilamadi ({type(e).__name__}); gecmis korunuyor")
+            _record_health_error('transcript_clear_failed')
+            return jsonify({
+                'success': False, 'retry': True,
+                'error': 'Geçmiş diske kaydedilemediği için temizlenmedi. '
+                         'Dosya başka bir program tarafından kullanılıyor ya da disk dolu olabilir; '
+                         'lütfen tekrar deneyin.'}), 503
         transcriber._result_generation += 1
         transcriber._utterance_seq += 1
         transcriber.flush_now = False
         transcriber.transcriptions.clear()  # deque'u maxlen ozelligi koruyarak temizle
         transcriber.translate_executor.discard_pending(include_user=True)
-        # Dayanikli kopyaya da isaret birak: restart'ta temizlenmis kayitlar dirilmesin.
-        _mark_transcript_state_cleared()
         transcriber.stats['total_transcriptions'] = 0
         transcriber.context_buffer.clear()  # Context buffer'ı da temizle
         transcriber.conversation_turns.clear()  # AI cevap-baglami hafizasi da sifirlanir
