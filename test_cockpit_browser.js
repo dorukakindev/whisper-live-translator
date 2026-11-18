@@ -644,10 +644,12 @@ app.whenReady().then(async () => {
             const rejected=clicks===0 && alerts.at(-1).type==='error'
                 && !alerts.at(-1).message.includes('İndirilecek kayıt yok');
             document.getElementById('exportFormat').value='srt';
+            // B07: olcumsuz kayit uydurma zamanla yazilmaz; olculmus kayit kendi zamaniyla yazilir.
             window.fetch=async()=>({ok:true,json:async()=>({transcriptions:[
-                {text:'Bir'}, {text:'İkinci kayıt',start_seconds:null,end_seconds:null}]})});
+                {text:'Bir'}, {text:'İkinci kayıt',start_seconds:3,end_seconds:5.5,timeline_id:'i:1'}]})});
             await downloadTranscriptions();
-            const validSrt=(await lastBlob.text()).includes('00:00:03,000 --> 00:00:05,500');
+            const srtText=await lastBlob.text();
+            const validSrt=srtText.includes('00:00:03,000 --> 00:00:05,500') && !srtText.includes('Bir');
             let finish;
             window.fetch=()=>new Promise(resolve=>{finish=resolve;});
             document.getElementById('exportFormat').value='txt';

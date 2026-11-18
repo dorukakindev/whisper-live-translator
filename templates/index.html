@@ -5075,6 +5075,8 @@
             // görünmemesi için Windows satır sonunu kullan.
             const NL = '\r\n';
             let content = '';
+            let exportedCount = txs.length;
+            let srtNotice = '';
             let mime = 'text/plain;charset=utf-8';
             if (format === 'json') {
                 content = JSON.stringify({
@@ -5098,17 +5100,37 @@
                     const seconds = Number(value);
                     return Number.isFinite(seconds) && seconds >= 0 ? seconds : NaN;
                 };
-                content = txs.map((t, index) => {
-                    const measuredStart = measuredTime(t.start_seconds);
-                    const measuredEnd = measuredTime(t.end_seconds);
-                    const start = Number.isFinite(measuredStart) ? measuredStart : index * 3;
-                    const end = Number.isFinite(measuredEnd) && measuredEnd > start
-                        ? measuredEnd : start + 2.5;
-                    const who = t.speaker_name ? `${t.speaker_name}: ` : '';
-                    const lines = [who + (t.text || '')];
-                    if (t.translation) lines.push(t.translation);
-                    return `${index + 1}${NL}${srtTime(start)} --> ${srtTime(end)}${NL}${lines.join(NL)}`;
+                // SRT yalniz OLCULMUS zamanlari kullanir ve tek bir zaman ekseni
+                // uretir: her Baslat ekseni sifirladigi icin farkli yakalama
+                // oturumlari birlestirilirse altyazilar geri gider/ust uste biner.
+                // Olcumsuz kayitlar (or. Alt-PTT) uydurma sureyle yazilmaz;
+                // TXT/JSON bu kayitlari korur. Secilen eksen: en son olculmus kaydinki.
+                const measured = txs.map(t => ({t, start: measuredTime(t.start_seconds),
+                    end: measuredTime(t.end_seconds)}))
+                    .filter(item => Number.isFinite(item.start) && Number.isFinite(item.end)
+                        && item.end > item.start);
+                const unmeasuredCount = txs.length - measured.length;
+                if (!measured.length) {
+                    showAlert('SRT için ölçülmüş zamanı olan kayıt yok (ör. yalnız mikrofon kayıtları). TXT veya JSON olarak indirebilirsin.', 'error');
+                    return;
+                }
+                const timelineOf = item => String(item.t.timeline_id || 'eski-kayit');
+                const selectedTimeline = timelineOf(measured[measured.length - 1]);
+                const cues = measured.filter(item => timelineOf(item) === selectedTimeline);
+                const otherSessionCount = measured.length - cues.length;
+                exportedCount = cues.length;
+                content = cues.map((item, index) => {
+                    const who = item.t.speaker_name ? `${item.t.speaker_name}: ` : '';
+                    const lines = [who + (item.t.text || '')];
+                    if (item.t.translation) lines.push(item.t.translation);
+                    return `${index + 1}${NL}${srtTime(item.start)} --> ${srtTime(item.end)}${NL}${lines.join(NL)}`;
                 }).join(NL + NL) + NL;
+                const skipped = [];
+                if (otherSessionCount) skipped.push(`${otherSessionCount} kayıt önceki yakalama oturumlarına ait`);
+                if (unmeasuredCount) skipped.push(`${unmeasuredCount} kaydın ölçülmüş zamanı yok`);
+                if (skipped.length) {
+                    srtNotice = `SRT yalnız son yakalama oturumunu içerir (${cues.length} altyazı); ${skipped.join(', ')}. Tümü için TXT/JSON kullan.`;
+                }
             } else {
                 content = 'WHISPER TRANSKRIPSIYON + ÇEVİRİ KAYITLARI' + NL;
                 content += '='.repeat(41) + NL;
@@ -5133,7 +5155,9 @@
             a.click();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-            showAlert(`${txs.length} kayıt ${format.toUpperCase()} olarak indirildi`, 'success');
+            showAlert(`${exportedCount} kayıt ${format.toUpperCase()} olarak indirildi`, 'success');
+            // Dislanan kayit bilgisi basari bildiriminden SONRA gelir ki gorunur kalsin.
+            if (srtNotice) showAlert(srtNotice, 'info');
         }
 
         // Yazarken: DOM'daki (en fazla MAX_DOM_ITEMS) ogeleri anlik gizle/goster.

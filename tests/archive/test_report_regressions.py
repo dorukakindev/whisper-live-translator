@@ -150,7 +150,7 @@ class ReportRegressions(unittest.TestCase):
             host.terminate.assert_called_once()
 
     def test_ptt_target_resolution_and_discard(self):
-        with patch.object(b.transcriber, 'transcriptions', b.deque()), patch.object(b.transcriber, 'whisper_language', None), patch.object(b.mic_recorder, 'start', return_value=True) as start:
+        with patch.object(b.transcriber, 'current_model', object()), patch.object(b.transcriber, 'transcriptions', b.deque()), patch.object(b.transcriber, 'whisper_language', None), patch.object(b.mic_recorder, 'start', return_value=True) as start:
             bad = self.client().post('/api/ptt_mic', json={'active': True, 'target_lang': 'auto'})
             self.assertEqual(bad.status_code, 400)
             start.assert_not_called()
@@ -163,7 +163,7 @@ class ReportRegressions(unittest.TestCase):
 
     def test_ptt_cancel_before_start_and_stale_stop(self):
         recorder = b.mic_recorder
-        with patch.object(recorder, '_cancelled_recordings', b.deque(maxlen=64)), patch.object(recorder, 'recording_id', 'new'), patch.object(recorder, 'start', return_value=True) as start, patch.object(recorder, 'stop') as stop:
+        with patch.object(b.transcriber, 'current_model', object()), patch.object(recorder, '_cancelled_recordings', b.deque(maxlen=64)), patch.object(recorder, 'recording_id', 'new'), patch.object(recorder, 'start', return_value=True) as start, patch.object(recorder, 'stop') as stop:
             self.client().post('/api/ptt_mic', json={'active': False, 'discard': True, 'recording_id': 'old'})
             stop.assert_not_called()
             response = self.client().post('/api/ptt_mic', json={'active': True, 'target_lang': 'ja', 'recording_id': 'old'})
