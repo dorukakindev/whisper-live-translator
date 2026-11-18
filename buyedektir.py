@@ -247,6 +247,22 @@ def _finish_ai_request(slot):
         if request_id:
             _ai_active_request_ids.discard(request_id)
 
+def _release_ai_slot_when_done(slot, futures):
+    """Kabul kaydini verilen tum future'lar bitince TEK kez birak."""
+    remaining = [len(futures)]
+    lock = threading.Lock()
+
+    def _done(_future):
+        with lock:
+            remaining[0] -= 1
+            last = remaining[0] == 0
+        if last:
+            _finish_ai_request(slot)
+
+    for future in futures:
+        # Zaten bitmisse callback hemen calisir; sayac yine tek kez sifira iner.
+        future.add_done_callback(_done)
+
 # PTT mikrofon transkripsiyonu (process_mic_audio) tek-worker havuzda calisir:
 # her PTT birakisinda yeni thread acmak yerine sira korunur; ust uste mic istekleri
 # Whisper modelini yaristirmaz ve sinirsiz thread dogurmaz.
@@ -1731,6 +1747,9 @@ class OpenAIResponder:
         self.translation_base_url = self.reseller_base_url
         self.model = self.DEFAULT_MODEL
         self.response_model = self.DEFAULT_MODEL
+        # Aday anahtar denemelerinin sirasi ve son sonucu (bkz. set_api_key).
+        self._key_candidate_seq = 0
+        self.last_key_candidate_status = None
         # Ucuz mod: acikken TUM cagrilar (cevap dahil) minimal reasoning kullanir.
         # Maliyet kritik oldugunda tek anahtarla token tuketimini dusurur (cevap
         # kalitesini hafif etkileyebilir). Kapaliyken cevap 'low', ceviri zaten 'minimal'.
@@ -1874,22 +1893,81 @@ class OpenAIResponder:
             return False
         try:
             normalized_key = str(api_key or "").strip() or None
+            if not normalized_key:
+                self.last_key_candidate_status = 'missing'
+                return False
+            # Aday anahtar CALISAN yapilandirmaya dokunmadan dogrulanir; yalniz
+            # basarida uygulanir. Eskiden aday once yaziliyordu: reddedilen
+            # anahtar (401) calisan anahtarin yerini aliyor, durum 'invalid'
+            # kaliyordu. Sira numarasi, art arda gelen iki adaydan yalniz SON
+            # kullanici seciminin uygulanmasini saglar.
             with self._config_lock:
+                self._key_candidate_seq = getattr(self, '_key_candidate_seq', 0) + 1
+                seq = self._key_candidate_seq
+                verified = (self._verified_anthropic_api_key
+                            if normalized_provider == 'anthropic'
+                            else self._verified_api_key)
+            result = ('valid' if verified == normalized_key
+                      else self._probe_api_key(normalized_provider, normalized_key))
+            with self._config_lock:
+                if seq != self._key_candidate_seq:
+                    self.last_key_candidate_status = 'superseded'
+                    return False
+                self.last_key_candidate_status = result
+                if result != 'valid':
+                    # Ag kesintisi ('unavailable') ile gecersiz anahtar
+                    # ('invalid') ayrilir; ikisinde de mevcut ayar korunur.
+                    return False
                 self.response_provider = normalized_provider
                 if normalized_provider == 'anthropic':
                     self.anthropic_api_key = normalized_key
-                    if self._verified_anthropic_api_key != normalized_key:
-                        self._verified_anthropic_api_key = None
-                    self._anthropic_api_key_status = 'checking' if normalized_key else 'missing'
+                    self._verified_anthropic_api_key = normalized_key
+                    self._anthropic_api_key_status = 'valid'
                 else:
                     self.api_key = normalized_key
-                    self._api_key_status = 'checking' if normalized_key else 'missing'
-                    if self._verified_api_key != normalized_key:
-                        self._verified_api_key = None
-            return self.test_connection(normalized_provider)
+                    self._verified_api_key = normalized_key
+                    self._api_key_status = 'valid'
+            logger.info(f"{normalized_provider} anahtari dogrulandi ve uygulandi")
+            return True
         except Exception as exc:
-            logger.error(f"AI API anahtari ayarlanirken hata: {exc}")
+            logger.error(f"AI API anahtari ayarlanirken hata: {type(exc).__name__}")
+            self.last_key_candidate_status = 'unavailable'
             return False
+
+    def _probe_api_key(self, selected, request_key):
+        """Anahtari yapilandirmayi degistirmeden dene: 'valid'|'invalid'|'unavailable'."""
+        try:
+            if selected == 'anthropic':
+                response = _http_session.get(
+                    _ANTHROPIC_MODELS_URL,
+                    headers=self._build_headers(request_key, selected),
+                    params={'limit': 1}, timeout=(5, 15)
+                )
+            else:
+                with self._config_lock:
+                    probe_model = self.model
+                    probe_url = self.base_url
+                response = _http_session.post(
+                    probe_url,
+                    headers=self._build_headers(request_key, selected),
+                    json={
+                        "model": probe_model,
+                        "messages": [{"role": "user", "content": "Merhaba"}],
+                        "max_completion_tokens": 10,
+                        "stream": False,
+                    }, timeout=(5, 15)
+                )
+        except Exception as exc:
+            logger.error(f"{selected} anahtar denemesi: baglanti hatasi ({type(exc).__name__})")
+            return 'unavailable'
+        status = response.status_code
+        if status == 200:
+            return 'valid'
+        logger.error(f"{selected} anahtar denemesi: HTTP {status}")
+        # Gecici sunucu/oran sinirlamasi anahtarin gecersiz oldugunu kanitlamaz.
+        if status in (408, 429) or status >= 500:
+            return 'unavailable'
+        return 'invalid'
 
     def configure_translation(self, provider, api_key=None):
         """Ceviri cagrilari icin saglayici, endpoint ve anahtari ayarla."""
@@ -1938,6 +2016,23 @@ class OpenAIResponder:
                 "model": self.anthropic_model if selected == 'anthropic' else self.model,
                 "cheap_mode": self.cheap_mode,
             }
+
+    def snapshot_response_request(self):
+        """Cevap istegi icin saglayici/model/endpoint/anahtari TEK anlik goruntude yakala.
+
+        Bir cevap istegindeki paralel cagrilar ayni goruntuyu paylasir; istek
+        surerken degisen ayar ancak bir sonraki istege yansir.
+        """
+        with self._config_lock:
+            provider = self.response_provider
+            if provider == 'anthropic':
+                return {'provider': provider, 'api_key': self.anthropic_api_key,
+                        'url': _ANTHROPIC_MESSAGES_URL,
+                        'model': self.anthropic_response_model,
+                        'cheap_mode': self.cheap_mode}
+            return {'provider': provider, 'api_key': self.api_key,
+                    'url': self.base_url, 'model': self.response_model,
+                    'cheap_mode': self.cheap_mode}
 
     def test_connection(self, provider=None):
         """Secili resmi AI saglayicisinin anahtarini dusuk maliyetli olarak test et."""
@@ -1999,19 +2094,14 @@ class OpenAIResponder:
     def answer_question(
             self, text, context_list=None, json_mode=False, model_type="response",
             max_tokens=None, reasoning=None, translation_provider=None,
-            translation_snapshot=None):
+            translation_snapshot=None, response_snapshot=None):
         """Secili OpenAI veya Anthropic saglayicisiyla cevap uret."""
-        with self._config_lock:
-            provider = self.response_provider
-            if provider == 'anthropic':
-                request_key = self.anthropic_api_key
-                request_url = _ANTHROPIC_MESSAGES_URL
-                model_name = self.anthropic_response_model
-            else:
-                request_key = self.api_key
-                request_url = self.base_url
-                model_name = self.response_model
-            cheap_mode = self.cheap_mode
+        snap = response_snapshot or self.snapshot_response_request()
+        provider = snap['provider']
+        request_key = snap['api_key']
+        request_url = snap['url']
+        model_name = snap['model']
+        cheap_mode = snap['cheap_mode']
 
         if model_type == "translation":
             snapshot = translation_snapshot or self.snapshot_translation_request(
@@ -6957,7 +7047,16 @@ def ai_response_config():
             label = 'Anthropic' if provider == 'anthropic' else 'OpenAI'
             return jsonify({'success': True, 'provider': provider,
                             'message': f'{label} API key kaydedildi'})
-        return jsonify({'success': False, 'error': 'AI saglayicisi baglantisi basarisiz'})
+        candidate_status = getattr(transcriber.openai_responder,
+                                   'last_key_candidate_status', 'invalid')
+        messages = {
+            'invalid': 'Anahtar sağlayıcı tarafından reddedildi. Mevcut ayar korunuyor.',
+            'unavailable': 'Sağlayıcıya ulaşılamadı; anahtar doğrulanamadı. Mevcut ayar korunuyor, tekrar deneyin.',
+            'superseded': 'Daha yeni bir anahtar denemesi başladı; bu deneme uygulanmadı.',
+        }
+        return jsonify({'success': False, 'key_status': candidate_status,
+                        'error': messages.get(candidate_status,
+                                              'AI saglayicisi baglantisi basarisiz')})
     except Exception as exc:
         logger.error(f"AI Config Error: {exc}", exc_info=True)
         return jsonify({'success': False,
@@ -7249,12 +7348,17 @@ def generate_ai_response():
                            + ' Kelime sayısı dile göre yaklaşık hedeftir. Önceki kısa cevap '
                            + 'önerileri yerine bu uzunluğu uygula; kolay seslendirme kuralını koru.\n\n')
             future_order = {}
+            # Iki paralel cagri AYNI saglayici/model/anahtar goruntusunu kullanir;
+            # istek surerken degisen ayar karisik bir cevap uretmez (sonraki
+            # istege yansir).
+            response_snapshot = transcriber.openai_responder.snapshot_response_request()
             for call_index, (style_line, token_cap) in enumerate(style_splits):
                 fut = _ai_executor.submit(
                     transcriber.openai_responder.answer_question,
                     static_head + style_line + length_rule + message_tail,
                     json_mode=True,
                     max_tokens=1800 if response_length == 'detailed' else token_cap,
+                    response_snapshot=response_snapshot,
                 )
                 future_order[fut] = call_index
 
@@ -7293,9 +7397,17 @@ def generate_ai_response():
                         except Exception as emit_err:
                             logger.warning("Kismi oneri socket olayi gonderilemedi: %s", emit_err)
             except FuturesTimeoutError:
-                # Calisan HTTP cagrisi zorla kesilemez; bekleyenleri iptal et.
-                for pending_future in future_order:
-                    pending_future.cancel()
+                # Calisan HTTP cagrisi zorla kesilemez; yalniz bekleyenler iptal
+                # edilir. Hala calisan saglayici isi oldugu surece bu transkriptin
+                # kabul kaydi/kapasitesi BIRAKILMAZ: HTTP yaniti zamaninda doner,
+                # rezervasyon son calisan is bitince callback ile serbest kalir.
+                # Eskiden kayit hemen birakiliyor, ayni transkript icin ikinci
+                # istek eski iki cagri surerken iki cagri daha baslatabiliyordu.
+                still_running = [f for f in future_order
+                                 if not f.cancel() and not f.done()]
+                if still_running:
+                    _release_ai_slot_when_done(ai_slot, still_running)
+                    ai_slot = None
                 done_count = sum(1 for f in future_order if f.done())
                 logger.warning(
                     f"Paralel cevap cagrisi 30sn'de bitmedi; "

@@ -192,7 +192,13 @@ class _FakeResponder:
         # start_capture gercek responder'in _token_lock'unu kullanir.
         self._token_lock = threading.Lock()
 
-    def answer_question(self, _prompt, json_mode=False, max_tokens=0):
+    def snapshot_response_request(self):
+        # Gercek responder istek basinda tek ayar goruntusu alir (B23).
+        return {'provider': 'stub', 'api_key': None, 'url': '', 'model': 'stub',
+                'cheap_mode': False}
+
+    def answer_question(self, _prompt, json_mode=False, max_tokens=0,
+                        response_snapshot=None):
         self.calls += 1
         time.sleep(0.08)
         return {'response': '{"options":[{"translation":"konnitiwa tesuto",'
