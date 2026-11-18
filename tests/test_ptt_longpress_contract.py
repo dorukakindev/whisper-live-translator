@@ -12,7 +12,6 @@ Uc bagimsiz eksen dogrulanir:
 """
 import os
 import sys
-import time
 import types
 import unittest
 import queue as _queue
@@ -41,6 +40,13 @@ class PttCaptureForceSplitTests(unittest.TestCase):
         self.client = _client()
         self.t.current_model = _FakeModel()
         self.t.capture_mode = 'system'
+        # PTT sira defteri global transcriber'da yasar: onceki testler ayni
+        # 'sayfaA' istemcisiyle daha yuksek sira gondermis olabilir; aksi halde
+        # bu testin sequence=1 komutu 'stale' sayilip yok sayilir.
+        self._saved_ptt = (dict(self.t._ptt_sequences),
+                           dict(self.t._ptt_retired_clients))
+        self.t._ptt_sequences.clear()
+        self.t._ptt_retired_clients.clear()
 
     def tearDown(self):
         # PTT hic birakilmadi: kaynak sizmasin (sonraki testler ptt_active
@@ -48,6 +54,10 @@ class PttCaptureForceSplitTests(unittest.TestCase):
         self.client.post('/api/ptt', json={
             'active': False, 'client': 'sayfaA', 'sequence': 99})
         self.client.post('/api/stop', json={})
+        self.t._ptt_sequences.clear()
+        self.t._ptt_sequences.update(self._saved_ptt[0])
+        self.t._ptt_retired_clients.clear()
+        self.t._ptt_retired_clients.update(self._saved_ptt[1])
         self._life.__exit__(None, None, None)
 
     def test_ptt_buffer_force_splits_at_cap(self):
