@@ -1,6 +1,8 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-18 06:00 — Açık Devin PR'ları (#50–#64) ve ara1'in güncel main'e taşınması](docs/devir/2026-11-18-0600.md)
+Güncel devir notu: [2026-11-18 07:00 — Boş kesin transkript için gevşek ikinci deneme](docs/devir/2026-11-18-0700.md)
+
+Önceki devir notu: [2026-11-18 06:00 — Açık Devin PR'ları (#50–#64) ve ara1'in güncel main'e taşınması](docs/devir/2026-11-18-0600.md)
 
 Önceki devir notu: [2026-11-18 05:00 — Birleşik denetim raporunun düzeltilmesi (B01–B25, T01–T04)](docs/devir/2026-11-18-0500.md)
 

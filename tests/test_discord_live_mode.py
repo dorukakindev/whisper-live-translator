@@ -275,8 +275,11 @@ class DiscordConsumerTests(unittest.TestCase):
         with patch.dict(NS, dict(_join_transcription_segments=lambda segments: '', time=clock,
                                  _record_health_error=lambda code: self.fail(code))):
             t._transcribe_audio(1)
-        self.assertEqual(len(calls), 1)
-        np.testing.assert_allclose(calls[0], audio.astype(np.float32) / 32768.)
+        # Sahte model bos metin doner: guncel oturumda bos final ayni sesle bir
+        # kez gevsek ayarlarla yeniden denenir; bayat oturumda ikinci deneme yok.
+        self.assertEqual(len(calls), 1 if stale else 2)
+        for call in calls:
+            np.testing.assert_allclose(call, audio.astype(np.float32) / 32768.)
         self.assertFalse(t._audio_enqueued_at)
         return latencies
 
