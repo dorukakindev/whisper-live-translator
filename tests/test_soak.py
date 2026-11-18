@@ -6,7 +6,8 @@ SOAK_SECONDS ile ayarlanan sure boyunca gercek /api yuzeyi uzerinden:
   * model kilidi cekismesi (final + partial ayni _model_lock'u paylasir),
   * kuyruk dolmasi (sentetik akis modelden hizli),
   * PTT bas-birak donguleri (/api/ptt),
-  * periyodik start/stop donguleri (/api/start + /api/stop)
+  * periyodik start/stop donguleri (/api/start + /api/stop),
+  * konusmaci diarization (tek-slot admission + gecikmeli etiketleme yolu)
 
 her SAMPLE_EVERY saniyede metrik orneklenir: RSS (MB), thread sayisi,
 audio_queue derinligi, emit sayilari, driver hatalari. Sonunda executor
@@ -182,6 +183,14 @@ def _client():
     return c
 
 
+def _slow_identify(audio_data, sample_rate=16000, ownership=None):
+    """identify_speaker stub'i: pyannote'a cikmadan tek-slot cekismesi
+    uretir; 60ms gecikme _diarize_busy_skips yolunu da gercekci doldurur.
+    ownership: guncel cagri sahiplik ucunu da iletir (gercek imzayla ayni)."""
+    time.sleep(0.06)
+    return '00', 'Konuşmacı 1'
+
+
 class _FakeResponder:
     """answer_question stub'i: gercek saglayici yok, JSON sozlesmesi korunur.
     80ms gecikme _ai_executor cekismesi + ai_options_partial yayilmasini
@@ -221,7 +230,8 @@ def run_soak(duration):
     t.openai_responder = fake_responder
 
     emitted = {'news': 0, 'partials': 0, 'lagging': 0, 'stopped': 0,
-               'started': 0, 'errors': 0, 'ptt': 0, 'ai_partial': 0}
+               'started': 0, 'errors': 0, 'ptt': 0, 'ai_partial': 0,
+               'speaker_id': 0}
 
     def _emit(name, data=None, **kw):
         if name == 'new_transcription':
@@ -238,6 +248,8 @@ def run_soak(duration):
             emitted['ptt'] += 1
         elif name == 'ai_options_partial':
             emitted['ai_partial'] += 1
+        elif name == 'speaker_identified':
+            emitted['speaker_id'] += 1
         elif name in ('error', 'transcription_error'):
             emitted['errors'] += 1
 
@@ -299,7 +311,8 @@ def run_soak(duration):
                 _record_http('stop', r)
                 time.sleep(0.2)
                 r = client.post('/api/start', json={'device_id': 0,
-                                                    'whisper_language': 'tr'})
+                                                    'whisper_language': 'tr',
+                                                    'speaker_diarization': True})
                 _record_http('start', r)
             except Exception as exc:               # noqa: BLE001
                 errors.append(f'cycle:{exc}')
@@ -339,9 +352,12 @@ def run_soak(duration):
              patch.object(b.pyaudio, 'PyAudio', return_value=host), \
              patch.object(b, 'TRANSCRIPT_FILE',
                           os.path.join(_TMP, 'transcriptions.txt')), \
+             patch.object(t.diarizer, 'ensure_ready', return_value=True), \
+             patch.object(t.diarizer, 'identify_speaker', _slow_identify), \
              patch.object(t.translator, 'translate', _slow_translate):
             r = client.post('/api/start', json={'device_id': 0,
-                                                'whisper_language': 'tr'})
+                                                'whisper_language': 'tr',
+                                                'speaker_diarization': True})
             _record_http('start', r)
             for fn in (_load_driver, _ptt_driver, _cycle_driver,
                        _ai_driver, _sampler):
@@ -359,7 +375,14 @@ def run_soak(duration):
         t.openai_responder = saved_responder
 
     gc.collect()
+    # Ceviri kuyrugu sinirli scheduler'in kendi sayacindan okunur.
     backlog = t.translate_executor.snapshot()['pending']
+    diarize_backlog = getattr(t.diarize_executor, '_work_queue', None)
+    # Tek-slot admission sozlesmesi: soak sonunda slot serbest olmali —
+    # sizan bir acquire sonraki oturumlarda etiketlemeyi kalici susturur.
+    diarize_slot_free = t._diarize_slot.acquire(blocking=False)
+    if diarize_slot_free:
+        t._diarize_slot.release()
     model_calls = fake_model.calls
     report = {
         'duration_s': round(time.monotonic() - t0, 1),
@@ -374,6 +397,10 @@ def run_soak(duration):
         'model_calls': model_calls,
         'stream_reads': stream.reads,
         'translate_backlog': backlog,
+        'diarize_backlog': (diarize_backlog.qsize()
+                            if diarize_backlog is not None else -1),
+        'diarize_busy_skips': t._diarize_busy_skips,
+        'diarize_slot_free': diarize_slot_free,
         'transcript_bytes': os.path.getsize(
             os.path.join(_TMP, 'transcriptions.txt'))
             if os.path.exists(os.path.join(_TMP, 'transcriptions.txt')) else 0,
@@ -443,6 +470,13 @@ class SoakTests(unittest.TestCase):
                              f'thread sizintisi suphesi: +{report["threads_delta"]}')
         self.assertLessEqual(report['translate_backlog'], 4,
                              'ceviri executor birikimi sinirsiz buyudu')
+        self.assertTrue(report['diarize_slot_free'],
+                        'diarize slot iadesi sizdi — sonraki etiketlemeler susar')
+        self.assertLessEqual(report['diarize_backlog'], 2,
+                             'diarize executor birikimi sinirsiz buyudu')
+        self.assertGreaterEqual(report['emitted']['speaker_id'], 1,
+                                'diarization yolu hic etiket uretmedi — soak '
+                                'kapsami disinda kaldi')
         self.assertGreaterEqual(report['emitted']['news'], 3,
                                 'hic transkript uretilmedi — soak veri uretmedi')
         ai_posts = sum(1 for p, _s in report['http_status_tail'] if p == 'ai')
