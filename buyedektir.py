@@ -6389,8 +6389,7 @@ def _ptt_mic_command(data):
             if result_generation != current_generation:
                 logger.info("Mikrofon kaydi Clear/Stop oncesi basladi; ses atildi")
                 return jsonify({'success': False, 'discarded': True, 'stale': True,
-                                'error': 'Kayıt sürerken geçmiş temizlendi veya yakalama '
-                                         'durduruldu; bu kayıt iptal edildi. Lütfen yeniden konuşun.'}), 409
+                                'error': 'Kayıt sürerken geçmiş temizlendi veya yakalama durduruldu; bu kayıt iptal edildi. Lütfen yeniden konuşun.'}), 409
             target_lang = getattr(mic_recorder, 'target_lang', target_lang)
             if audio_data is None:
                 return jsonify({'success': False, 'error': 'No audio recorded'})
@@ -7005,9 +7004,7 @@ def clear_transcriptions():
             _record_health_error('transcript_clear_failed')
             return jsonify({
                 'success': False, 'retry': True,
-                'error': 'Geçmiş diske kaydedilemediği için temizlenmedi. '
-                         'Dosya başka bir program tarafından kullanılıyor ya da disk dolu olabilir; '
-                         'lütfen tekrar deneyin.'}), 503
+                'error': 'Geçmiş diske kaydedilemediği için temizlenmedi. Dosya başka bir program tarafından kullanılıyor ya da disk dolu olabilir; lütfen tekrar deneyin.'}), 503
         transcriber._result_generation += 1
         transcriber._utterance_seq += 1
         transcriber.flush_now = False
