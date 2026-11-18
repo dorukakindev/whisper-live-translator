@@ -132,7 +132,8 @@ jobs:
               test_i18n_runtime.js test_tts_contract.js test_i18n_leak.js \
               test_translate_ownership.js test_ownership_sync.js test_dock_reattach.js \
               test_store_recovery.js \
-              test_alert_lifecycle.js; do
+              test_alert_lifecycle.js \
+              test_glossary_sync.js; do
             echo "== $f"
             node "$f"
           done
@@ -205,7 +206,7 @@ jobs:
               'test_frontend_regressions.js','test_general_frontend.js','test_speaker_turns.js','test_speaker_diagnostics.js','test_speaker_assignment.js','test_discord_mode.js','test_live_flow_hardening.js','test_chat_lifecycle.js',
               'test_i18n_runtime.js','test_tts_contract.js','test_i18n_leak.js',
               'test_translate_ownership.js','test_ownership_sync.js',
-              'test_dock_reattach.js','test_store_recovery.js','test_alert_lifecycle.js')) {
+              'test_dock_reattach.js','test_store_recovery.js','test_alert_lifecycle.js','test_glossary_sync.js')) {
             Write-Host "== $f"
             node $f
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

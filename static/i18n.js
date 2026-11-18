@@ -774,7 +774,10 @@
             [/^Ses cihazı açılamadı veya okunamadı: (.+)$/, 'Audio device could not be opened or read: $1'],
             [/^Mikrofon açılamadı: (.+)$/, 'Could not open microphone: $1'],
             [/^Desteklenmeyen dil: (.+)$/, 'Unsupported language: $1'],
-            [/^(.+) API key kaydedildi$/, '$1 API key saved']
+            [/^(.+) API key kaydedildi$/, '$1 API key saved'],
+            [/^(\d+) terim etkin\.$/, '$1 terms active.'],
+            [/^Kaydedilemedi: (.+)$/, 'Could not save: $1'],
+            [/^Sözlük başka bir pencerede güncellendi; kaydederseniz o değişikliklerin üzerine yazılır\.$/, 'The glossary was updated in another window; saving will overwrite those changes.']
         ];
         for (const [pattern, replacement] of patterns) {
             if (pattern.test(value)) return value.replace(pattern, replacement);
