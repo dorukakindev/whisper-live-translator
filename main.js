@@ -317,10 +317,8 @@ function createWindow() {
             });
         }
         // Tray varsa kapatma X'i pencereyi tepsiye gizler (uygulama arka planda
-        // calismaya devam eder). Tray ikonu yuklenemediyse (createTray() basarisiz
-        // olursa 'tray' hic atanmaz, bkz. asagidaki 'minimize' handler'iyla ayni
-        // kontrol) gizlemek pencereyi KALICI OLARAK kaybettirir — geri getirecek
-        // hicbir yol kalmaz. Bu durumda normal kapanisa izin ver.
+        // calismaya devam eder). Tray ikonu yuklenemediyse pencereyi geri
+        // getirecek tepsi simgesi olmayacagi icin normal kapanisa izin ver.
         if (!isQuitting && tray) {
             event.preventDefault();
             mainWindow.hide();
@@ -345,15 +343,6 @@ function createWindow() {
 
     mainWindow.on('closed', () => {
         mainWindow = null;
-    });
-
-    mainWindow.on('minimize', (event) => {
-        // Tray varsa simge durumunda tepsiye gizle. Tray YOKSA normal minimize
-        // birak; aksi halde pencere gizlenir ve geri getirilemez (kaybolur).
-        if (tray) {
-            event.preventDefault();
-            mainWindow.hide();
-        }
     });
 
     // Show window when ready
@@ -824,22 +813,21 @@ function createTray() {
         return;
     }
 
+    function openMainWindow() {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        if (!mainWindow.isVisible()) mainWindow.show();
+        mainWindow.focus();
+    }
+
     const contextMenu = Menu.buildFromTemplate([
         {
             label: 'Open',
-            click: () => {
-                if (!mainWindow || mainWindow.isDestroyed()) return;
-                mainWindow.show();
-                mainWindow.focus();
-            }
+            click: openMainWindow
         },
         {
             label: 'Settings',
-            click: () => {
-                if (!mainWindow || mainWindow.isDestroyed()) return;
-                mainWindow.show();
-                mainWindow.focus();
-            }
+            click: openMainWindow
         },
         { type: 'separator' },
         {
@@ -876,11 +864,10 @@ function createTray() {
 
     tray.on('click', () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
-        if (mainWindow.isVisible()) {
+        if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
             mainWindow.hide();
         } else {
-            mainWindow.show();
-            mainWindow.focus();
+            openMainWindow();
         }
     });
 
