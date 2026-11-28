@@ -97,22 +97,45 @@ function restrictWindowNavigation(contents, appUrl) {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
 
+const MAX_CORRUPT_BACKUPS = 5;
+
+function isCorruptJson(fs, file) {
+    try {
+        JSON.parse(fs.readFileSync(file, 'utf8'));
+        return false;
+    } catch (error) {
+        // Okunamayan (izin/kilit) dosya bozuk sayilmaz.
+        return error instanceof SyntaxError;
+    }
+}
+
+function pruneCorruptBackups(fs, cfg) {
+    const prefix = path.basename(cfg) + '.corrupt-';
+    const names = fs.readdirSync(path.dirname(cfg)).filter(n => n.startsWith(prefix)).sort();
+    for (const name of names.slice(0, Math.max(0, names.length - MAX_CORRUPT_BACKUPS))) {
+        try { fs.rmSync(path.join(path.dirname(cfg), name), { force: true }); } catch (_) { /* kalsin */ }
+    }
+}
+
 function createStoreWithRecovery(makeStore, configFilePath, warn) {
     // Bozuk config.json (yarim yazim/crash/truncate) conf'un JSON.parse'ini
     // SyntaxError'a dusurur; store=null kalirsa tum kalici ayarlar sessizce
-    // olur. Dosyayi .corrupt olarak koruyup bir kez yeniden dener — kullanici
-    // kaydini kaybetmeden yazabilir duruma geri doner. Hala olmuyorsa null
-    // dondurur (cagiran 'if (store)' guard'iyla devam eder).
+    // olur. YALNIZ dosya gercekten ayristirilamiyorsa zaman damgali yedege
+    // tasinip bir kez yeniden denenir. Izin/dosya sistemi hatalarinda saglam
+    // olabilecek dosya yerinden kaldirilmaz.
     try {
         return makeStore();
     } catch (firstError) {
         try {
             const fs = require('fs');
-            const cfg = configFilePath && configFilePath();
-            if (cfg && fs.existsSync(cfg)) {
-                const backup = cfg + '.corrupt';
-                try { fs.rmSync(backup, { force: true }); } catch (_) { /* eski kopya */ }
+            const cfg = firstError && firstError.name === 'SyntaxError'
+                && configFilePath && configFilePath();
+            if (cfg && fs.existsSync(cfg) && isCorruptJson(fs, cfg)) {
+                const stamp = new Date().toISOString().replace(/[^0-9]/g, '');
+                let backup = `${cfg}.corrupt-${stamp}`;
+                for (let n = 1; fs.existsSync(backup); n += 1) backup = `${cfg}.corrupt-${stamp}-${n}`;
                 fs.renameSync(cfg, backup);
+                pruneCorruptBackups(fs, cfg);
                 if (warn) warn(`Bozuk ayar dosyasi korundu (${path.basename(backup)}); varsayilanlarla devam.`);
                 return makeStore();
             }

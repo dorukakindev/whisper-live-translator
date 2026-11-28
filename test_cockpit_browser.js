@@ -299,7 +299,10 @@ app.whenReady().then(async () => {
         const filtered = document.querySelectorAll('#favoritesList .mini-card').length === 1;
         const deleteButton = document.querySelector('#favoritesList button[title="Kalıplardan sil"]');
         saveFavorite('Yeni kayıt','','','tr');
+        // Eski dugme listeden kopti; olay yonlendirme icin sayfaya geri eklenir.
+        document.body.append(deleteButton);
         deleteButton.click();
+        deleteButton.remove();
         const correctDelete = loadFavorites().map(f=>f.translation).join('|') === 'Yeni kayıt|Merhaba';
         deleteFavorite(-1);
         const invalidDeleteIgnored = loadFavorites().length === 2;

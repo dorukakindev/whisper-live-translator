@@ -12,7 +12,14 @@ tree = ast.parse(Path(__file__).with_name('buyedektir.py').read_text(encoding='u
 klass = next(n for n in tree.body if isinstance(n, ast.ClassDef)
              and n.name == 'WhisperWebTranscriber')
 methods = [n for n in klass.body if isinstance(n, ast.FunctionDef)
-           and n.name in {'_translate_async', '_set_translation_status'}]
+           and n.name in {'_translate_async', '_set_translation_status',
+                          '_apply_translation_status_unlocked'}]
+
+
+shared = [n for n in tree.body
+          if (isinstance(n, ast.FunctionDef) and n.name == '_same_translation_language')
+          or (isinstance(n, ast.Assign)
+              and getattr(n.targets[0], 'id', '') == '_TERMINAL_TRANSLATION_STATUSES')]
 
 
 class TranslationWorkerTests(unittest.TestCase):
@@ -27,7 +34,7 @@ class TranslationWorkerTests(unittest.TestCase):
             _append_transcript=self.lines.append,
             _append_transcript_state=lambda record: self.states.append(dict(record)),
             _record_health_error=lambda code: None)
-        exec(compile(ast.Module(body=methods, type_ignores=[]),
+        exec(compile(ast.Module(body=shared + methods, type_ignores=[]),
                      'buyedektir.py', 'exec'), self.namespace)
         owner_type = type('Worker', (), {n.name: self.namespace[n.name] for n in methods})
         self.worker = owner_type()

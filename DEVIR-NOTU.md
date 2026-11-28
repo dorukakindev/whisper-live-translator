@@ -1,6 +1,10 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-18 07:00 — Boş kesin transkript için gevşek ikinci deneme](docs/devir/2026-11-18-0700.md)
+Güncel devir notu: [2026-11-28 20:37 — Kod inceleme bulgularının düzeltilmesi (PR #89)](docs/devir/2026-11-28-2037.md)
+
+Önceki devir notu: [2026-11-21 09:00 — Küçültülen pencere görev çubuğunda kalıyor](docs/devir/2026-11-21-0900.md)
+
+Önceki devir notu: [2026-11-18 07:00 — Boş kesin transkript için gevşek ikinci deneme](docs/devir/2026-11-18-0700.md)
 
 Önceki devir notu: [2026-11-18 06:00 — Açık Devin PR'ları (#50–#64) ve ara1'in güncel main'e taşınması](docs/devir/2026-11-18-0600.md)
 

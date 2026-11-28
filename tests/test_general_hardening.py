@@ -37,7 +37,10 @@ class TranscriptDurabilityTests(unittest.TestCase):
                        INSTANCE_ID='synthetic-durability-instance',
                        _transcript_file_lock=threading.Lock(),
                        _state_compacted_bytes=0, _STATE_SNAPSHOT_MARKER='{"snapshot": true}\n',
-                       _STATE_MAX_RECORDS=1000)
+                       _STATE_MAX_RECORDS=1000,
+                       _TERMINAL_TRANSLATION_STATUSES=('done', 'failed', 'skipped', 'not_needed'),
+                       _fold_said_events=lambda lines: [],
+                       time=__import__('time'), _record_io_sample=lambda *a: None)
         for name in ('_append_line_locked', '_append_transcript_state', '_load_transcript_state',
                      '_append_state_line_locked', '_compact_transcript_state_locked',
                      '_read_state_lines', '_legacy_state_lines', '_fold_transcript_state_lines'):

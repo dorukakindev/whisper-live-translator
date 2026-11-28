@@ -67,7 +67,7 @@ function decorateTranscript(data) {
     button.type = 'button';
     button.className = 'copy-btn transcript-edit-button';
     button.textContent = 'Metni düzelt';
-    button.setAttribute('onclick', `openTranscriptEditor(${Number(data.id)})`);
+    button.setAttribute('data-on-click', `openTranscriptEditor(${Number(data.id)})`);
     item.querySelector('.transcription-header')?.append(button);
 }
 
@@ -84,10 +84,11 @@ function openTranscriptEditor(id) {
     editor.dataset.revision = String(window._transcriptRevisions[id] || 0);
     editor.dataset.instanceId = item.dataset.instanceId || _backendInstanceId || '';
     editor.dataset.refreshAnswer = String(Boolean(item.querySelector('.answer-option') || _replyTargetId === String(id)));
-    editor.setAttribute('onsubmit', `event.preventDefault();saveTranscriptCorrection(${Number(id)})`);
+    editor.setAttribute('data-on-submit', `saveTranscriptCorrection(${Number(id)})`);
+    editor.setAttribute('data-prevent', '');
     editor.innerHTML = `<label for="correct-text-${Number(id)}">Duyulan metin</label>
         <textarea id="correct-text-${Number(id)}" rows="4" maxlength="4000" style="resize: none" aria-describedby="correct-status-${Number(id)}"></textarea>
-        <div class="correction-actions"><button type="submit">Düzelt ve çevir</button><button type="button" onclick="closeTranscriptEditor(${Number(id)})">Vazgeç</button></div>
+        <div class="correction-actions"><button type="submit">Düzelt ve çevir</button><button type="button" data-on-click="closeTranscriptEditor(${Number(id)})">Vazgeç</button></div>
         <p id="correct-status-${Number(id)}" role="status">Mevcut cevap önerileri de yenilenir.</p>`;
     editor.querySelector('textarea').value = transcriptionTexts[id] || '';
     item.append(editor);
@@ -291,10 +292,13 @@ function renderSpeakerDiagnostics(speaker, performanceStats) {
         model_access_denied: 'HF model erişimini ve her iki modelin kullanım şartlarını kontrol edin.',
         dependency_unavailable: 'Pyannote bağımlılıklarını kur.bat ile kontrol edin.',
         model_load_failed: 'Model yüklenemedi. Bağlantıyı ve kurulumu kontrol edin.',
+        legacy_token_cleanup_failed: 'Eski HF token alanı profil dosyasından silinemedi. Alanı elle silip tokeni yenileyin.',
         pipeline_unavailable: 'Model yeniden etkinleştirilmeli.'
     };
     state.textContent = speaker ? (labels[speaker.status] || 'Konuşmacı durumu alınamadı')
-        + (reasons[speaker.reason] ? ' · ' + reasons[speaker.reason] : '') : 'Konuşmacı durumu alınamadı';
+        + (reasons[speaker.reason] ? ' · ' + reasons[speaker.reason] : '')
+        + (speaker.profile_warning === 'legacy_token_cleanup_failed' ? ' · ' + reasons.legacy_token_cleanup_failed : '')
+        : 'Konuşmacı durumu alınamadı';
     const counts = speaker?.inference;
     const count = value => Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
     // Indirilen dosya yalniz sabit kodlar/sayilar tasir; API nesnesini kopyalamaz.

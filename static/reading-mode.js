@@ -30,18 +30,18 @@ function openReadingMode(okunus, translation, meaning, lang) {
             <div class="reading-toolbar">
                 <h2 id="readingModeTitle">Okuma modu</h2>
                 <div>
-                    <button type="button" aria-label="Okunuş yazısını küçült" onclick="changeReadingFont(-0.1)">A−</button>
-                    <button type="button" aria-label="Okunuş yazısını büyüt" onclick="changeReadingFont(0.1)">A+</button>
-                    <button type="button" class="reading-close-btn" aria-label="Okuma modunu kapat" onclick="closeReadingMode()">Kapat</button>
+                    <button type="button" aria-label="Okunuş yazısını küçült" data-on-click="changeReadingFont(-0.1)">A−</button>
+                    <button type="button" aria-label="Okunuş yazısını büyüt" data-on-click="changeReadingFont(0.1)">A+</button>
+                    <button type="button" class="reading-close-btn" aria-label="Okuma modunu kapat" data-on-click="closeReadingMode()">Kapat</button>
                 </div>
             </div>
             <div class="reading-okunus" tabindex="0" style="--reading-scale: ${_readingFontScale.toFixed(1)}">${lines.map(l => escapeHtml(l)).join('<br>')}</div>
             ${translation ? `<div class="reading-translation">${escapeHtml(translation)}</div>` : ''}
             ${meaning ? `<div class="reading-meaning">${escapeHtml(meaning)}</div>` : ''}
             ${translation ? `<div class="reading-audio-actions">
-                <button type="button" class="reading-speak-btn" onclick="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}')">Dinle</button>
-                <button type="button" class="reading-speak-btn" onclick="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}', 0.65)">Yavaş dinle</button>
-                <button type="button" class="reading-speak-btn" onclick="stopSpeech()">Sesi durdur</button>
+                <button type="button" class="reading-speak-btn" data-on-click="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}')">Dinle</button>
+                <button type="button" class="reading-speak-btn" data-on-click="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}', 0.65)">Yavaş dinle</button>
+                <button type="button" class="reading-speak-btn" data-on-click="stopSpeech()">Sesi durdur</button>
             </div>` : ''}
             <div class="reading-hint">1–4 ile seçenek değiştir · Esc ile kapat</div>
         </div>

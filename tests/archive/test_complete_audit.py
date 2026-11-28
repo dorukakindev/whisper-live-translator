@@ -76,7 +76,9 @@ class CompleteAuditTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             policy = response.headers['Content-Security-Policy']
             self.assertIn("object-src 'none'", policy)
-            self.assertIn("script-src 'self' 'unsafe-inline'", policy)
+            script_policy = policy.split('script-src', 1)[1].split(';')[0]
+            self.assertIn("'self' 'nonce-", script_policy)
+            self.assertNotIn("unsafe-inline", script_policy)
             self.assertIn("ws://127.0.0.1:*", policy)
             self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')
 

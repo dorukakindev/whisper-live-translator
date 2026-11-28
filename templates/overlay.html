@@ -109,7 +109,7 @@
             <strong>Whisper Pro</strong>
             <span class="hud-live"><span class="status-dot" id="statusDot"></span><span id="hudConnection">Bağlanıyor…</span></span>
         </span>
-        <button id="closeBtn" onclick="window.close()" title="Kapat" aria-label="Overlay penceresini kapat">
+        <button id="closeBtn" data-on-click="closeWindow()" title="Kapat" aria-label="Overlay penceresini kapat">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
         </button>
     </div>
@@ -119,15 +119,15 @@
     <details class="hud-settings" id="hudSettings">
         <summary>Görünüm</summary>
         <div class="controls">
-            <label>Yazı <input id="hudFont" type="range" min="18" max="36" value="24" oninput="saveHudAppearance()"></label>
-            <label>Zemin <input id="hudOpacity" type="range" min="40" max="100" value="94" oninput="saveHudAppearance()"></label>
-            <label><input id="hudOriginal" type="checkbox" checked onchange="saveHudAppearance()"> Orijinal metin</label>
+            <label>Yazı <input id="hudFont" type="range" min="18" max="36" value="24" data-on-input="saveHudAppearance()"></label>
+            <label>Zemin <input id="hudOpacity" type="range" min="40" max="100" value="94" data-on-input="saveHudAppearance()"></label>
+            <label><input id="hudOriginal" type="checkbox" checked data-on-change="saveHudAppearance()"> Orijinal metin</label>
         </div>
         <p>Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Kenarlıksız pencere modu önerilir.</p>
     </details>
-    <footer class="hud-footer"><span id="hudMode" role="status">Kutuyu yerleştir, sonra kilitle</span><button id="lockBtn" type="button" onclick="toggleGameLock()">Oyuna kilitle</button></footer>
+    <footer class="hud-footer"><span id="hudMode" role="status">Kutuyu yerleştir, sonra kilitle</span><button id="lockBtn" type="button" data-on-click="toggleGameLock()">Oyuna kilitle</button></footer>
 
-    <script>
+    <script nonce="{{ csp_nonce }}">
         // Bu overlay ANA PENCEREDEN BAĞIMSIZ bir Electron BrowserWindow'da çalışır
         // ama AYNI backend'e (aynı origin, aynı port) bağlanır — index.html'in
         // devasa JS'ini KASITLI OLARAK tekrar etmez; yalnız son transkript +
@@ -283,7 +283,7 @@
             renderBody(`
                 <div class="transcript-text">${escapeHtml(lastTranscriptText)}</div>
                 ${translationHtml}
-                <button id="aiBtn" onclick="requestAnswer()">Cevap Önerisi</button>
+                <button id="aiBtn" data-on-click="requestAnswer()">Cevap Önerisi</button>
                 <div id="answerArea"></div>
             `);
             // Snapshot/duzeltme payload'i durumu tasiyorsa (or. 'pending') hemen goster.
@@ -295,6 +295,7 @@
             translating: 'Çevriliyor…',
             failed: 'Çeviri alınamadı · ana pencerede tekrar dene',
             skipped: 'Çeviri atlandı',
+            not_needed: 'Çeviri gerekmiyor (aynı dil)',
         };
 
         function updateTranslationState(status) {

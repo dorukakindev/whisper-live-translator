@@ -45,7 +45,11 @@ app.whenReady().then(async () => {
         GLOBAL_PTT_ACCELERATOR: 'test', globalPttEnabled: false,
         store: {get: key => settings.get(key), set: (key, value) => settings.set(key, value)},
         // Menu gercektir; test kullanicinin tepsi ikonuna/kisayollarina dokunmaz.
-        Tray: class {setContextMenu(menu) { this.menu = menu; } on() {} setToolTip() {}},
+        Tray: class {
+            setContextMenu(menu) { this.menu = menu; }
+            on(event, listener) { if (event === 'click') this.click = listener; }
+            setToolTip() {}
+        },
         globalShortcut: {register: () => true, unregister() {}},
         dialog: {showErrorBox() {throw Error('Beklenmeyen hata penceresi');}},
         startPythonServer() {}, createMenu() {}, setGlobalPttEnabled() {},
@@ -58,6 +62,7 @@ app.whenReady().then(async () => {
         `return {createWindow, createOverlayWindow,
             get mainWindow(){return mainWindow}, get overlayWindow(){return overlayWindow},
             get overlayItem(){return trayContextMenu.getMenuItemById('mini-overlay')},
+            clickTray(){tray.click();},
             quitMain(){isQuitting = true; mainWindow.close(); isQuitting = false;}};`);
     const ctx = factory(...Object.values(environment));
     function visible(win) {
@@ -78,8 +83,14 @@ app.whenReady().then(async () => {
         if (process.platform === 'win32') {
             win.maximize();
             await until(() => win.isMaximized(), 'Pencere buyutulemedi');
+            let hidden = false;
+            win.once('hide', () => { hidden = true; });
             win.minimize();
-            await until(() => !win.isVisible(), 'Simge durumuna alinca tepsiye gizlenmedi');
+            await until(() => win.isMinimized(), 'Pencere simge durumuna alinamadi');
+            assert(!hidden, 'Kucultulen pencere tepsiye gizlendi');
+            ctx.clickTray();
+            await until(() => !win.isMinimized() && win.isVisible(), 'Tepsi pencereyi geri getirmedi');
+            assert(win.isMaximized(), 'Pencere buyutulmus durumuna donmedi');
         }
         win.close(); // X: tepsiye gizle, ardindan Quit: gercek kapatma.
         assert(!win.isDestroyed() && !win.isVisible());

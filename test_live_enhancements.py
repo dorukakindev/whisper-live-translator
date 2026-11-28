@@ -15,6 +15,8 @@ _private_state = tempfile.TemporaryDirectory(prefix='whisper-live-enhancements-'
 os.environ['WHISPER_SKIP_DOTENV'] = '1'
 os.environ['WHISPER_SKIP_API_VERIFY'] = '1'
 os.environ['WHISPER_SPEAKER_PROFILE_FILE'] = os.path.join(_private_state.name, 'speakers.json')
+os.environ['WHISPER_TRANSCRIPT_FILE'] = os.path.join(_private_state.name, 'transcriptions.txt')
+os.environ['WHISPER_TRANSCRIPT_STATE_FILE'] = os.path.join(_private_state.name, 'state.jsonl')
 
 import buyedektir  # noqa: E402
 from translation_scheduler import BoundedTranslationExecutor, TranslationQueueFull  # noqa: E402

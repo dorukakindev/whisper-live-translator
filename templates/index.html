@@ -873,6 +873,21 @@
             font-weight: bold;
         }
 
+        /* Olculmeyen model hazirligi: yuzde yerine hareketli serit */
+        .progress-fill.indeterminate {
+            width: 40%;
+            animation: progress-slide 1.4s ease-in-out infinite;
+        }
+
+        @keyframes progress-slide {
+            from { transform: translateX(-100%); }
+            to { transform: translateX(250%); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .progress-fill.indeterminate { width: 100%; animation: none; }
+        }
+
         /* Status Indicator */
         .status-indicator {
             display: flex;
@@ -1568,34 +1583,34 @@
                 </div>
             </div>
             <div class="header-actions">
-                <button class="btn" id="gameModeBtn" type="button" aria-pressed="false" onclick="toggleGameMode()" title="Dengeli hızlı diyalog profili ve çeviri kutusu">Oyun modu</button>
+                <button class="btn" id="gameModeBtn" type="button" aria-pressed="false" data-on-click="toggleGameMode()" title="Dengeli hızlı diyalog profili ve çeviri kutusu">Oyun modu</button>
                 <label class="ui-language-control" title="Arayüz dili">
                     <span>Arayüz</span>
-                    <select id="uiLanguage" aria-label="Arayüz dili" onchange="window.whisperI18n.setLanguage(this.value)">
+                    <select id="uiLanguage" aria-label="Arayüz dili" data-on-change="setUiLanguage(this.value)">
                         <option value="en" data-i18n-ignore>English</option>
                         <option value="tr" data-i18n-ignore>Türkçe</option>
                     </select>
                 </label>
                 <div class="header-live-state" id="connectionState" role="status" aria-live="polite">Bağlanıyor</div>
                 <button class="btn" id="controlsToggleBtn" type="button" aria-controls="controlPanel"
-                    aria-expanded="true" onclick="toggleControlPanel()" title="Ayar panelini daralt">
+                    aria-expanded="true" data-on-click="toggleControlPanel()" title="Ayar panelini daralt">
                     <span class="header-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></span>
                     <span class="header-action-label">Ayarlar</span>
                 </button>
-                <button class="btn" id="pauseBtn" onclick="togglePause()" disabled>
+                <button class="btn" id="pauseBtn" data-on-click="togglePause()" disabled>
                     <span class="header-action-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg>
                     </span>
                     <span class="header-action-label">Beklet</span>
                 </button>
-                <button class="btn" id="flushBtn" onclick="flushNow()" disabled
+                <button class="btn" id="flushBtn" data-on-click="flushNow()" disabled
                     title="O ana kadar biriken sesi sessizliği beklemeden hemen yazıya dök">
                     <span class="header-action-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5M5 19h14" /></svg>
                     </span>
                     <span class="header-action-label">Şimdi Gönder</span>
                 </button>
-                <button class="theme-toggle" onclick="toggleTheme()" id="themeBtn"
+                <button class="theme-toggle" data-on-click="toggleTheme()" id="themeBtn"
                     aria-label="Aydınlık temaya geç">
                     <span class="theme-icon" aria-hidden="true">
                         <svg class="theme-icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41" /></svg>
@@ -1610,11 +1625,11 @@
         <div id="aiKeyWarning" class="ai-key-warning" role="status" aria-live="polite">
             <span id="aiKeyWarningText">AI önerileri kapalı — OpenAI anahtarı geçersiz.</span>
             <button type="button" aria-label="AI anahtarı uyarısını kapat"
-                onclick="dismissAiKeyWarning()">Kapat</button>
+                data-on-click="dismissAiKeyWarning()">Kapat</button>
         </div>
 
         <section class="session-toolbar" aria-label="Görüşme kontrolleri">
-            <div class="session-language-pair"><div class="session-own-language"><span>Senin dilin</span><strong>Türkçe</strong></div><span class="session-language-arrow" aria-hidden="true">⇄</span><div class="session-target-language"><label for="otherPartyLang">Karşı taraf</label>                    <select id="otherPartyLang" onchange="setOtherPartyLanguage(this.value)" style="width: 100%;">
+            <div class="session-language-pair"><div class="session-own-language"><span>Senin dilin</span><strong>Türkçe</strong></div><span class="session-language-arrow" aria-hidden="true">⇄</span><div class="session-target-language"><label for="otherPartyLang">Karşı taraf</label>                    <select id="otherPartyLang" data-on-change="setOtherPartyLanguage(this.value)" style="width: 100%;">
                         <option value="">— seç —</option>
                         <option value="auto">🌐 Otomatik Algıla</option>
                         <option value="ja">🇯🇵 Japonca</option>
@@ -1637,11 +1652,11 @@
                     </select></div></div>
             <div class="session-recording">                <!-- Kontrol Butonları -->
                 <div class="control-buttons">
-                    <button class="btn btn-primary" id="startBtn" onclick="startCapture()" disabled>
+                    <button class="btn btn-primary" id="startBtn" data-on-click="startCapture()" disabled>
                         <span class="header-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z" /></svg></span>
                         Başlat
                     </button>
-                    <button class="btn btn-danger" id="stopBtn" onclick="stopCapture()" disabled>
+                    <button class="btn btn-danger" id="stopBtn" data-on-click="stopCapture()" disabled>
                         <span class="header-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" /></svg></span>
                         Durdur
                     </button>
@@ -1667,7 +1682,7 @@
             <div class="cockpit-status-item latency-status-item">
                 <span class="cockpit-status-label">GECİKME</span>
                 <button type="button" class="cockpit-status-value cockpit-latency-trigger"
-                    id="cockpitLatencyState" onclick="toggleLatencyDetails()" aria-expanded="false"
+                    id="cockpitLatencyState" data-on-click="toggleLatencyDetails()" aria-expanded="false"
                     aria-controls="cockpitLatencyDetails">Ölçülüyor</button>
                 <div class="latency-details" id="cockpitLatencyDetails" hidden>
                     Henüz gecikme ölçümü yok.
@@ -1676,27 +1691,27 @@
         </section>
 
         <section class="readiness-panel discord-mode-panel" aria-label="Discord modu" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px">
-            <button class="btn" id="discordModeBtn" type="button" aria-pressed="false" aria-describedby="discordModeStatus" onclick="toggleDiscordMode()">Discord modu</button>
+            <button class="btn" id="discordModeBtn" type="button" aria-pressed="false" aria-describedby="discordModeStatus" data-on-click="toggleDiscordMode()">Discord modu</button>
             <span id="discordModeStatus" role="status">Botsuz sistem sesi profili; normal ayarların korunur.</span>
             <span id="audioPressureMetrics"></span>
             <span id="audioPressureAdvice" role="status" hidden>Ses işleme yetişemiyor. GPU/CUDA durumunu kontrol et veya daha küçük bir model seç. Model otomatik değiştirilmez.</span>
         </section>
-        <details class="readiness-panel" id="readinessPanel" ontoggle="if(this.open) refreshReadiness()">
+        <details class="readiness-panel" id="readinessPanel" data-on-toggle="refreshReadinessWhenOpen(this)">
             <summary>Görüşmeye hazırlık <span id="readinessSummary">Durumu kontrol et</span></summary>
             <div class="readiness-items">
-                <button type="button" id="readyModel" onclick="focusSetupTarget('model')">Model · Kontrol edilmedi</button>
-                <button type="button" id="readyDevice" onclick="focusSetupTarget('device')">Ses · Cihaz seç</button>
-                <button type="button" id="readyAi" onclick="focusSetupTarget('ai')">AI · Kontrol edilmedi</button>
-                <button type="button" id="readinessRefresh" onclick="refreshReadiness()">Yeniden kontrol et</button>
+                <button type="button" id="readyModel" data-on-click="focusSetupTarget('model')">Model · Kontrol edilmedi</button>
+                <button type="button" id="readyDevice" data-on-click="focusSetupTarget('device')">Ses · Cihaz seç</button>
+                <button type="button" id="readyAi" data-on-click="focusSetupTarget('ai')">AI · Kontrol edilmedi</button>
+                <button type="button" id="readinessRefresh" data-on-click="refreshReadiness()">Yeniden kontrol et</button>
             </div>
-            <div class="audio-test-tools"><button type="button" id="audioTestButton" onclick="runAudioTest()">Sesi 3 saniye test et</button><span id="audioTestStatus" role="status">Seçili cihazı test et; sistem sesi için karşı taraftan ses çal.</span></div>
-            <div class="flow-preferences"><label><input type="checkbox" id="adaptiveSilence" checked onchange="setFlowPreference('adaptive_silence', this)"> Konuşmaya göre bekleme süresi</label><label><input type="checkbox" id="translationContext" checked onchange="setFlowPreference('translation_context', this)"> Önceki 3 cümleyi çeviride kullan</label></div>
+            <div class="audio-test-tools"><button type="button" id="audioTestButton" data-on-click="runAudioTest()">Sesi 3 saniye test et</button><span id="audioTestStatus" role="status">Seçili cihazı test et; sistem sesi için karşı taraftan ses çal.</span></div>
+            <div class="flow-preferences"><label><input type="checkbox" id="adaptiveSilence" checked data-on-change="setFlowPreference('adaptive_silence', this)"> Konuşmaya göre bekleme süresi</label><label><input type="checkbox" id="translationContext" checked data-on-change="setFlowPreference('translation_context', this)"> Önceki 3 cümleyi çeviride kullan</label></div>
             <p id="flowPreferenceStatus" role="status"></p><p id="readinessStatus" role="status">Kontrol için aç.</p>
         </details>
         <div class="main-grid">
             <!-- Sol Panel - Kontroller -->
             <div class="card control-panel" id="controlPanel">
-                <div class="settings-heading"><div><span class="section-kicker">ÇALIŞMA ALANI</span><h2>Ses ve dil ayarları</h2></div><button type="button" onclick="toggleControlPanel()" aria-label="Ayarları kapat">✕</button></div>
+                <div class="settings-heading"><div><span class="section-kicker">ÇALIŞMA ALANI</span><h2>Ses ve dil ayarları</h2></div><button type="button" data-on-click="toggleControlPanel()" aria-label="Ayarları kapat">✕</button></div>
                 <!-- Context Carry-over Göstergesi -->
                 <div class="context-indicator">
                     <h4>
@@ -1826,8 +1841,8 @@
                     <div class="speaker-toggle">
                         <label>Konuşmacı Tanıma:</label>
                         <div class="toggle-switch" id="speakerToggle" role="switch" tabindex="0" aria-checked="false"
-                            onclick="toggleSpeakerDiarization()"
-                            onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleSpeakerDiarization()}">
+                            data-on-click="toggleSpeakerDiarization()"
+                            data-on-keydown="activateOnKey(event, this)">
                             <div class="toggle-slider"></div>
                         </div>
                         <span id="speakerToggleText">Kapalı</span>
@@ -1835,7 +1850,7 @@
 
                     <div id="speakerReadiness" role="status" aria-live="polite" style="margin-top: 8px; font-size: 12px;"></div>
                     <div id="speakerMetrics" style="margin-top: 4px; font-size: 12px;"></div>
-                    <button type="button" class="btn btn-secondary" onclick="downloadSpeakerDiagnostics()" style="margin-top: 8px; font-size: 12px;">Tanı özetini indir</button>
+                    <button type="button" class="btn btn-secondary" data-on-click="downloadSpeakerDiagnostics()" style="margin-top: 8px; font-size: 12px;">Tanı özetini indir</button>
 
                     <!-- Hugging Face Token (Konuşmacı tanıma açılınca görünür) -->
                     <div id="hfTokenContainer"
@@ -1845,7 +1860,7 @@
                         </label>
                         <input type="password" id="hfToken" placeholder="hf_xxxxxxxxxxxxxxxxxxxxx"
                             style="width: 100%; padding: 8px; border: 1px solid #ffcc80; border-radius: 4px; font-size: 13px;"
-                            onchange="saveHFToken(this.value)">
+                            data-on-change="saveHFToken(this.value)">
                         <div style="font-size: 11px; color: #666; margin-top: 5px;">
                             <a href="https://huggingface.co/settings/tokens" target="_blank" style="color: #e65100;">
                                 🔑 Token almak için tıklayın (Ücretsiz)
@@ -1868,7 +1883,7 @@
                                 Henüz konuşmacı algılanmadı
                             </div>
                         </div>
-                        <button class="btn btn-secondary" id="resetSpeakersBtn" onclick="resetSpeakers()"
+                        <button class="btn btn-secondary" id="resetSpeakersBtn" data-on-click="resetSpeakers()"
                             style="width: 100%; margin-top: 10px; font-size: 14px;">
                             <span>🔄</span> Konuşmacıları Sıfırla
                         </button>
@@ -1887,8 +1902,8 @@
                     <div class="translation-toggle">
                         <label>Çeviri Servisi:</label>
                         <div class="toggle-switch" id="translationToggle" role="switch" tabindex="0" aria-checked="false"
-                            onclick="toggleTranslation()"
-                            onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleTranslation()}">
+                            data-on-click="toggleTranslation()"
+                            data-on-keydown="activateOnKey(event, this)">
                             <div class="toggle-slider"></div>
                         </div>
                         <span id="translationToggleText">Kapalı</span>
@@ -1896,7 +1911,7 @@
 
                     <!-- DeepL Ayarları Paneli (Toggle açıkken görünür) -->
                     <div class="deepl-settings-panel" id="deeplSettingsPanel">
-                        <select class="language-select" id="translationProvider" onchange="changeTranslationProvider()"
+                        <select class="language-select" id="translationProvider" data-on-change="changeTranslationProvider()"
                             style="margin-bottom: 10px;">
                             <option value="anthropic">Claude (Anthropic)</option>
                             <option value="deepl">DeepL</option>
@@ -1905,7 +1920,7 @@
                         </select>
 
                         <input type="password" class="deepl-api-input" id="deeplApiKey"
-                            placeholder="DeepL API Key (xxxxx-xxxxx-xxxxx:fx)" onchange="saveDeepLKey(this.value)">
+                            placeholder="DeepL API Key (xxxxx-xxxxx-xxxxx:fx)" data-on-change="saveDeepLKey(this.value)">
 
                         <div id="openaiTranslationHint" style="display:none; font-size: 11px; color: var(--text-muted); margin-bottom: 10px;">
                             Reseller ve resmi OpenAI anahtarları ayrı tutulur. Resmi seçenekte api.openai.com anahtarınızı girin.
@@ -1913,7 +1928,7 @@
 
                         <div class="language-selector">
                             <label for="targetLang" style="font-size: 12px; color: #cbd5e1; display: block; margin-bottom: 4px;">Şu dile çevir (kaynak: 1. Giriş Dili):</label>
-                            <select class="language-select" id="targetLang" onchange="updateLanguageSettings()" style="width: 100%;">
+                            <select class="language-select" id="targetLang" data-on-change="updateLanguageSettings()" style="width: 100%;">
                                 <option value="EN">🇬🇧 İngilizce</option>
                                 <option value="TR">🇹🇷 Türkçe</option>
                                 <option value="DE">🇩🇪 Almanca</option>
@@ -1942,8 +1957,8 @@
                 <div class="ai-response-settings">
                     <h3 role="button" tabindex="0" aria-expanded="true"
                         style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
-                        onclick="toggleAIResponseSettings(this)"
-                        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleAIResponseSettings(this)}">
+                        data-on-click="toggleAIResponseSettings(this)"
+                        data-on-keydown="activateOnKey(event, this)">
                         <span>
                             AI Cevap Önerisi
                             <span class="tooltip" tabindex="0" aria-label="AI cevap önerisi hakkında bilgi">i
@@ -1958,26 +1973,26 @@
                         <label
                             style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
                             <span style="color: var(--text-main); font-weight: bold;">AI Önerileri Aktif</span>
-                            <input type="checkbox" id="aiResponseEnabled" onchange="toggleAIResponse()"
+                            <input type="checkbox" id="aiResponseEnabled" data-on-change="toggleAIResponse()"
                                 style="width: 20px; height: 20px;">
                         </label>
                         <label style="display: flex; align-items: center; justify-content: space-between; margin-top: 5px;">
                             <span style="color: var(--text-muted); font-weight: 500; font-size: 14px;">🌐 Otomatik Çeviri</span>
-                            <input type="checkbox" id="autoTranslateEnabled" onchange="toggleAutoTranslate()"
+                            <input type="checkbox" id="autoTranslateEnabled" data-on-change="toggleAutoTranslate()"
                                 style="width: 18px; height: 18px;">
                         </label>
                         <label style="display: flex; align-items: center; justify-content: space-between; margin-top: 5px;">
                             <span style="color: var(--text-muted); font-weight: 500; font-size: 14px;">💬 Otomatik Cevap Önerisi
                                 <span style="display:block; font-size:11px; opacity:0.7; font-weight:400;">Her yeni mesajda önerileri beklemeden üret (mesaj başına 2 AI çağrısı)</span>
                             </span>
-                            <input type="checkbox" id="autoAnswerEnabled" onchange="toggleAutoAnswer()"
+                            <input type="checkbox" id="autoAnswerEnabled" data-on-change="toggleAutoAnswer()"
                                 style="width: 18px; height: 18px; flex-shrink:0;">
                         </label>
                         <label style="display: flex; align-items: center; justify-content: space-between; margin-top: 5px;">
                             <span style="color: var(--text-muted); font-weight: 500; font-size: 14px;">💸 Ucuz Mod
                                 <span style="display:block; font-size:11px; opacity:0.7; font-weight:400;">Tüm AI'da minimal reasoning — token tasarrufu (kalite hafif düşebilir)</span>
                             </span>
-                            <input type="checkbox" id="cheapModeEnabled" onchange="toggleCheapMode()"
+                            <input type="checkbox" id="cheapModeEnabled" data-on-change="toggleCheapMode()"
                                 style="width: 18px; height: 18px; flex-shrink:0;">
                         </label>
                         <div id="tokenCounter" style="margin-top: 6px; font-size: 11.5px; color: var(--text-muted); display:none;">
@@ -1987,7 +2002,7 @@
                         </div>
                         <div style="margin-top: 6px; display: flex; align-items: center; gap: 8px;">
                             <span style="color: var(--text-muted); font-size: 12px; font-weight: 600; min-width: 86px;">Çeviri Dili</span>
-                            <select id="autoTranslateTargetLang" onchange="syncAutoTranslateTargetLang(this.value)"
+                            <select id="autoTranslateTargetLang" data-on-change="syncAutoTranslateTargetLang(this.value)"
                                 style="flex: 1; padding: 6px; font-size: 12px;">
                                 <option value="auto">🌐 Otomatik Algıla</option>
                                 <option value="ja">🇯🇵 Japonca</option>
@@ -2017,7 +2032,7 @@
                         <label for="aiTargetLang" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
                             3. Cevap Önerisi Dili
                         </label>
-                        <select id="aiTargetLang" onchange="syncAutoTranslateTargetLang(this.value)" style="width: 100%;">
+                        <select id="aiTargetLang" data-on-change="syncAutoTranslateTargetLang(this.value)" style="width: 100%;">
                             <option value="auto">🌐 Otomatik Algıla (karşının diliyle yanıtla)</option>
                             <option value="ja">🇯🇵 Japonca</option>
                             <option value="en">🇬🇧 İngilizce</option>
@@ -2042,7 +2057,7 @@
                         <label for="aiResponseTone" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
                             4. Cevap Önerisi Tonu
                         </label>
-                        <select id="aiResponseTone" onchange="saveResponseTone(this.value)" style="width: 100%;">
+                        <select id="aiResponseTone" data-on-change="saveResponseTone(this.value)" style="width: 100%;">
                             <option value="arkadasca">😊 Arkadaşça (Samimi ve rahat)</option>
                             <option value="gunluk">💬 Günlük (Doğal konuşma dili)</option>
                             <option value="resmi">👔 Resmi (Kibar, nazik ve mesafeli)</option>
@@ -2058,8 +2073,8 @@
                 <div class="ai-response-settings" id="favoritesPanel">
                     <h3 role="button" tabindex="0" aria-expanded="true"
                         style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
-                        onclick="toggleAIResponseSettings(this)"
-                        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleAIResponseSettings(this)}">
+                        data-on-click="toggleAIResponseSettings(this)"
+                        data-on-keydown="activateOnKey(event, this)">
                         <span>
                             Kalıp Cevaplar
                             <span class="tooltip" tabindex="0" aria-label="Kalıp cevaplar hakkında bilgi">i
@@ -2071,7 +2086,7 @@
                     </h3>
                     <div class="ai-settings-content">
                         <input type="search" id="favoritesSearch" aria-label="Kalıp cevaplarda ara"
-                            placeholder="Cümle, anlam veya okunuş ara…" oninput="renderFavorites()"
+                            placeholder="Cümle, anlam veya okunuş ara…" data-on-input="renderFavorites()"
                             style="width:100%; margin-bottom:10px;">
                         <div id="favoritesEmpty" role="status" style="font-size: 12px; color: var(--text-muted); padding: 4px 0;">
                             Henüz kalıp yok. Cevap önerilerinin yanındaki ⭐ butonuyla sık kullandığın cümleleri buraya kaydet.
@@ -2084,8 +2099,8 @@
                 <div class="ai-response-settings" id="glossaryPanel">
                     <h3 role="button" tabindex="0" aria-expanded="true"
                         style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
-                        onclick="toggleAIResponseSettings(this)"
-                        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleAIResponseSettings(this)}">
+                        data-on-click="toggleAIResponseSettings(this)"
+                        data-on-keydown="activateOnKey(event, this)">
                         <span>
                             Terim Sözlüğü
                             <span class="tooltip" tabindex="0" aria-label="Terim sözlüğü hakkında bilgi">i
@@ -2102,7 +2117,7 @@
                         <div style="font-size:11px; color:var(--text-muted); margin:5px 0 8px;">
                             Her satır: kaynak | tercih edilen çeviri | Türkçe okunuş | hedef dil. Yalnız kaynak alanı zorunlu; en fazla 100 satır.
                         </div>
-                        <button class="btn btn-secondary" onclick="saveGlossary(true)"
+                        <button class="btn btn-secondary" data-on-click="saveGlossary(true)"
                             style="width:100%; font-size:12px;">Sözlüğü Kaydet</button>
                         <div id="glossaryStatus" style="font-size:11px; color:var(--text-muted); margin-top:6px;" aria-live="polite"></div>
                     </div>
@@ -2117,51 +2132,51 @@
                         </span>
                     </h3>
                     <div class="model-grid">
-                        <div class="model-option" data-model="tiny" onclick="selectModel('tiny')">
+                        <div class="model-option" data-model="tiny" data-on-click="selectModel('tiny')">
                             <div class="model-name">Tiny</div>
                             <div class="model-size">39 MB</div>
                             <div class="model-speed">Çok Hızlı</div>
                         </div>
-                        <div class="model-option" data-model="base" onclick="selectModel('base')">
+                        <div class="model-option" data-model="base" data-on-click="selectModel('base')">
                             <div class="model-name">Base</div>
                             <div class="model-size">74 MB</div>
                             <div class="model-speed">Hızlı</div>
                         </div>
-                        <div class="model-option" data-model="small" onclick="selectModel('small')">
+                        <div class="model-option" data-model="small" data-on-click="selectModel('small')">
                             <div class="model-name">Small</div>
                             <div class="model-size">244 MB</div>
                             <div class="model-speed">Dengeli</div>
                         </div>
-                        <div class="model-option selected" data-model="medium" onclick="selectModel('medium')">
+                        <div class="model-option selected" data-model="medium" data-on-click="selectModel('medium')">
                             <div class="model-name">Medium</div>
                             <div class="model-size">769 MB</div>
                             <div class="model-speed">İyi</div>
                         </div>
-                        <div class="model-option" data-model="large-v3" onclick="selectModel('large-v3')">
+                        <div class="model-option" data-model="large-v3" data-on-click="selectModel('large-v3')">
                             <div class="model-name">Large-v3</div>
                             <div class="model-size">1.5 GB</div>
                             <div class="model-speed">En İyi</div>
                         </div>
-                        <div class="model-option" data-model="turbo" onclick="selectModel('turbo')">
+                        <div class="model-option" data-model="turbo" data-on-click="selectModel('turbo')">
                             <div class="model-name">Turbo</div>
                             <div class="model-size">809 MB</div>
                             <div class="model-speed">Hızlı+İyi</div>
                         </div>
                     </div>
                     <div class="download-progress" id="downloadProgress">
-                        <div id="downloadText">Model indiriliyor...</div>
+                        <div id="downloadText">Model hazırlanıyor…</div>
                         <div class="progress-bar">
-                            <div class="progress-fill" id="progressFill">0%</div>
+                            <div class="progress-fill indeterminate" id="progressFill"></div>
                         </div>
                     </div>
                     <label for="useCpuToggle"
                         style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; cursor:pointer;">
                         <input type="checkbox" id="useCpuToggle"
-                            onchange="whisperStorage.setItem('whisper_use_cpu', this.checked ? '1' : '0')">
+                            data-on-change="saveCpuPreference(this.checked)">
                         CPU kullan (GPU yoğunken / oyun oynarken önerilir)
                     </label>
-                    <script>try { document.getElementById('useCpuToggle').checked = whisperStorage.getItem('whisper_use_cpu') === '1'; } catch (e) {}</script>
-                    <button class="btn btn-primary" id="modelLoadBtn" onclick="loadSelectedModel()"
+                    <script nonce="{{ csp_nonce }}">try { document.getElementById('useCpuToggle').checked = whisperStorage.getItem('whisper_use_cpu') === '1'; } catch (e) {}</script>
+                    <button class="btn btn-primary" id="modelLoadBtn" data-on-click="loadSelectedModel()"
                         style="width: 100%; margin-top: 10px;">
                         Model Yükle
                     </button>
@@ -2178,7 +2193,7 @@
                     <label for="captureModeSelect">
                         <span>Yakalama Modu:</span>
                     </label>
-                    <select id="captureModeSelect" onchange="onCaptureModeChange()">
+                    <select id="captureModeSelect" data-on-change="onCaptureModeChange()">
                         <option value="system" selected>🖥️ Karşı tarafı dinle (sistem sesi)</option>
                         <option value="mic">🎤 Kendi sesim (mikrofon dikte)</option>
                     </select>
@@ -2191,7 +2206,7 @@
                 <div class="device-selector" style="margin-top: 12px;">
                     <label for="deviceSelect" style="display: flex; justify-content: space-between; align-items: center;">
                         <span id="deviceSelectLabel">Ses Kaynağı:</span>
-                        <button onclick="loadDevices()" class="copy-btn" title="Cihaz listesini yenile">Yenile</button>
+                        <button data-on-click="loadDevices()" class="copy-btn" title="Cihaz listesini yenile">Yenile</button>
                     </label>
                     <select id="deviceSelect">
                         <option value="">Yükleniyor...</option>
@@ -2218,7 +2233,7 @@
                     <div style="margin-bottom: 15px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px;">
                         <div class="setting-item">
                             <label for="aiProviderSelect" style="font-weight: bold; color: var(--text-main);">AI Sağlayıcısı</label>
-                            <select id="aiProviderSelect" onchange="changeAIProvider()" style="margin-top: 4px;">
+                            <select id="aiProviderSelect" data-on-change="changeAIProvider()" style="margin-top: 4px;">
                                 <option value="anthropic">Claude (Anthropic)</option>
                                 <option value="openai_official" selected>OpenAI (Resmi)</option>
                             </select>
@@ -2230,7 +2245,7 @@
 
                         <div class="setting-item">
                             <label for="aiTranslationModelSelect" style="font-weight: bold; color: var(--text-main);">AI Çeviri Modeli</label>
-                            <select id="aiTranslationModelSelect" onchange="changeAITranslationModel()" style="margin-top: 4px;">
+                            <select id="aiTranslationModelSelect" data-on-change="changeAITranslationModel()" style="margin-top: 4px;">
                                 <optgroup label="--- Claude (Anthropic) ---">
                                     <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 - Fast</option>
                                     <option value="claude-sonnet-4-6">Claude Sonnet 4.6 - Balanced</option>
@@ -2269,7 +2284,7 @@
 
                         <div class="setting-item">
                             <label for="aiModelSelect" style="font-weight: bold; color: var(--text-main);">AI Cevap & Okunuş Modeli</label>
-                            <select id="aiModelSelect" onchange="changeAIModel()" style="margin-top: 4px;">
+                            <select id="aiModelSelect" data-on-change="changeAIModel()" style="margin-top: 4px;">
                                 <optgroup label="--- Claude (Anthropic) ---">
                                     <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 - Fast</option>
                                     <option value="claude-sonnet-4-6">Claude Sonnet 4.6 - Balanced</option>
@@ -2306,7 +2321,7 @@
                             </select>
                         </div>
 
-                        <button onclick="saveAIConfig()" class="btn btn-primary" style="width: 100%; font-size: 13px; font-weight: bold; padding: 10px; margin-top: 8px;">
+                        <button data-on-click="saveAIConfig()" class="btn btn-primary" style="width: 100%; font-size: 13px; font-weight: bold; padding: 10px; margin-top: 8px;">
                             API ve Model Ayarlarını Kaydet
                         </button>
                         
@@ -2322,7 +2337,7 @@
                             <span class="setting-value" id="silenceValue">1.2</span>
                         </label>
                         <input type="range" id="silenceDuration" min="0.65" max="2" step="0.1" value="1.2"
-                            onchange="updateSetting('silence', this.value)">
+                            data-on-change="updateSetting('silence', this.value)">
                         <small id="silenceHint" style="font-size:11px; color:var(--text-muted); font-weight:400;">"Konuşmaya göre bekleme" açıkken etkin aralık 0,65–2,0 sn; konuşma uzadıkça otomatik ayarlanır.</small>
                     </div>
                     <div class="setting-item">
@@ -2331,21 +2346,21 @@
                             <span class="setting-value" id="vadValue">2</span>
                         </label>
                         <input type="range" id="vadLevel" min="0" max="3" step="1" value="2"
-                            onchange="updateSetting('vad', this.value)">
+                            data-on-change="updateSetting('vad', this.value)">
                     </div>
                     <div class="setting-item">
                         <label style="display:flex; align-items:center; justify-content:space-between;">
                             <span>Canlı önizleme
                                 <span style="display:block; font-size:11px; color:var(--text-muted); font-weight:400;">Karşı taraf konuşurken metni anlık göster (yavaş donanımda kapatın)</span>
                             </span>
-                            <input type="checkbox" id="partialEnabled" checked onchange="togglePartial()"
+                            <input type="checkbox" id="partialEnabled" checked data-on-change="togglePartial()"
                                 style="width:20px; height:20px; flex-shrink:0;">
                         </label>
                     </div>
                 </div>
 
                 <!-- Temizle Butonu -->
-                <button class="btn btn-secondary" onclick="clearTranscriptions()"
+                <button class="btn btn-secondary" data-on-click="clearTranscriptions()"
                     style="width: 100%; margin-bottom: 20px;">
                     Temizle
                 </button>
@@ -2381,7 +2396,7 @@
                 <div class="transcription-controls">
                     <div><span class="section-kicker">KARŞI TARAF</span><h2>Konuşma akışı</h2></div>
                     <div style="display: flex; gap: 8px;">
-                        <button class="btn btn-secondary" onclick="quickReset()" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border-color: rgba(239, 68, 68, 0.25);" title="Sistem hafızasını ve takılan transkripsiyon döngülerini temizler.">
+                        <button class="btn btn-secondary" data-on-click="quickReset()" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border-color: rgba(239, 68, 68, 0.25);" title="Sistem hafızasını ve takılan transkripsiyon döngülerini temizler.">
                             Sıfırla
                         </button>
                         <label class="sr-only" for="exportFormat">İndirme biçimi</label>
@@ -2390,7 +2405,7 @@
                             <option value="srt">SRT</option>
                             <option value="json">JSON</option>
                         </select>
-                        <button class="btn btn-secondary" onclick="downloadTranscriptions()">
+                        <button class="btn btn-secondary" data-on-click="downloadTranscriptions()">
                             İndir
                         </button>
                     </div>
@@ -2398,24 +2413,24 @@
 
                 <div style="margin-bottom: 8px; position: relative;">
                     <div class="transcript-search-field"><input type="text" id="transcriptSearchInput" aria-label="Konuşmalarda ara" placeholder="Konuşmalarda ara…"
-                        oninput="filterVisibleTranscriptions(this.value); document.getElementById('transcriptSearchClear').hidden = !this.value"
-                        onkeydown="if (event.key === 'Enter' && !event.isComposing) searchFullTranscriptHistory(this.value)"
-                        style="width: 100%; padding: 8px 10px; font-size: 13px; box-sizing: border-box;"><button type="button" id="transcriptSearchClear" aria-label="Konuşma aramasını temizle" onclick="clearTranscriptSearch()" hidden>×</button></div>
+                        data-on-input="onTranscriptSearchInput(this.value)"
+                        data-on-keydown="searchHistoryOnEnter(event)"
+                        style="width: 100%; padding: 8px 10px; font-size: 13px; box-sizing: border-box;"><button type="button" id="transcriptSearchClear" aria-label="Konuşma aramasını temizle" data-on-click="clearTranscriptSearch()" hidden>×</button></div>
                     <details class="history-disclosure"><summary>Geçmişte ayrıntılı ara</summary><div class="transcript-history-filters">
                         <label class="sr-only" for="transcriptDateFilter">Tarih filtresi</label>
-                        <input type="date" id="transcriptDateFilter" aria-label="Tarih filtresi" oninput="invalidateTranscriptSearch()">
+                        <input type="date" id="transcriptDateFilter" aria-label="Tarih filtresi" data-on-input="invalidateTranscriptSearch()">
                         <label class="sr-only" for="transcriptSpeakerFilter">Konuşmacı filtresi</label>
-                        <input type="text" id="transcriptSpeakerFilter" placeholder="Konuşmacı" aria-label="Konuşmacı filtresi" oninput="invalidateTranscriptSearch()"
-                            onkeydown="if (event.key === 'Enter' && !event.isComposing) searchFullTranscriptHistory(document.getElementById('transcriptSearchInput').value)">
+                        <input type="text" id="transcriptSpeakerFilter" placeholder="Konuşmacı" aria-label="Konuşmacı filtresi" data-on-input="invalidateTranscriptSearch()"
+                            data-on-keydown="searchHistoryOnEnter(event)">
                         <button type="button" class="btn btn-secondary"
-                            onclick="searchFullTranscriptHistory(document.getElementById('transcriptSearchInput').value)">Tüm geçmişte ara</button>
+                            data-on-click="searchHistoryFromInput()">Tüm geçmişte ara</button>
                     </div></details>
                     <div id="transcriptSearchResults" style="display:none; margin-top:6px; max-height:260px; overflow-y:auto;"></div>
                 </div>
 
-                <div class="live-flow-strip"><span id="liveAudioState" role="status">Ses ölçümü bekleniyor</span><button type="button" id="backToLive" hidden onclick="backToLiveTranscript()">Canlıya dön ↑</button></div>
+                <div class="live-flow-strip"><span id="liveAudioState" role="status">Ses ölçümü bekleniyor</span><button type="button" id="backToLive" hidden data-on-click="backToLiveTranscript()">Canlıya dön ↑</button></div>
                 <details class="pipeline-details"><summary id="pipelineSummary">İşlem aşamaları</summary><div id="pipelineStages" role="status">Henüz işlem yok.</div></details>
-                <div class="transcription-list" id="transcriptionList" onscroll="updateTranscriptFollow()">
+                <div class="transcription-list" id="transcriptionList" data-on-scroll="updateTranscriptFollow()">
                     <div class="empty-state">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -2425,13 +2440,13 @@
                         <p class="empty-state-description">Modeli ve ses kaynağını hazırlayıp üstten Başlat’a basın.</p>
                         <div class="setup-checklist" aria-label="Kurulum kontrol listesi">
                             <button type="button" class="setup-step" id="setupModel"
-                                data-ready="false" data-setup-target="model" onclick="focusSetupTarget('model')">Model seç ve yükle</button>
+                                data-ready="false" data-setup-target="model" data-on-click="focusSetupTarget('model')">Model seç ve yükle</button>
                             <button type="button" class="setup-step" id="setupDevice"
-                                data-ready="false" data-setup-target="device" onclick="focusSetupTarget('device')">Ses cihazı seç</button>
+                                data-ready="false" data-setup-target="device" data-on-click="focusSetupTarget('device')">Ses cihazı seç</button>
                             <button type="button" class="setup-step" id="setupAi"
-                                data-ready="false" data-setup-target="ai" onclick="focusSetupTarget('ai')">OpenAI anahtarını doğrula</button>
+                                data-ready="false" data-setup-target="ai" data-on-click="focusSetupTarget('ai')">OpenAI anahtarını doğrula</button>
                             <button type="button" class="setup-step" id="setupStart"
-                                data-ready="false" data-setup-target="start" onclick="focusSetupTarget('start')">Başlat düğmesine bas</button>
+                                data-ready="false" data-setup-target="start" data-on-click="focusSetupTarget('start')">Başlat düğmesine bas</button>
                         </div>
                     </div>
                 </div>
@@ -2440,7 +2455,7 @@
                 <div class="ai-chat-container">
                     <div class="ai-chat-header">
                         <h3>Konuşma hakkında sor</h3>
-                        <button class="summary-btn" onclick="getSummary()" id="summaryBtn">
+                        <button class="summary-btn" data-on-click="getSummary()" id="summaryBtn">
                             Özet Al
                         </button>
                     </div>
@@ -2448,8 +2463,8 @@
                     <div class="ai-question-bar">
                         <input type="text" class="ai-question-input" id="aiQuestionInput"
                             aria-label="Konuşma hakkında soru" placeholder="Konuşma hakkında bir soru sorun…"
-                            onkeypress="if(event.key === 'Enter' && !event.isComposing) askQuestion()">
-                        <button class="ai-ask-btn" id="aiAskBtn" onclick="askQuestion()">
+                            data-on-keypress="askQuestionOnEnter(event)">
+                        <button class="ai-ask-btn" id="aiAskBtn" data-on-click="askQuestion()">
                             Sor
                         </button>
                     </div>
@@ -2470,12 +2485,12 @@
                     <span class="reply-cockpit-progress" id="replyCockpitProgress" aria-live="polite"></span>
                 </header>
                 <div class="conversation-tools">
-                    <div class="answer-length"><label for="responseLength">Öneri uzunluğu</label><select id="responseLength" onchange="whisperStorage.setItem('responseLength', this.value)"><option value="short">Kısa</option><option value="normal" selected>Normal</option><option value="detailed">Detaylı</option></select></div>
+                    <div class="answer-length"><label for="responseLength">Öneri uzunluğu</label><select id="responseLength" data-on-change="saveResponseLength(this.value)"><option value="short">Kısa</option><option value="normal" selected>Normal</option><option value="detailed">Detaylı</option></select></div>
                     <details id="replyComposerPanel" class="composer-panel"><summary>Kendi cevabını yaz veya söyle <span>Türkçeden çevir</span></summary>
-                    <form class="reply-composer" novalidate onsubmit="event.preventDefault(); translateOwnReply()">
+                    <form class="reply-composer" novalidate data-on-submit="translateOwnReply()" data-prevent>
                         <label for="ownReplyText">Söylemek istediğimi çevir</label>
-                        <textarea style="resize: none" id="ownReplyText" maxlength="2000" rows="2" placeholder="Türkçe yaz: Biraz gecikeceğim, beni bekler misin?" aria-describedby="ownReplyStatus" oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,160)+'px';this.removeAttribute('aria-invalid')" onkeydown="if(event.key==='Enter' &amp;&amp; (event.ctrlKey || event.metaKey) &amp;&amp; !event.isComposing){event.preventDefault();translateOwnReply()}"></textarea>
-                        <div class="composer-actions"><button type="submit" id="ownReplyTranslate">Çevir ve okunuşu göster</button><button type="button" id="ownReplyMic" aria-pressed="false" onclick="toggleOwnReplyMic()">Mikrofonla söyle</button></div>
+                        <textarea style="resize: none" id="ownReplyText" maxlength="2000" rows="2" placeholder="Türkçe yaz: Biraz gecikeceğim, beni bekler misin?" aria-describedby="ownReplyStatus" data-on-input="autoSizeReplyInput(this)" data-on-keydown="translateReplyOnShortcut(event)"></textarea>
+                        <div class="composer-actions"><button type="submit" id="ownReplyTranslate">Çevir ve okunuşu göster</button><button type="button" id="ownReplyMic" aria-pressed="false" data-on-click="toggleOwnReplyMic()">Mikrofonla söyle</button></div>
                         <p id="ownReplyStatus" role="status">Türkçe yaz veya Alt tuşunu basılı tutarak konuş.</p>
                     </form></details>
                     <details id="quickPhrasesPanel" class="main-quick-phrases"><summary>Hızlı kalıplar <span id="quickPhrasesLang"></span><span class="quick-hint">Tekrar eder misin? · Daha yavaş lütfen</span></summary><div id="quickPhrasesList"></div></details>
@@ -2488,7 +2503,7 @@
         </div>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce }}">
         // Durum degistiren localhost API'lerini dis web sayfalarinin form POST'una
         // kapat. Token tum ayni-origin /api isteklerine merkezi olarak eklenir.
         // Electron preload (contextBridge) tokeni enjekte eder; standalone
@@ -2518,6 +2533,8 @@
             const messages = {
                 missing: 'AI önerileri kapalı — OpenAI anahtarı eksik.',
                 invalid: 'AI önerileri kapalı — OpenAI anahtarı geçersiz.',
+                model_access_denied: 'Seçili cevap modeline bu anahtarla erişilemiyor.',
+                request_invalid: 'Sağlayıcı anahtar denemesini kabul etmedi — model ayarını kontrol edin.',
                 unavailable: 'OpenAI anahtarı şu anda doğrulanamadı — bağlantıyı kontrol edin.'
             };
             const message = messages[state];
@@ -3215,7 +3232,7 @@
                             <div class="speaker-info">
                                 <input type="text" class="speaker-name-input"
                                        value="${escapeHtml(displayName)}" ${saving ? 'disabled' : ''}
-                                       onchange="updateSpeakerName('${escapeJsString(id)}', this.value)"
+                                       data-on-change="updateSpeakerName('${escapeJsString(id)}', this.value)"
                                        placeholder="İsim girin">
                                 <div class="speaker-count">${speaker.count} konuşma</div>
                             </div>
@@ -3261,6 +3278,7 @@
                 const data = await response.json();
                 if (data?.success !== true) throw new Error('Konuşmacı adı kaydedilemedi');
                 if (!ownsRequest()) return false;
+                if (data.persisted === false) showAlert(data.warning, 'warning');
                 // Arada baska pencereden gelen daha yeni socket adini geri alma.
                 if (speaker.name === entry.previous || speaker.name === name) applySpeakerName(id, name);
                 return true;
@@ -3586,10 +3604,34 @@
                 showAlert(`Hata: ${error.message}`, 'error');
             } finally {
                 modelEl.classList.remove('downloading');
-                document.getElementById('downloadProgress').classList.remove('active');
+                // Isitma suruyorsa gostergeyi 'ready' olayi kapatir.
+                if (typeof _warmingModel === 'undefined' || !_warmingModel) {
+                    document.getElementById('downloadProgress').classList.remove('active');
+                }
                 _modelLoadInFlight = false;
                 loadButton.disabled = false;
             }
+        }
+
+        let _warmingModel = null;
+        function renderModelStage(data) {
+            data = data || {};
+            const box = document.getElementById('downloadProgress');
+            const labels = {
+                loading: 'Model dosyaları hazırlanıyor ve belleğe yükleniyor (ilk kullanımda indirilir)',
+                warming: 'Model ısıtılıyor'
+            };
+            if (data.stage === 'ready') {
+                // Eski bir modelin gec 'ready' olayi yeni yuklemenin gostergesini kapatmaz.
+                if (_warmingModel !== data.model) return;
+                _warmingModel = null;
+                if (!_modelLoadInFlight) box.classList.remove('active');
+                return;
+            }
+            if (!Object.hasOwn(labels, data.stage)) return;
+            _warmingModel = data.stage === 'warming' ? data.model : null;
+            document.getElementById('downloadText').textContent = `${labels[data.stage]}: ${data.model || ''}`;
+            box.classList.add('active');
         }
 
         // Yüklü modelleri kontrol et
@@ -3784,12 +3826,7 @@
                 showAlert('🔌 Sunucu bağlantısı koptu — yeniden bağlanılıyor...', 'warning');
             });
 
-            socket.on('model_download_progress', (data) => {
-                data = data || {};
-                document.getElementById('downloadText').textContent = `Model indiriliyor: ${data.model || ''}`;
-                document.getElementById('progressFill').style.width = `${data.progress || 0}%`;
-                document.getElementById('progressFill').textContent = `${data.progress || 0}%`;
-            });
+            socket.on('model_download_progress', data => renderModelStage(data));
 
             socket.on('capture_started', (data) => {
                 data = data || {};
@@ -4623,7 +4660,7 @@
                     <div class="transcription-translation" style="margin-top: 8px; border-left-color: var(--warning);">
                         <div class="translation-label">🔤 Türkçe Okunuş:</div>
                         <div>${escapeHtml(data.romanized)}</div>
-                        <button class="copy-btn" title="Büyük puntoyla tam ekran göster" onclick="openReadingMode('${escapeJsString(data.romanized)}', '${escapeJsString(data.translation)}', '${escapeJsString(data.original)}', '${escapeJsString(pttLang)}')">🔍 Büyüt</button>
+                        <button class="copy-btn" title="Büyük puntoyla tam ekran göster" data-on-click="openReadingMode('${escapeJsString(data.romanized)}', '${escapeJsString(data.translation)}', '${escapeJsString(data.original)}', '${escapeJsString(pttLang)}')">🔍 Büyüt</button>
                     </div>
                     `;
                 }
@@ -4637,8 +4674,8 @@
                     <div class="transcription-translation">
                         <div class="translation-label">Çeviri (${escapeHtml(data.target_lang)}):</div>
                         <div>${escapeHtml(data.translation)}</div>
-                        <button class="copy-btn" onclick="copyResponseText('${escapeJsString(data.translation)}')">📋 Çeviriyi Kopyala</button>
-                        <button class="copy-btn" title="Sesli dinle" onclick="speakText('${escapeJsString(data.translation)}', '${escapeJsString(String(data.target_lang || '').toLowerCase())}')">🔊 Dinle</button>
+                        <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(data.translation)}')">📋 Çeviriyi Kopyala</button>
+                        <button class="copy-btn" title="Sesli dinle" data-on-click="speakText('${escapeJsString(data.translation)}', '${escapeJsString(String(data.target_lang || '').toLowerCase())}')">🔊 Dinle</button>
                     </div>
                     ${romanizedHtml}
                 `;
@@ -4787,8 +4824,8 @@
                     </div>
                     <div class="transcription-original" style="font-weight:500;">${escapeHtml(data.text)}</div>
                     <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="copy-btn" onclick="copyResponseText('${escapeJsString(data.text)}')">📋 Kopyala</button>
-                        <button class="copy-btn" title="Büyük puntoyla göster" onclick="openReadingMode('${escapeJsString(data.text)}', '', '', 'tr')">🔍 Büyüt</button>
+                        <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(data.text)}')">📋 Kopyala</button>
+                        <button class="copy-btn" title="Büyük puntoyla göster" data-on-click="openReadingMode('${escapeJsString(data.text)}', '', '', 'tr')">🔍 Büyüt</button>
                     </div>
                 `;
                 transcriptionTexts[data.id] = data.text;
@@ -4897,10 +4934,10 @@
             // AI öneri butonları ekle (Çevir, Soru-Cevap)
             const aiButtonHTML = `
             <div style="margin-top: 10px; text-align: right; display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap;">
-                <button class="copy-btn ai-translate-btn" onclick="getAIResponseById(${data.id}, 'translate', this)" style="background: linear-gradient(135deg, #00d9ff 0%, #0099cc 100%); color: white; font-size: 11px;">
+                <button class="copy-btn ai-translate-btn" data-on-click="getAIResponseById(${data.id}, 'translate', this)" style="background: linear-gradient(135deg, #00d9ff 0%, #0099cc 100%); color: white; font-size: 11px;">
                     📝 Çevir
                 </button>
-                <button class="copy-btn ai-answer-btn" onclick="getAIResponseById(${data.id}, 'answer', this)" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; font-size: 11px;">
+                <button class="copy-btn ai-answer-btn" data-on-click="getAIResponseById(${data.id}, 'answer', this)" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; font-size: 11px;">
                     Cevap öner
                 </button>
             </div>
@@ -5002,7 +5039,7 @@
 
         // Transcription'ları temizle
         async function clearTranscriptions() {
-            if (!confirm('Tüm kayıtlar silinecek. Emin misiniz?')) {
+            if (!confirm('Listedeki kayıtlar temizlenecek ve geri yüklenmeyecek. Eski metinler diskteki transkript dosyalarından silinmez. Emin misiniz?')) {
                 return;
             }
 
@@ -6361,7 +6398,11 @@
                 .then(r => r.json())
                 .then(data => {
                     if (data.success) {
-                        showAlert('✓ Kaydedildi — AI artık bunu söylediğini biliyor', 'success');
+                        if (data.persisted === false) {
+                            showAlert(data.warning || 'Bu oturumda kaydedildi, ancak diske yazılamadı.', 'warning');
+                        } else {
+                            showAlert('✓ Kaydedildi — AI artık bunu söylediğini biliyor', 'success');
+                        }
                         if (btnEl) {
                             btnEl.dataset.saidState = 'done';
                             btnEl.textContent = '✓';
@@ -6404,10 +6445,10 @@
                     ${f.turkish ? `<div style="opacity:0.75; font-size:11.5px; margin-top:2px;">${escapeHtml(f.turkish)}</div>` : ''}
                     ${f.romanized ? `<div class="okunus-text" style="margin-top:3px;">🔤 ${escapeHtml(f.romanized)}</div>` : ''}
                     <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="copy-btn" style="margin:0;" title="Sesli dinle" onclick="speakText('${escapeJsString(f.translation)}', '${escapeJsString(f.lang || '')}')">🔊</button>
-                        ${f.romanized ? `<button class="copy-btn" style="margin:0;" title="Büyük puntoyla göster" onclick="openReadingMode('${escapeJsString(f.romanized)}', '${escapeJsString(f.translation)}', '${escapeJsString(f.turkish || '')}', '${escapeJsString(f.lang || '')}')">🔍</button>` : ''}
-                        <button class="copy-btn" style="margin:0;" title="Kopyala" onclick="copyResponseText('${escapeJsString(f.translation)}')">📋</button>
-                        <button class="copy-btn" style="margin:0;" title="Kalıplardan sil" onclick="deleteFavorite(${i}, '${escapeJsString(f.translation)}', '${escapeJsString(f.lang)}')">🗑️</button>
+                        <button class="copy-btn" style="margin:0;" title="Sesli dinle" data-on-click="speakText('${escapeJsString(f.translation)}', '${escapeJsString(f.lang || '')}')">🔊</button>
+                        ${f.romanized ? `<button class="copy-btn" style="margin:0;" title="Büyük puntoyla göster" data-on-click="openReadingMode('${escapeJsString(f.romanized)}', '${escapeJsString(f.translation)}', '${escapeJsString(f.turkish || '')}', '${escapeJsString(f.lang || '')}')">🔍</button>` : ''}
+                        <button class="copy-btn" style="margin:0;" title="Kopyala" data-on-click="copyResponseText('${escapeJsString(f.translation)}')">📋</button>
+                        <button class="copy-btn" style="margin:0;" title="Kalıplardan sil" data-on-click="deleteFavorite(${i}, '${escapeJsString(f.translation)}', '${escapeJsString(f.lang)}')">🗑️</button>
                     </div>
                 </div>
             `).join('');
@@ -6416,8 +6457,8 @@
         // Hazır kalıplar static/quick-phrases.js modülünde tutulur.
 
         function escapeJsString(value) {
-            // Cikti DAIMA bir HTML olay-attribute'unun (onclick="...('...')") icinde,
-            // tek tirnakli bir JS string'ine gomulur. JS katmani icin \\, ' ve satir
+            // Cikti DAIMA bir HTML eylem ozniteliginin (data-on-click="...('...')")
+            // icinde, tek tirnakli bir string'e gomulur. JS katmani icin \\, ' ve satir
             // sonlarini; HTML-attribute katmani icin & ve " karakterlerini kacirir
             // (tarayici attribute'u decode edince JS tek-tirnakli string'de gecerli "
             // olur). " kacirilmazsa cift-tirnakli attribute erken kapanir -> AI/ceviri
@@ -6440,7 +6481,8 @@
             const labels = {
                 pending: 'Çeviri sırada…', translating: 'Çevriliyor…',
                 skipped: 'Akışı güncel tutmak için çeviri atlandı. Çevir düğmesiyle isteyebilirsiniz.',
-                failed: 'Çeviri alınamadı. Çevir düğmesiyle yeniden deneyebilirsiniz.'
+                failed: 'Çeviri alınamadı. Çevir düğmesiyle yeniden deneyebilirsiniz.',
+                not_needed: 'Kaynak ve hedef dil aynı; çeviri gerekmiyor.'
             };
             let note = item.querySelector('.translation-status-note');
             if (!Object.hasOwn(labels, status) || item.querySelector('.transcription-translation')) {
@@ -6521,13 +6563,13 @@
                 <div class="response-section">
                     <div class="response-label">${escapeHtml(targetLangLabel)}:</div>
                     <div class="response-text">${escapeHtml(targetText)}</div>
-                    <button class="copy-btn" onclick="copyResponseText('${escapeJsString(targetText)}')">📋 Kopyala</button>
-                    ${langCode && langCode !== 'tr' ? `<button class="copy-btn" title="Sesli dinle" onclick="speakText('${escapeJsString(targetText)}', '${escapeJsString(langCode)}')">🔊 Dinle</button>` : ''}
+                    <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(targetText)}')">📋 Kopyala</button>
+                    ${langCode && langCode !== 'tr' ? `<button class="copy-btn" title="Sesli dinle" data-on-click="speakText('${escapeJsString(targetText)}', '${escapeJsString(langCode)}')">🔊 Dinle</button>` : ''}
                 </div>
                 ${turkishText ? `<div class="response-section">
                     <div class="response-label">🇹🇷 Türkçe:</div>
                     <div class="response-text">${escapeHtml(turkishText)}</div>
-                    <button class="copy-btn" onclick="copyResponseText('${escapeJsString(turkishText)}')">📋 Kopyala</button>
+                    <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(turkishText)}')">📋 Kopyala</button>
                 </div>` : ''}
             `;
         }
@@ -6877,10 +6919,10 @@
 
                     let htmlContent = `
                     <div class="ai-suggestion-box${wasCollapsed ? ' collapsed' : ''}" id="suggestion-${id}" style="margin-top: 10px;">
-                        <div class="suggestion-toggle" onclick="toggleSuggestionBox('suggestion-${id}')">
+                        <div class="suggestion-toggle" data-on-click="toggleSuggestionBox('suggestion-${id}')">
                             <span style="color: var(--text-main); font-weight: bold;">${mode === 'translate' ? '📝 Çeviri' : '💬 AI Cevap Önerisi'}</span>
                             <span style="display:flex; align-items:center; gap:8px;">
-                                ${mode !== 'translate' ? `<button class="copy-btn" style="margin:0;" title="Beğenmediysen yeni öneriler üret" onclick="event.stopPropagation(); regenerateAnswer('${id}', this)" ${((window._activeAnswerRequests || {})[id]) ? 'disabled' : ''}>🔄 Yeni</button>` : ''}
+                                ${mode !== 'translate' ? `<button class="copy-btn" style="margin:0;" title="Beğenmediysen yeni öneriler üret" data-on-click="regenerateAnswer('${id}', this)" data-stop ${((window._activeAnswerRequests || {})[id]) ? 'disabled' : ''}>🔄 Yeni</button>` : ''}
                                 <span class="suggestion-toggle-arrow">▼</span>
                             </span>
                         </div>
@@ -6898,10 +6940,10 @@
                             <div class="response-section okunus-capsule">
                                 <div class="response-label">${romanizedLabel}</div>
                                 <div class="response-text okunus-text breath-groups">${breathGroupHtml(data.romanized)}</div>
-                                <button class="copy-btn" onclick="copyResponseText('${escapeJsString(data.romanized)}')">
+                                <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(data.romanized)}')">
                                     📋 Kopyala
                                 </button>
-                                <button class="copy-btn" title="Büyük puntoyla tam ekran göster" onclick="openReadingMode('${escapeJsString(data.romanized)}', '', '', '${escapeJsString(effectiveLang)}')">🔍 Büyüt</button>
+                                <button class="copy-btn" title="Büyük puntoyla tam ekran göster" data-on-click="openReadingMode('${escapeJsString(data.romanized)}', '', '', '${escapeJsString(effectiveLang)}')">🔍 Büyüt</button>
                             </div>
                             `;
                         }
@@ -6938,24 +6980,24 @@
                             <article class="answer-option">
                                 ${targetLang === 'auto' ? `<div class="response-label">${escapeHtml(langIcons[optionLang] || optionLang)}</div>` : ''}
                                 <div style="display:flex; align-items:flex-start; gap:8px;">
-                                    <button type="button" class="answer-option-toggle" aria-controls="${okId}" aria-expanded="${reopen ? 'true' : 'false'}" onclick="toggleAnswerOption('${okId}')">
+                                    <button type="button" class="answer-option-toggle" aria-controls="${okId}" aria-expanded="${reopen ? 'true' : 'false'}" data-on-click="toggleAnswerOption('${okId}')">
                                         <span class="shortcut-chip" aria-hidden="true">${idx + 1}</span>
                                         <span class="response-text answer-native-text">${escapeHtml(reply)}</span>
                                     </button>
-                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği sesli dinle" onclick="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}')">Dinle</button>
-                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği kalıplara kaydet" onclick="saveFavorite('${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}')">Kaydet</button>
-                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" title="Gelecek önerilerde tekrarlama" onclick="markAsSaid('${escapeJsString(reply)}', '${escapeJsString(meaning)}', this)">Söyledim</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği sesli dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}')">Dinle</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği kalıplara kaydet" data-on-click="saveFavorite('${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}')">Kaydet</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" title="Gelecek önerilerde tekrarlama" data-on-click="markAsSaid('${escapeJsString(reply)}', '${escapeJsString(meaning)}', this)">Söyledim</button>
                                 </div>
                                 ${meaning ? `<div class="response-text" style="opacity:0.8; font-size:0.9em; margin-top:2px;">${escapeHtml(meaning)}</div>` : ""}
                                 ${hasOkunus ? `
                                 <div id="${okId}" style="display:${reopen ? 'block' : 'none'}; margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.12);">
                                     <div class="response-label">🔤 Türkçe okunuş:</div>
                                     <div class="response-text okunus-text okunus-capsule breath-groups">${breathGroupHtml(okunus)}</div>
-                                    <button class="copy-btn" onclick="event.stopPropagation(); copyResponseText('${escapeJsString(okunus)}')">📋 Kopyala</button>
-                                    <button class="copy-btn" title="Büyük puntoyla tam ekran göster" onclick="event.stopPropagation(); openReadingMode('${escapeJsString(okunus)}', '${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(optionLang)}')">🔍 Büyüt</button>
+                                    <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(okunus)}')" data-stop>📋 Kopyala</button>
+                                    <button class="copy-btn" title="Büyük puntoyla tam ekran göster" data-on-click="openReadingMode('${escapeJsString(okunus)}', '${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(optionLang)}')" data-stop>🔍 Büyüt</button>
                                     <span class="pronunciation-feedback" aria-label="Okunuş kalite geri bildirimi">
-                                        <button type="button" class="copy-btn" aria-label="Okunuş iyi" aria-pressed="false" onclick="event.stopPropagation(); recordPronunciationFeedback('${escapeJsString(optionLang)}','${escapeJsString(okunus)}','up',this)">İyi</button>
-                                        <button type="button" class="copy-btn" aria-label="Okunuş sorunlu" aria-pressed="false" onclick="event.stopPropagation(); recordPronunciationFeedback('${escapeJsString(optionLang)}','${escapeJsString(okunus)}','down',this)">Sorunlu</button>
+                                        <button type="button" class="copy-btn" aria-label="Okunuş iyi" aria-pressed="false" data-on-click="recordPronunciationFeedback('${escapeJsString(optionLang)}','${escapeJsString(okunus)}','up',this)" data-stop>İyi</button>
+                                        <button type="button" class="copy-btn" aria-label="Okunuş sorunlu" aria-pressed="false" data-on-click="recordPronunciationFeedback('${escapeJsString(optionLang)}','${escapeJsString(okunus)}','down',this)" data-stop>Sorunlu</button>
                                     </span>
                                 </div>
                                 ` : `
