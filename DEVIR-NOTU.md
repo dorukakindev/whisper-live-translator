@@ -1,6 +1,6 @@
 # Devir notları
 
-Güncel devir notu: [2026-11-28 20:37 — Kod inceleme bulgularının düzeltilmesi (henüz push edilmedi)](docs/devir/2026-11-28-2037.md)
+Güncel devir notu: [2026-11-28 20:37 — Kod inceleme bulgularının düzeltilmesi (PR #89)](docs/devir/2026-11-28-2037.md)
 
 Önceki devir notu: [2026-11-21 09:00 — Küçültülen pencere görev çubuğunda kalıyor](docs/devir/2026-11-21-0900.md)
 
