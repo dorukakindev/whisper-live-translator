@@ -827,7 +827,10 @@ function createTray() {
         },
         {
             label: 'Settings',
-            click: openMainWindow
+            click: () => {
+                openMainWindow();
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('open-settings');
+            }
         },
         { type: 'separator' },
         {

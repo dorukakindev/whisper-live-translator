@@ -45,6 +45,8 @@ py -3.12 -m venv .venv
 .venv/Scripts/python.exe -m pip install pyflakes
 ```
 
+Denenen sürümleri aynen kurmak için `constraints/windows-py311-cu130.txt` kısıt dosyası vardır (kullanımı dosyanın başında); yalnız o Windows/Python 3.11/CUDA 13.0 birleşimi denenmiştir. Gerçek ses aygıtı doğrulaması [Windows ses kontrol listesi](docs/WINDOWS-SES-KONTROL-LISTESI.md) ile elle yapılır. Testler transkript ve konuşmacı dosyalarını geçici klasöre yönlendirir (`tests/conftest.py`, `test_smoke.py`); `buyedektir` modülünü içe aktaran yeni bir betik yazarken `WHISPER_TRANSCRIPT_FILE`, `WHISPER_TRANSCRIPT_STATE_FILE` ve `WHISPER_SPEAKER_PROFILE_FILE` değişkenlerini ayarlayın.
+
 `py -3.12` yoksa kurulu uyumlu Python'un gerçek yoluyla venv oluştur. Yukarıdaki tam temiz kurulum bu belge çalışmasında denenmedi. `requirements.txt` çoğu paketi alt sınırla belirtir; gelecekte aynı paket sürümleri kurulmayabilir. Torch, torchaudio, pyannote ve GPU/CUDA uyumluluğunu ayrı doğrula; requirements yorumlarını makinenin sürücüsü için garanti sayma. GPU olmadan CPU çalışmasını önce doğrulamak yararlıdır.
 
 5. `.env` yoksa `.env.example` dosyasından yerelde oluştur; mevcut `.env` üzerine yazma. Örnek anahtarları gerçek sır sanma. Kullanıcı gerçek anahtarları yalnız yerel `.env` içine girmelidir; Codex bunları devir notuna veya loga kopyalamamalıdır. Reseller örnek adresini yalnız gerçekten kullanılan sağlayıcı için yapılandır. Anahtarsız AI özelliklerinin çalışmaması beklenir. `HF_TOKEN` konuşmacı tanıma için opsiyoneldir.

@@ -30,7 +30,7 @@ function mainFixture() {
 
 function overlayFixture() {
     let html = inlineShared(fs.readFileSync(path.join(root,'templates','overlay.html'),'utf8'));
-    return html.replace('<script>\n        // Bu overlay',`<script>
+    return html.replace('<script nonce="{{ csp_nonce }}">\n        // Bu overlay',`<script>
       window.fetch=async()=>({ok:true,json:async()=>({success:true,instance_id:'i18n',transcriptions:[]})});
       window.electronAPI={overlayControl:async()=>({success:true,locked:false}),onOverlayState(){}};
     </script><script>

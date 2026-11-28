@@ -254,7 +254,7 @@ function updateReadiness(status = {}) {
     const device = document.getElementById('deviceSelect');
     const hasDevice = Boolean(device?.value) && Number.isInteger(Number(device.value));
     const aiState = state.ai_key_status || 'unknown';
-    const aiLabels = {valid:'Doğrulandı', missing:'Anahtar ekle', checking:'Doğrulanıyor', invalid:'Anahtarı düzelt', unverified:'Henüz doğrulanmadı', unavailable:'Hizmete ulaşılamıyor'};
+    const aiLabels = {valid:'Doğrulandı', missing:'Anahtar ekle', checking:'Doğrulanıyor', invalid:'Anahtarı düzelt', unverified:'Henüz doğrulanmadı', unavailable:'Hizmete ulaşılamıyor', model_access_denied:'Model erişimi yok', request_invalid:'Deneme reddedildi'};
     setCockpitValue('readyModel', model ? `Model · ${state.model_name || 'Yüklü'}` : 'Model · Seç ve yükle', model ? 'active' : 'warn');
     setCockpitValue('readyDevice', hasDevice ? `Ses · ${device.selectedOptions[0]?.textContent}` : 'Ses · Cihaz seç', hasDevice ? 'active' : 'warn');
     setCockpitValue('readyAi', 'AI · ' + (aiLabels[aiState] || 'Kontrol edilmedi'), aiState === 'valid' ? 'active' : 'warn');
@@ -363,6 +363,15 @@ function toggleControlPanel() {
     if (collapsed && document.getElementById('controlPanel')?.contains(document.activeElement)) button?.focus();
 }
 
+// Tepsideki 'Settings': paneli kapaliysa ac ve odagi icine tasi (acikken kapatmaz).
+function openSettingsPanel() {
+    if (document.body.classList.contains('controls-collapsed')) toggleControlPanel();
+    const panel = document.getElementById('controlPanel');
+    panel?.scrollIntoView({block: 'nearest'});
+    panel?.querySelector('button, select, input')?.focus();
+}
+window.electronAPI?.onOpenSettings?.(openSettingsPanel);
+
 function answerStableKey(option) {
     return [option.romanized, option.translation, option.turkish]
         .map(value => String(value || '').normalize('NFC').trim().toLocaleLowerCase('tr-TR'))
@@ -426,7 +435,7 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
     const selectedIndex = Math.max(0, unique.findIndex(option => answerStableKey(option) === selectedKey));
     host.dataset.selectedKey = answerStableKey(unique[selectedIndex]);
     const choices = '<div class="reply-choice-list" role="group" aria-label="Cevap seçenekleri">' + unique.map((option, index) =>
-        `<button type="button" class="reply-choice" data-choice-index="${index}" aria-pressed="${index === selectedIndex}" aria-controls="reply-option-${index}" onclick="selectCockpitOption(${index})"><span class="reply-choice-number">${index + 1}</span><span>${escapeHtml(option.turkish || option.translation || 'Cevap ' + (index + 1))}</span></button>`
+        `<button type="button" class="reply-choice" data-choice-index="${index}" aria-pressed="${index === selectedIndex}" aria-controls="reply-option-${index}" data-on-click="selectCockpitOption(${index})"><span class="reply-choice-number">${index + 1}</span><span>${escapeHtml(option.turkish || option.translation || 'Cevap ' + (index + 1))}</span></button>`
     ).join('') + '</div>';
     host.innerHTML = choices + unique.map((opt, idx) => {
         const nativeText = String(opt.translation || opt.turkish || '');
@@ -453,11 +462,11 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
             <div class="reply-detail-grid"><div class="reply-option-native"><span class="reply-detail-label">Orijinal cümle</span><span dir="auto">${escapeHtml(nativeText)}</span></div>
             ${meaning ? `<div class="reply-option-meaning"><span class="reply-detail-label">Türkçe anlamı</span>${escapeHtml(meaning)}</div>` : ''}
             </div><div class="reply-option-actions">
-                <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} onclick="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
-                <button type="button" data-reply-action="copy"${disabledAttr} onclick="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
-                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" onclick="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this)">Söyledim</button>
-                <button type="button" data-reply-action="listen" onclick="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}')">Dinle</button>
-                <button type="button" data-reply-action="save" onclick="saveFavorite('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}','${escapeJsString(opt.romanized || '')}','${escapeJsString(lang)}')">Kalıplara kaydet</button>
+                <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} data-on-click="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
+                <button type="button" data-reply-action="copy"${disabledAttr} data-on-click="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
+                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this)">Söyledim</button>
+                <button type="button" data-reply-action="listen" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}')">Dinle</button>
+                <button type="button" data-reply-action="save" data-on-click="saveFavorite('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}','${escapeJsString(opt.romanized || '')}','${escapeJsString(lang)}')">Kalıplara kaydet</button>
             </div>
         </article>`;
     }).join('');

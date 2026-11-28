@@ -29,7 +29,7 @@ function renderQuickPhrases() {
         return;
     }
     list.innerHTML = phrases.map((p, index) => `
-        <button type="button" class="quick-phrase-choice" onclick="chooseQuickPhrase(${index})">${escapeHtml(p.tr)}</button>
+        <button type="button" class="quick-phrase-choice" data-on-click="chooseQuickPhrase(${index})">${escapeHtml(p.tr)}</button>
     `).join('');
 }
 

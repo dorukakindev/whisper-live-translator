@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     isDev: (process.env.DEBUG || '').trim() === '*',
     platform: process.platform,
     appToken: _appToken,
+    onOpenSettings: callback => {
+        ipcRenderer.on('open-settings', () => callback());
+    },
     overlayControl: action => ipcRenderer.invoke('overlay-control', action),
     onOverlayState: callback => {
         const listener = (_event, state) => callback(state);

@@ -37,6 +37,11 @@ os.environ['WHISPER_SPEAKER_PROFILE_FILE'] = os.path.join(
     _import_state.name, 'speaker_profiles.json'
 )
 os.environ['WHISPER_SKIP_API_VERIFY'] = '1'
+# Gercek transkript gecmisine yazilmaz (clear isareti gecmisi gizlerdi).
+os.environ['WHISPER_TRANSCRIPT_FILE'] = os.path.join(
+    _import_state.name, 'transcriptions.txt')
+os.environ['WHISPER_TRANSCRIPT_STATE_FILE'] = os.path.join(
+    _import_state.name, 'transcriptions.state.jsonl')
 
 print("buyedektir import ediliyor (yavas olabilir)...")
 import buyedektir
