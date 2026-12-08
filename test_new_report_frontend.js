@@ -87,7 +87,7 @@ const overlayCtx = vm.createContext({window: win, document: {readyState: 'comple
     lastTranscriptId: 1, lastTranscriptText: 'Hello', lastTranscriptRevision: 0, backendInstanceId: 'test',
     // Overlay kokpit durumu: requestAnswer akis kimligi ve secenek listesini sifirlar.
     lastTranscriptLang: '', answerRequestSeq: 0, pendingAnswerRequestId: null, currentOptions: [],
-    zoomedIndex: null, groupIndex: 0, currentAnswerLang: '', setHudStatus() {}, foreignFinalFor: null, foreignRefreshArmed: false,
+    zoomedIndex: null, groupIndex: 0, currentAnswerLang: '', setHudStatus() {}, foreignFinalFor: null, foreignRefreshArmed: false, updateOptionsHint() {},
     fetch: (url, options) => {assert.strictEqual(JSON.parse(options.body).target_lang, 'auto'); sent = true; return Promise.resolve({json: async () => ({success: true, options: []})});}});
 vm.runInContext(fs.readFileSync('static/runtime-safety.js', 'utf8'), overlayCtx);
 overlayCtx.whisperStorage = win.whisperStorage;

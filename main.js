@@ -567,6 +567,16 @@ function registerOverlayGameKeys() {
     overlayGameKeysFailed = failed;
     if (failed.length) console.warn(`Overlay oyun tuslari alinamadi: ${failed.join(', ')}`);
     syncOverlayGameKeysTray();
+    notifyOverlayGameKeys();
+}
+
+// Overlay kilitteki 'N secenek hazir' isaretinde tus ipucunu yalniz
+// Ctrl+Shift+1 gercekten alindiysa gosterir; durum overlay-command ile gider.
+function notifyOverlayGameKeys() {
+    sendOverlayKeyCommand({
+        type: 'game-keys',
+        on: isOverlayGameKeysEnabled() && overlayGameKeysRegistered.includes('CommandOrControl+Shift+1'),
+    });
 }
 
 function unregisterOverlayGameKeys() {
@@ -581,6 +591,7 @@ function setOverlayGameKeysEnabled(enabled) {
         unregisterOverlayGameKeys();
         overlayGameKeysFailed = [];
         syncOverlayGameKeysTray();
+        notifyOverlayGameKeys();
         return;
     }
     registerOverlayGameKeys();

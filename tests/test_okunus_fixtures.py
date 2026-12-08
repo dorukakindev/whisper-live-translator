@@ -238,6 +238,31 @@ class TestOkunusFixtures(unittest.TestCase):
             self.assertIn("translation'in dili = asagidaki SOYLENEN cumlenin dili", p)
         self.assertEqual([o['language'] for o in r['options']], ['ru', 'ru'])
 
+    def test_translate_modes_have_deadline_and_timeout(self):
+        # D4: ceviri cagrilari sure siniri tasir; sure dolunca timed_out doner.
+        import time as _time
+        for mode in ('translate', 'translate_dual'):
+            seen = []
+
+            def fake(text, **kw):
+                seen.append(kw.get('response_snapshot') or {})
+                return None
+            body = {'text': 'merhaba', 'mode': mode, 'target_lang': 'ru'}
+            with self.subTest(mode=mode), \
+                    patch.object(b.transcriber.openai_responder, 'answer_question', fake):
+                started = _time.monotonic()
+                r = _client().post('/api/generate_ai_response', json=body).get_json()
+                deadline = seen[0].get('deadline')
+                self.assertIsNotNone(deadline)
+                self.assertAlmostEqual(deadline - started, b._AI_TRANSLATE_DEADLINE_S, delta=2)
+                # None yanit, sure dolmadan: acik hata, timed_out yok
+                self.assertEqual(r, {'success': False, 'error': 'Çeviri başarısız'})
+                with patch.object(b, '_AI_TRANSLATE_DEADLINE_S', 0.5):
+                    r = _client().post('/api/generate_ai_response', json=body).get_json()
+                self.assertFalse(r['success'])
+                self.assertTrue(r.get('timed_out'), r)
+                self.assertIn('saniyede yanıt vermedi', r['error'])
+
     def test_translate_modes_honor_stress(self):
         raw = json.dumps({'translation': 'Хорошо', 'turkish': 'İyi',
                           'romanized': 'haraŞO'})

@@ -311,16 +311,25 @@ def test_answer_cache():
                                   ('Evet', False), ('Sounds good', False), ('Tamam', False),
                                   ('No problem', False)):
             check(F(text_in) is expected, f'kalip siniflandirmasi yanlis: {text_in!r}')
+        # Dil ayrimi: 'moi' Fincede selam, Fransizcada "ben"; dil bilinmiyorsa cakisan kalip yok.
+        for text_in, lang, expected in (('Moi ?', 'fr', False), ('moi', 'fi', True),
+                                        ('moi', None, False), ('Hello', None, True),
+                                        ('ありがとう', 'en', False), ('ありがとう', 'ja', True)):
+            check(F(text_in, lang) is expected, f'dil bazli kalip yanlis: {text_in!r} {lang}')
+        check(buyedektir._formulaic_key('Hello') == buyedektir._formulaic_key('Hello.'),
+              'kalip anahtari noktalamaya bagli')
 
         # Konusma ilerledikten sonra: yalniz selam/tesekkur/veda isabet eder;
         # onaylar, sorular ve rephrase_of eski kurala gore onbellegi atlar.
         for i in range(3):
             buyedektir.transcriber.conversation_turns.append(
                 {'role': 'other', 'text': f'turn {i}', 'turkish': None})
-        for formula in ('Thanks', 'ありがとう'):
+        for formula, again, lang in (('Thanks', 'Thanks!', 'en'), ('ありがとう', 'ありがとう。', 'ja')):
             before = len(calls)
-            client.post('/api/generate_ai_response', json=dict(body, text=formula))
-            hit = client.post('/api/generate_ai_response', json=dict(body, text=formula)).get_json()
+            client.post('/api/generate_ai_response', json=dict(body, text=formula, target_lang=lang))
+            # Noktalama farki ayni kalip kaydina duser.
+            hit = client.post('/api/generate_ai_response',
+                              json=dict(body, text=again, target_lang=lang)).get_json()
             check(len(calls) == before + 2 and hit.get('cached') is True,
                   f'cok turlu baglamda kalip {formula!r} isabet etmedi: {len(calls) - before}')
         for short in ('Sounds good', 'Evet', 'Where are you from?'):
@@ -597,6 +606,62 @@ def test_answer_streaming():
         check(scenarios['json'] == (full, [True]), f"event-stream olmayan yanit kullanilmadi: {scenarios['json']}")
         scenarios['donesiz'] = run(_FakeStreamResponse(200, lines=[ln for ln in lines if ln != b'data: [DONE]']))
         check(scenarios['donesiz'] == (full, [True]), f"[DONE]'siz bitis bozuk: {scenarios['donesiz']}")
+
+        # D2: 403/404 akissiz yolda da basarisizsa 'akis yok' kurulmaz.
+        snap_url = responder.snapshot_response_request()
+        for status in (403, 404):
+            buyedektir._endpoint_caps.clear()
+            buyedektir._http_session.post = lambda url, json=None, _s=status, **kw: _FakeStreamResponse(
+                _s, body={'error': 'x'}, content_type='application/json')
+            responder.answer_question('kisa olumlu', json_mode=True, on_stream_text=lambda _t: None)
+            check(buyedektir._endpoint_cap(snap_url['url'], snap_url['model'], 'no_stream') is None,
+                  f'{status} akis yok bellegini kurdu')
+        run(_FakeStreamResponse(400, body={'error': 'x'}))  # akissiz 200 -> kurulur
+        # run() bellegi basta temizler; 400 sonrasi akissiz 200 bellegi kurmali.
+        check(buyedektir._endpoint_cap(snap_url['url'], snap_url['model'], 'no_stream') is True,
+              '400 + akissiz 200 akis yok bellegini kurmadi')
+        check(client.get('/api/stats').get_json()['ai_endpoint']['stream'] is False,
+              '/api/stats ai_endpoint akis durumunu gostermiyor')
+
+        # 429: akissiz istek beklemeden gitmez.
+        started = time.monotonic()
+        scenarios['429'] = run(_FakeStreamResponse(429, body={'error': 'x'}))
+        check(scenarios['429'] == (full, [True, False]) and time.monotonic() - started >= 1.4,
+              f"akis 429 sonrasi beklemeden akissiz gitti: {scenarios['429']}")
+
+        # D3: 'minimal' reddinde once 'low' denenir, en dusuk duzey hatirlanir.
+        efforts = []
+
+        def reasoning_post(url, json=None, **kw):
+            efforts.append(json.get('reasoning_effort'))
+            if json.get('reasoning_effort') == 'minimal':
+                return _FakeStreamResponse(400, body={'error': "Unsupported value: 'reasoning_effort'"},
+                                           content_type='application/json')
+            return fake_post(url, json=json, **kw)
+        buyedektir._endpoint_caps.clear()
+        buyedektir._http_session.post = reasoning_post
+        r_snap = dict(responder.snapshot_response_request(), model='gpt-5-mini', cheap_mode=True)
+        first_try = responder.answer_question('kisa olumlu', json_mode=True, response_snapshot=r_snap)
+        responder.answer_question('kisa olumlu', json_mode=True, response_snapshot=r_snap)
+        check(first_try and efforts == ['minimal', 'low', 'low'],
+              f'minimal reddinde low denenmedi/hatirlanmadi: {efforts}')
+
+        # D1: kesik ([DONE]'siz) akis sonucu kalip mesajda bile onbellege yazilmaz.
+        buyedektir._endpoint_caps.clear()
+        buyedektir._answer_cache_clear()
+        stream_calls = []
+
+        def cut_post(url, json=None, **kw):
+            stream_calls.append(1)
+            text = payload_text(json['messages'][-1]['content'])
+            return _FakeStreamResponse(200, lines=[ln for ln in _sse_lines(text) if ln != b'data: [DONE]'])
+        buyedektir._http_session.post = cut_post
+        thanks = dict(body, text='Thanks', request_id='s-cut')
+        cut_first = client.post('/api/generate_ai_response', json=thanks).get_json()
+        cut_second = client.post('/api/generate_ai_response', json=dict(thanks, request_id='s-cut2')).get_json()
+        check(cut_first.get('success') is True and not cut_second.get('cached') and len(stream_calls) == 4,
+              f'kesik akis sonucu onbellege yazildi: {len(stream_calls)} {cut_second.get("cached")}')
+        buyedektir._http_session.post = fake_post
 
         def slow_line(line):
             return lambda: (time.sleep(0.25), line)[1]

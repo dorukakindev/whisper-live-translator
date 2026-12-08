@@ -576,7 +576,7 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
             : `<div class="reply-option-pronunciation">${escapeHtml(pronunciation)}</div>`;
         const disabledAttr = pronunciationMissing ? ' disabled aria-disabled="true"' : '';
         return `<article class="reply-option-card" id="reply-option-${idx}" data-answer-key="${escapeHtml(key)}" data-pronunciation-state="${pronunciationMissing ? 'missing' : 'ready'}" ${idx === selectedIndex ? '' : 'hidden'}>
-            <div class="reply-option-topline"><span class="reply-option-number">Seçenek ${idx + 1}</span><span class="reply-option-language">${escapeHtml(langLabel || lang)}</span></div>
+            <div class="reply-option-topline"><span class="reply-option-number">Seçenek ${idx + 1}</span>${romanized && typeof readingDifficultyBadge === 'function' ? readingDifficultyBadge(romanized) : ''}<span class="reply-option-language">${escapeHtml(langLabel || lang)}</span></div>
             <div class="reply-reading-label">${readingLabel}</div>${pronunciationHtml}
             <div class="reply-detail-grid"><div class="reply-option-native"><span class="reply-detail-label">Orijinal cümle</span><span dir="auto">${escapeHtml(nativeText)}</span></div>
             ${meaning ? `<div class="reply-option-meaning"><span class="reply-detail-label">Türkçe anlamı</span>${escapeHtml(meaning)}</div>` : ''}

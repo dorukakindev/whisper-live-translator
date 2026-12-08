@@ -5543,7 +5543,7 @@
         // Durum cubugu gecikme rozeti: transkripsiyon (ASR) ve AI icin p50/p95.
         let _latencyPollTick = 0;
         let _latencyPollBusy = false;
-        function renderLatencyBadge(latency) {
+        function renderLatencyBadge(latency, aiEndpoint = null) {
             const badge = document.getElementById('latencyBadge');
             if (!badge) return;
             // Kayit durduysa ya da baglanti koptuysa (gec donen yoklama dahil)
@@ -5565,6 +5565,13 @@
             badge.title = `Gecikme p50/p95 · Transkripsiyon ${pair(latency.asr)}`
                 + (aiFirst ? ` · AI ilk seçenek ${pair(aiFirst)}` : '')
                 + ` · AI toplam ${pair(ai)}`;
+            // AI akis durumu (backend ai_endpoint verirse); alan yoksa satir eklenmez.
+            if (aiEndpoint && typeof aiEndpoint === 'object' && typeof aiEndpoint.stream === 'boolean') {
+                const retryS = Number(aiEndpoint.stream_retry_in_s);
+                badge.title += '\n' + (aiEndpoint.stream ? 'Akış: açık'
+                    : 'Akış: kapalı' + (Number.isFinite(retryS) && retryS > 0
+                        ? ` (≈${Math.max(1, Math.ceil(retryS / 60))} dk sonra yeniden denenecek)` : ''));
+            }
             badge.hidden = false;
         }
         async function pollLatencyBadge() {
@@ -5575,7 +5582,7 @@
                 const response = await fetch('/api/stats', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
                     ? {signal: AbortSignal.timeout(5000)} : {});
                 const stats = response.ok ? await response.json() : null;
-                renderLatencyBadge(stats && stats.latency);
+                renderLatencyBadge(stats && stats.latency, stats && stats.ai_endpoint);
             } catch (error) {
                 renderLatencyBadge(null);
             } finally {
@@ -5618,7 +5625,7 @@
                     ),
                     queue: Number.isFinite(queueValue) ? queueValue : 0
                 };
-                renderLatencyBadge(latency);
+                renderLatencyBadge(latency, stats.ai_endpoint);
                 updateCockpitStatus();
             } catch (error) {
                 _cockpitStats = null;
@@ -7228,6 +7235,7 @@
                                         <span class="shortcut-chip" aria-hidden="true">${idx + 1}</span>
                                         <span class="response-text answer-native-text">${escapeHtml(reply)}</span>
                                     </button>
+                                    ${hasOkunus && typeof readingDifficultyBadge === 'function' ? readingDifficultyBadge(okunus) : ''}
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği sesli dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}', 1)">Dinle 1×</button>
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği yavaş dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}', 0.7)">Yavaş 0,7×</button>
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği kalıplara kaydet" data-on-click="saveFavorite('${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}')">Kaydet</button>

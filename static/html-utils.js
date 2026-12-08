@@ -23,7 +23,7 @@ const UI_ACTIONS = new Set([
     'downloadSpeakerDiagnostics', 'downloadTranscriptions', 'exportUserPhrases', 'flushNow', 'focusSetupTarget', 'forgetAllSaidPhrases', 'forgetSaidPhrase',
     'getAIResponseById', 'getSummary', 'importUserPhrases', 'invalidateTranscriptSearch', 'loadDevices',
     'loadSaidPhrasesWhenOpen', 'loadSelectedModel', 'markAsSaid', 'onCaptureModeChange', 'onTranscriptSearchInput',
-    'openReadingMode', 'openTranscriptEditor', 'openUserPhrasesImport', 'quickReset', 'readingSpeak', 'recordPronunciationFeedback',
+    'openReadingMode', 'openTranscriptEditor', 'openUserPhrasesImport', 'quickReset', 'readingRehearse', 'readingSpeak', 'recordPronunciationFeedback',
     'readingStep', 'refreshReadiness', 'refreshReadinessWhenOpen', 'regenerateAnswer', 'removeUserPhrase', 'rephraseAnswer', 'renderFavorites',
     'requestAnswer', 'resetSpeakers', 'runAudioTest', 'saveAIConfig', 'saveCpuPreference',
     'saveDeepLKey', 'saveFavorite', 'saveGlossary', 'saveHFToken', 'saveHudAppearance',

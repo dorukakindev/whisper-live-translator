@@ -2182,3 +2182,10 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .said-phrase-forget:hover, .said-phrase-forget:focus-visible { color: var(--wp-text); border-color: var(--wp-accent); }
 .said-phrases-forget-all { margin-top: 8px; padding: 6px 10px; background: transparent; color: var(--wp-text-secondary); border: 1px solid var(--wp-border-control); border-radius: 6px; font-size: 12px; cursor: pointer; }
 .said-phrases-forget-all:hover, .said-phrases-forget-all:focus-visible { color: var(--wp-text); border-color: var(--wp-accent); }
+
+/* Okunuş zorluğu rozeti (kolay/orta/zor); renkler yalnız tema değişkenlerinden. */
+.difficulty-badge { display: inline-block; align-self: center; margin: 0 6px; padding: 1px 7px; border: 1px solid currentColor; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.difficulty-badge[data-level="easy"] { color: var(--wp-success); }
+.difficulty-badge[data-level="medium"] { color: var(--wp-warning); }
+.difficulty-badge[data-level="hard"] { color: var(--wp-danger); }
+.reading-rehearse-btn[aria-pressed="true"] { outline: 2px solid var(--wp-accent); }

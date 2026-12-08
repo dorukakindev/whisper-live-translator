@@ -355,8 +355,30 @@ def _finish_ai_request(slot):
 
 # Cevap onerisinin uctan uca butcesi: arayuz bekleyisi VE saglayici denemeleri.
 _AI_ANSWER_DEADLINE_S = 30.0
+# Ceviri (translate/translate_dual) ve sohbet (ozet/soru) butceleri. Sinirsiz
+# 60 sn okuma + yeniden deneme tek istegi 2-3 dk surdurup AI yuvasini tutuyordu.
+_AI_TRANSLATE_DEADLINE_S = 20.0
+_AI_CHAT_DEADLINE_S = 45.0
 # Yeniden deneme yalniz bekleme sonrasi en az bu kadar sure kalacaksa yapilir.
 _AI_MIN_RETRY_BUDGET_S = 5.0
+
+
+def _deadline_response_snapshot(seconds):
+    """Cevap saglayici goruntusu + uctan uca sure siniri (answer modundaki kalip)."""
+    return dict(transcriber.openai_responder.snapshot_response_request(),
+                deadline=time.monotonic() + seconds)
+
+
+def _ai_failure_json(snapshot, seconds, error):
+    """Basarisiz AI cagrisinin yaniti; sure dolduysa timed_out isaretiyle.
+
+    _provider_timeout son 1 sn'de istek gondermez; bu yuzden sinira 1 sn
+    kala donen basarisizlik zaman asimi sayilir."""
+    if time.monotonic() >= snapshot.get('deadline', float('inf')) - 1.0:
+        return jsonify({'success': False, 'timed_out': True,
+                        'error': f'AI {int(seconds)} saniyede yanıt vermedi. '
+                                 'Lütfen tekrar deneyin.'})
+    return jsonify({'success': False, 'error': error})
 
 
 def _provider_timeout(deadline):
@@ -443,53 +465,160 @@ def _formulaic_key(text):
 # Evet/hayir/tamam/'sounds good' gibi onaylar BILEREK yok: cevaplari hangi
 # soruya verildigine baglidir; baska bir soruya verilmis 'Evet'in onerileri
 # geri gelmemeli. Listede olmayan kisa mesajlar eski kuralda kalir.
-_FORMULAIC_MESSAGES = frozenset(_formulaic_key(p) for p in (
-    'hello', 'hi', 'hey', 'hi there', 'good morning', 'good afternoon', 'good evening',
-    'good night', 'thanks', 'thank you', 'thank you so much', 'thank you very much',
-    'thanks a lot', 'bye', 'goodbye', 'bye bye', 'see you', 'see you later',
-    'merhaba', 'selam', 'teşekkürler', 'teşekkür ederim', 'sağ ol', 'görüşürüz', 'hoşça kal',
-    'hola', 'buenos días', 'buenas noches', 'gracias', 'muchas gracias', 'adiós', 'hasta luego',
-    'hallo', 'guten morgen', 'guten tag', 'danke', 'danke schön', 'vielen dank', 'tschüss',
-    'auf wiedersehen', 'bonjour', 'bonsoir', 'salut', 'merci', 'merci beaucoup', 'au revoir',
-    'ciao', 'buongiorno', 'grazie', 'grazie mille', 'arrivederci',
-    'olá', 'oi', 'bom dia', 'obrigado', 'obrigada', 'muito obrigado', 'tchau', 'adeus',
-    'привет', 'здравствуйте', 'доброе утро', 'добрый день', 'спасибо', 'большое спасибо',
-    'пока', 'до свидания',
-    'こんにちは', 'おはよう', 'おはようございます', 'こんばんは', 'ありがとう',
-    'ありがとうございます', 'さようなら', 'またね',
-    '你好', '您好', '早上好', '谢谢', '谢谢你', '再见',
-    '안녕', '안녕하세요', '감사합니다', '고마워요', '고맙습니다', '안녕히 계세요',
-    'مرحبا', 'السلام عليكم', 'صباح الخير', 'شكرا', 'شكرا جزيلا', 'مع السلامة',
-    'hej', 'tak', 'tack', 'hej då', 'γεια σου', 'ευχαριστώ', 'αντίο',
-    'გამარჯობა', 'მადლობა', 'ahoj', 'ďakujem', 'salam', 'təşəkkür edirəm',
-    'moi', 'hei', 'kiitos', 'näkemiin',
-))
+# Dil basina tutulur: 'moi' Fincede selam, Fransizcada "ben"; yalniz konusulan
+# dilin listesine bakilir (bkz. _is_formulaic_message).
+_FORMULAIC_BY_LANG = {
+    'en': ('hello', 'hi', 'hey', 'hi there', 'good morning', 'good afternoon',
+           'good evening', 'good night', 'thanks', 'thank you', 'thank you so much',
+           'thank you very much', 'thanks a lot', 'bye', 'goodbye', 'bye bye',
+           'see you', 'see you later'),
+    'tr': ('merhaba', 'selam', 'teşekkürler', 'teşekkür ederim', 'sağ ol', 'görüşürüz',
+           'hoşça kal'),
+    'es': ('hola', 'buenos días', 'buenas noches', 'gracias', 'muchas gracias', 'adiós',
+           'hasta luego'),
+    'de': ('hallo', 'guten morgen', 'guten tag', 'danke', 'danke schön', 'vielen dank',
+           'tschüss', 'auf wiedersehen'),
+    'fr': ('bonjour', 'bonsoir', 'salut', 'merci', 'merci beaucoup', 'au revoir'),
+    'it': ('ciao', 'buongiorno', 'grazie', 'grazie mille', 'arrivederci'),
+    'pt': ('olá', 'oi', 'bom dia', 'obrigado', 'obrigada', 'muito obrigado', 'tchau', 'adeus'),
+    'ru': ('привет', 'здравствуйте', 'доброе утро', 'добрый день', 'спасибо',
+           'большое спасибо', 'пока', 'до свидания'),
+    'ja': ('こんにちは', 'おはよう', 'おはようございます', 'こんばんは', 'ありがとう',
+           'ありがとうございます', 'さようなら', 'またね'),
+    'zh': ('你好', '您好', '早上好', '谢谢', '谢谢你', '再见'),
+    'ko': ('안녕', '안녕하세요', '감사합니다', '고마워요', '고맙습니다', '안녕히 계세요'),
+    'ar': ('مرحبا', 'السلام عليكم', 'صباح الخير', 'شكرا', 'شكرا جزيلا', 'مع السلامة'),
+    'da': ('hej', 'tak', 'farvel'),
+    'sv': ('hej', 'tack', 'hej då'),
+    'el': ('γεια σου', 'ευχαριστώ', 'αντίο'),
+    'ka': ('გამარჯობა', 'მადლობა'),
+    'sk': ('ahoj', 'ďakujem'),
+    'az': ('salam', 'təşəkkür edirəm', 'sağ ol'),
+    'fi': ('moi', 'hei', 'kiitos', 'näkemiin'),
+}
+_FORMULAIC_BY_LANG = {
+    lang: frozenset(_formulaic_key(p) for p in phrases)
+    for lang, phrases in _FORMULAIC_BY_LANG.items()
+}
+# Dil bilinmiyorsa yalniz baska bir dilde siradan anlami OLMAYAN kaliplar
+# kabul edilir ('moi' Fr. "ben", 'oi'/'hei' unlem, 'tak' Leh./Slovak "evet/
+# boyle", 'tack' Ing. "civi", 'salut' Rom. "saglik", 'hej' unlem).
+_FORMULAIC_AMBIGUOUS = frozenset(_formulaic_key(p) for p in (
+    'moi', 'oi', 'hei', 'tak', 'tack', 'salut', 'hej'))
+_FORMULAIC_ANY_LANG = frozenset().union(*_FORMULAIC_BY_LANG.values()) - _FORMULAIC_AMBIGUOUS
 
 
-def _is_formulaic_message(normalized_text):
-    """Baglamdan bagimsiz selam/tesekkur/veda kalibi mi? (bkz. _FORMULAIC_MESSAGES)"""
+def _is_formulaic_message(normalized_text, lang=None):
+    """Baglamdan bagimsiz selam/tesekkur/veda kalibi mi? lang bilinen bir dilse
+    yalniz o dilin listesine, degilse yalniz cakismasiz kaliplara bakilir."""
     key = _formulaic_key(normalized_text)
-    return bool(key) and key in _FORMULAIC_MESSAGES
+    if not key:
+        return False
+    phrases = _FORMULAIC_BY_LANG.get(str(lang or '').lower())
+    return key in (phrases if phrases is not None else _FORMULAIC_ANY_LANG)
 
 
-# (uc adresi, model) -> {'no_stream'|'no_reasoning': bitis zamani}. Akisi ya da
-# reasoning_effort'u reddeden uca her istekte bosa tur atmamak icin ~10 dk
-# boyunca dogrudan calisan yol kullanilir.
+# (uc adresi, model) bellegi, ~10 dk:
+#  - 'no_stream': akis istegi 4xx verip AYNI istegin akissiz hali 200 dondu
+#    (uc gercekten akis/stream_options desteklemiyor; 403/404 gibi ilgisiz
+#    hatalar bunu kurmaz).
+#  - 'reasoning': desteklenen en dusuk reasoning_effort ('low') ya da 'none'.
+# Anahtar/model/uc degisince (config setter'lari) tamamen temizlenir.
 _ENDPOINT_CAP_TTL_S = 600.0
+_REASONING_ORDER = ('minimal', 'low', 'medium', 'high')
 _endpoint_caps = {}
 _endpoint_caps_lock = threading.Lock()
 
 
 def _endpoint_cap(url, model, name):
+    """Bellekteki gecerli degeri (yoksa None) dondur."""
     with _endpoint_caps_lock:
-        expires = _endpoint_caps.get((url, model), {}).get(name)
-        return expires is not None and time.monotonic() < expires
+        item = _endpoint_caps.get((url, model), {}).get(name)
+        if item is None or time.monotonic() >= item[1]:
+            return None
+        return item[0]
 
 
-def _endpoint_cap_set(url, model, name):
+def _endpoint_cap_set(url, model, name, value=True):
     with _endpoint_caps_lock:
         _endpoint_caps.setdefault((url, model), {})[name] = (
-            time.monotonic() + _ENDPOINT_CAP_TTL_S)
+            value, time.monotonic() + _ENDPOINT_CAP_TTL_S)
+
+
+def _endpoint_caps_clear():
+    with _endpoint_caps_lock:
+        _endpoint_caps.clear()
+
+
+def _endpoint_cap_snapshot(url, model):
+    """/api/stats icin anahtar/adres icermeyen ozet."""
+    with _endpoint_caps_lock:
+        caps = dict(_endpoint_caps.get((url, model), {}))
+    now = time.monotonic()
+    no_stream = caps.get('no_stream')
+    reasoning = caps.get('reasoning')
+    stream_off = bool(no_stream and now < no_stream[1])
+    return {
+        'stream': not stream_off,
+        'stream_retry_in_s': int(no_stream[1] - now) + 1 if stream_off else None,
+        'reasoning_effort': reasoning[0] if reasoning and now < reasoning[1] else None,
+    }
+
+
+def _apply_reasoning_floor(payload, url, model):
+    """Ogrenilmis en dusuk desteklenen reasoning_effort duzeyini uygula."""
+    if 'reasoning_effort' not in payload:
+        return
+    floor = _endpoint_cap(url, model, 'reasoning')
+    if floor == 'none':
+        payload.pop('reasoning_effort', None)
+    elif (floor in _REASONING_ORDER and payload['reasoning_effort'] in _REASONING_ORDER
+          and _REASONING_ORDER.index(payload['reasoning_effort']) < _REASONING_ORDER.index(floor)):
+        payload['reasoning_effort'] = floor
+
+
+def _downgrade_reasoning(payload, url, model):
+    """reasoning_effort reddinde once minimal -> low, o da reddedilirse parametreyi at."""
+    if payload.get('reasoning_effort') == 'minimal':
+        payload['reasoning_effort'] = 'low'
+        _endpoint_cap_set(url, model, 'reasoning', 'low')
+        logger.warning("Model 'minimal' reasoning_effort desteklemiyor, 'low' deneniyor")
+    else:
+        payload.pop('reasoning_effort', None)
+        _endpoint_cap_set(url, model, 'reasoning', 'none')
+        logger.warning("Model reasoning_effort desteklemiyor, parametresiz yeniden deneniyor")
+
+
+def _is_reasoning_rejection(status, payload, body_text):
+    return (status == 400 and 'reasoning_effort' in payload
+            and 'reasoning' in str(body_text or '').lower())
+
+
+_ai_warm_lock = threading.Lock()
+_ai_warm_last = {'at': 0.0}
+
+
+def _warm_ai_connection(url):
+    """Yakalama baslarken AI ucuna govdesiz, kimliksiz HEAD ile TLS baglantisini
+    ac: ayni _http_session havuzu ilk cevap cagrisinda el sikismayi atlar.
+    Ucretli cagri degildir, anahtar gonderilmez; offline testte ag yok."""
+    if os.environ.get('WHISPER_SKIP_API_VERIFY') == '1' or not url:
+        return
+    parts = urlsplit(str(url))
+    if parts.scheme not in ('http', 'https') or not parts.netloc:
+        return
+    with _ai_warm_lock:
+        if time.monotonic() - _ai_warm_last['at'] < 60:
+            return
+        _ai_warm_last['at'] = time.monotonic()
+
+    def _run():
+        try:
+            _http_session.head(f"{parts.scheme}://{parts.netloc}/", timeout=(3, 3),
+                               allow_redirects=False)
+        except Exception as exc:
+            logger.debug(f"AI baglanti isitma atlandi: {type(exc).__name__}")
+    threading.Thread(target=_run, name='ai-warmup', daemon=True).start()
 
 
 _USER_PROFILE_MAX = 300
@@ -2527,12 +2656,14 @@ class OpenAIResponder:
             return False
         with self._config_lock:
             self.response_provider = normalized
+        _endpoint_caps_clear()  # uc yetenek bellegi yeni ayarla yeniden ogrenilsin
         return True
 
     def set_model(self, model_id):
         """Secili AI modelini ayarla (Translation model)"""
         if not isinstance(model_id, str):
             return False
+        _endpoint_caps_clear()
         anthropic_model = self.allowed_anthropic_models.get(model_id)
         if anthropic_model:
             with self._config_lock:
@@ -2559,6 +2690,7 @@ class OpenAIResponder:
         """Secili cevap/okunus AI modelini ayarla (Response model)"""
         if not isinstance(model_id, str):
             return False
+        _endpoint_caps_clear()
         anthropic_model = self.allowed_anthropic_models.get(model_id)
         if anthropic_model:
             with self._config_lock:
@@ -2618,6 +2750,7 @@ class OpenAIResponder:
                     self.api_key = normalized_key
                     self._verified_api_key = normalized_key
                     self._api_key_status = 'valid'
+            _endpoint_caps_clear()
             logger.info(f"{normalized_provider} anahtari dogrulandi ve uygulandi")
             return True
         except Exception as exc:
@@ -2677,6 +2810,7 @@ class OpenAIResponder:
             return False
 
         normalized_key = str(api_key or "").strip() or None
+        _endpoint_caps_clear()
         with self._config_lock:
             self.translation_provider = provider
             self.translation_api_keys[provider] = normalized_key
@@ -2849,18 +2983,28 @@ class OpenAIResponder:
 
             deadline = snap.get('deadline')
             result = None
-            if (provider != 'anthropic' and 'reasoning_effort' in payload
-                    and _endpoint_cap(request_url, model_name, 'no_reasoning')):
-                payload.pop('reasoning_effort', None)
+            stream_info = {}
+            if provider != 'anthropic':
+                _apply_reasoning_floor(payload, request_url, model_name)
             if (on_stream_text is not None and provider != 'anthropic'
                     and not _endpoint_cap(request_url, model_name, 'no_stream')):
                 result = self._stream_chat_completion(
                     request_url, self._build_headers(request_key, provider),
-                    payload, deadline, on_stream_text)
+                    payload, deadline, on_stream_text, stream_info)
 
             if result is None:
                 response = None
                 transient_retried = False
+                stream_status = stream_info.get('status')
+                if stream_status in (429, 500, 502, 503, 504):
+                    # Akis gecici hata aldiysa akissiz istek beklemeden gitmesin:
+                    # ayni bekle/tek-yeniden-dene kuralina tabi.
+                    if not _can_retry(deadline, 1.5):
+                        logger.error(f"{provider} API hatasi: HTTP {stream_status}")
+                        return None
+                    transient_retried = True
+                    logger.warning(f"{provider} akis gecici hata {stream_status}, bekleyip akissiz deneniyor")
+                    time.sleep(1.5)
                 for _ in range(3):
                     timeout = _provider_timeout(deadline)
                     if timeout is None:
@@ -2880,12 +3024,9 @@ class OpenAIResponder:
                             time.sleep(1.0)
                             continue
                         raise
-                    if (provider != 'anthropic' and response.status_code == 400
-                            and 'reasoning_effort' in payload
-                            and 'reasoning' in (response.text or '').lower()):
-                        payload.pop('reasoning_effort', None)
-                        _endpoint_cap_set(request_url, model_name, 'no_reasoning')
-                        logger.warning("Model reasoning_effort desteklemiyor, parametresiz yeniden deneniyor")
+                    if (provider != 'anthropic'
+                            and _is_reasoning_rejection(response.status_code, payload, response.text)):
+                        _downgrade_reasoning(payload, request_url, model_name)
                         continue
                     if (response.status_code in (429, 500, 502, 503, 504) and not transient_retried
                             and _can_retry(deadline, 1.5)):
@@ -2900,8 +3041,27 @@ class OpenAIResponder:
                         logger.error(f"{provider} API hatasi: HTTP {response.status_code}")
                     return None
 
+                if (stream_status is not None and 400 <= stream_status < 500
+                        and stream_status not in (401, 408, 429)):
+                    # Akis 4xx, ayni istek akissiz 200: uc akisi desteklemiyor.
+                    _endpoint_cap_set(request_url, model_name, 'no_stream')
                 result = response.json()
             usage = result.get('usage') or {}
+            truncated = bool(result.get('truncated'))
+            if not truncated:
+                first_choice = (result.get('choices') or [{}])[0]
+                truncated = (isinstance(first_choice, dict)
+                             and first_choice.get('finish_reason') == 'length'
+                             or result.get('stop_reason') == 'max_tokens')
+            if not usage and result.get('truncated') and provider != 'anthropic':
+                # Kesik akista saglayici kullanim parcasini gondermedi: kaba tahmin
+                # (~4 karakter/token) sayaci sifir saymaktan iyidir; logda belirtilir.
+                prompt_chars = sum(len(str(m.get('content') or '')) for m in payload.get('messages', []))
+                completion_chars = len(self._extract_text_from_response(result, provider))
+                usage = {'prompt_tokens': prompt_chars // 4,
+                         'completion_tokens': completion_chars // 4,
+                         'total_tokens': (prompt_chars + completion_chars) // 4}
+                logger.info("Kesik akis: token kullanimi tahmini sayildi")
             if provider == 'anthropic':
                 prompt_tokens = int(usage.get('input_tokens', 0) or 0)
                 completion_tokens = int(usage.get('output_tokens', 0) or 0)
@@ -2942,18 +3102,23 @@ class OpenAIResponder:
             if not ai_response:
                 logger.warning(f"{provider} bos yanit dondu")
                 return None
-            return {'response': ai_response, 'source': provider}
+            return {'response': ai_response, 'source': provider, 'truncated': truncated}
         except Exception as exc:
             logger.error(f"{provider} cevap hatasi: {exc}", exc_info=True)
             return None
 
-    def _stream_chat_completion(self, url, headers, payload, deadline, on_text):
+    def _stream_chat_completion(self, url, headers, payload, deadline, on_text, info=None):
         """OpenAI uyumlu ucta SSE akisi. Basarida akissiz yanitla ayni bicimde
         {'choices': [...], 'usage': {...}} doner; akis desteklenmez, hata
         verir ya da HIC icerik gelmezse None (cagiran akissiz yola duser).
         Icerik geldikten sonra kopma veya sure siniri: o ana kadarki metin doner
         (kesik JSON'u _salvage_answer_options kurtarir); ayni istek akissiz
-        olarak yeniden yapilmaz (cift ucret, gosterilmis secenekler kaybolurdu)."""
+        olarak yeniden yapilmaz (cift ucret, gosterilmis secenekler kaybolurdu).
+        Kesik sonuc 'truncated': True tasir ([DONE] gorulmedi, sure siniri,
+        finish_reason == 'length'); bu sonuc onbellege yazilmaz. info sozlugune
+        akisin HTTP durumu yazilir ('akis yok' bellegi ve 429 beklemesi icin)."""
+        if info is None:
+            info = {}
         timeout = _provider_timeout(deadline)
         if timeout is None:
             return None
@@ -2961,36 +3126,40 @@ class OpenAIResponder:
         model = payload.get('model')
         parts = []
         usage = {}
+        done_seen = False
+        truncated = False
         try:
             with _http_session.post(url, headers=headers, json=stream_payload,
                                     timeout=timeout, stream=True) as response:
                 if response.status_code != 200:
                     status = response.status_code
-                    if (status == 400 and 'reasoning_effort' in payload
-                            and 'reasoning' in (response.text or '').lower()):
-                        # Akissiz yol da ayni parametreyle reddedilmesin.
-                        payload.pop('reasoning_effort', None)
-                        _endpoint_cap_set(url, model, 'no_reasoning')
-                    elif 400 <= status < 500 and status not in (401, 408, 429):
-                        # Kalici istemci hatasi: uc akisi/stream_options'u desteklemiyor.
-                        _endpoint_cap_set(url, model, 'no_stream')
+                    if _is_reasoning_rejection(status, payload, response.text):
+                        # Akissiz yol dusurulmus duzeyle denensin; bu red akis
+                        # destegiyle ilgili degildir ('akis yok' kurulmaz).
+                        _downgrade_reasoning(payload, url, model)
+                    else:
+                        # 'Akis yok' bellegi yalniz akissiz hali 200 donerse
+                        # kurulur (answer_question); 403/404 gibi ilgisiz
+                        # hatalar akissiz yolda da basarisiz olur.
+                        info['status'] = status
                     logger.info(f"Akis kullanilamadi (HTTP {status}); akissiz deneniyor")
                     return None
                 content_type = str(response.headers.get('Content-Type') or '').lower()
                 if 'text/event-stream' not in content_type:
                     # Uc stream'i yok sayip tek JSON dondurduyse onu kullan.
-                    _endpoint_cap_set(url, model, 'no_stream')
                     result = response.json()
                     return result if isinstance(result, dict) else None
                 for line in response.iter_lines():
                     if deadline is not None and time.monotonic() >= deadline:
                         # Kesintisiz ama yavas akis butceyi asmasin; elde olanla don.
                         logger.warning("Akis sure sinirinda kesildi; kismi metinle devam")
+                        truncated = True
                         break
                     if not line or not line.startswith(b'data:'):
                         continue
                     data = line[5:].strip()
                     if data == b'[DONE]':
+                        done_seen = True
                         break
                     chunk = json.loads(data.decode('utf-8'))
                     if not isinstance(chunk, dict):
@@ -2998,6 +3167,8 @@ class OpenAIResponder:
                     if chunk.get('usage'):
                         usage = chunk['usage']
                     for choice in chunk.get('choices') or []:
+                        if (choice or {}).get('finish_reason') == 'length':
+                            truncated = True
                         delta = (choice or {}).get('delta') or {}
                         piece = delta.get('content')
                         if isinstance(piece, str) and piece:
@@ -3013,7 +3184,8 @@ class OpenAIResponder:
             logger.warning(f"Akis yarida kaldi ({type(exc).__name__}); kismi metinle devam")
         if not parts:
             return None
-        return {'choices': [{'message': {'content': ''.join(parts)}}], 'usage': usage}
+        return {'choices': [{'message': {'content': ''.join(parts)}}], 'usage': usage,
+                'truncated': truncated or not done_seen}
 
     def _build_headers(self, api_key=None, provider='openai_official'):
         key = api_key if api_key is not None else self.api_key
@@ -7025,6 +7197,12 @@ def start_capture():
     success, error, session_id = transcriber.start_capture(
         device_id, settings, whisper_language, speaker_diarization, capture_mode
     )
+    if success:
+        # Ilk cevap onerisinde TLS el sikismasini atlamak icin AI ucunu isit.
+        # Anahtar yoksa AI cagrisi olmayacagindan isitma da yapilmaz.
+        warm_snap = transcriber.openai_responder.snapshot_response_request()
+        if warm_snap.get('api_key'):
+            _warm_ai_connection(warm_snap.get('url'))
     return jsonify({'success': success, 'error': error, 'session_id': session_id})
 
 @app.route('/api/stop', methods=['POST'])
@@ -7900,6 +8078,9 @@ def get_stats():
         }
     stats['pressure'] = transcriber.get_pressure_snapshot()
     stats['speaker'] = transcriber.diarizer.diagnostics_snapshot()
+    # Cevap ucunun ogrenilmis yetenekleri (anahtar/adres icermez).
+    response_snap = transcriber.openai_responder.snapshot_response_request()
+    stats['ai_endpoint'] = _endpoint_cap_snapshot(response_snap.get('url'), response_snap.get('model'))
     stats['performance'] = {
         'partial_interval_s': state['partial_interval_s'],
         'partial_snapshot_s': state['partial_snapshot_s'],
@@ -8801,11 +8982,15 @@ def generate_ai_response():
             # anahtarla her turda isabet eder; kimlik notu ve stress_marks yine
             # anahtardadir. Diger kisa mesajlar (sorular, evet/tamam gibi onaylar)
             # eski kuralda: yalniz bos/tek turlu baglamda, baglam anahtara katilarak.
-            formulaic = _is_formulaic_message(normalized_text)
+            # Kalip yalniz konusulan dilin listesinden ('moi' Fransizcada kalip
+            # degil); dil bilinmiyorsa cakismasiz kaliplar. Kalip anahtari
+            # noktalama/uzatmadan bagimsizdir ('Hello' == 'Hello.').
+            formulaic = _is_formulaic_message(normalized_text, style_lang)
             if (not rephrase_of and len(normalized_text) <= _ANSWER_CACHE_MAX_TEXT
                     and (formulaic or len(recent_turns) <= 1)):
                 cache_key = json.dumps([
-                    normalized_text, target_lang, style_lang, tone, response_length,
+                    _formulaic_key(text) if formulaic else normalized_text,
+                    target_lang, style_lang, tone, response_length,
                     response_snapshot.get('provider'), response_snapshot.get('model'),
                     bool(stress_marks),
                     '' if formulaic else context_block, glossary_note,
@@ -8836,6 +9021,9 @@ def generate_ai_response():
                 future_order[fut] = call_index
 
             raws = [''] * len(style_splits)
+            # Kesik (akis kopmasi/sure siniri/token limiti) cagri sonucu
+            # gosterilir ama onbellege yazilmaz.
+            truncated_calls = [False] * len(style_splits)
             # Canli konusmada ~30sn'den eski bir oneri degersizdir; tek bir cagri
             # takilirsa (yavas ag + retry ~2dk surebilir) HTTP yaniti ve spinner'i
             # sonsuza dek bekletme. as_completed timeout'u iterasyon SIRASINDA
@@ -8851,6 +9039,7 @@ def generate_ai_response():
                         call_result = None
                     raw = (call_result.get('response') or '').strip() if call_result else ''
                     raws[call_index] = raw
+                    truncated_calls[call_index] = bool(call_result and call_result.get('truncated'))
 
                     if request_id and raw:
                         _emit_partial_options(raw)
@@ -8877,6 +9066,7 @@ def generate_ai_response():
                 for idx, partial_text in enumerate(list(stream_texts)):
                     if not raws[idx] and partial_text:
                         raws[idx] = partial_text
+                        truncated_calls[idx] = True
 
             if not any(raws):
                 if timed_out:
@@ -8891,6 +9081,7 @@ def generate_ai_response():
             noise_options = []
             detected = ''
             seen_keys = set()
+            valid_counts = []
             for raw in raws:
                 if not raw:
                     continue
@@ -8903,6 +9094,7 @@ def generate_ai_response():
                 # Partial ile ayni siralama: once gurultuyu ayikla, sonra limitle.
                 noise_options.extend(e for e in entries if e['turkish'].startswith('[Yanitlanamadi'))
                 valid_entries = [e for e in entries if not e['turkish'].startswith('[Yanitlanamadi')]
+                valid_counts.append(len(valid_entries))
                 added_count = 0
                 for entry in valid_entries:
                     # Iki paralel cagri nadiren benzer cevap uretebilir; birebir
@@ -8933,9 +9125,12 @@ def generate_ai_response():
                     'romanized': first['romanized'],
                     'detected_lang': detected
                 }
-                # Yalniz iki cagrinin da tam ve gercek secenek urettigi sonuc
-                # onbellege girer (gurultu/eksik/zaman asimi sonucu yazilmaz).
-                if (cache_key and not timed_out and all(raws)
+                # Yalniz iki cagrinin da KESILMEDEN ikiser gercek secenek urettigi
+                # sonuc onbellege girer (gurultu/eksik/kesik/zaman asimi yazilmaz;
+                # eksik liste kalip mesajlarda 10 dk boyunca geri donerdi).
+                if (cache_key and not timed_out and all(raws) and not any(truncated_calls)
+                        and len(valid_counts) == len(raws)
+                        and all(count >= 2 for count in valid_counts)
                         and not first['turkish'].startswith('[Yanitlanamadi')):
                     _answer_cache_put(cache_key, payload)
                 # Arayuz gecikme rozeti (latency.ai): yalniz saglayiciya giden
@@ -8984,6 +9179,7 @@ def generate_ai_response():
                 if _needs_turkish_pronunciation(effective_translate_lang)
                 else 'romanized: hedef dil Türkçe ise boş string.'
             )
+            translate_snapshot = _deadline_response_snapshot(_AI_TRANSLATE_DEADLINE_S)
             result = transcriber.openai_responder.answer_question(
                 f"Aşağıdaki metni çevir ve Türkçe okunabilir telaffuz üret.\n"
                 f"Hedef dil: {effective_translate_name}\n\n"
@@ -9006,11 +9202,13 @@ def generate_ai_response():
                 f"METİN: {text}",
                 json_mode=True,
                 model_type="translation",
-                reasoning="minimal"  # ceviri akil yurutme gerektirmez -> token tasarrufu
+                reasoning="minimal",  # ceviri akil yurutme gerektirmez -> token tasarrufu
+                response_snapshot=translate_snapshot,
             )
 
-            if result:
-                raw = result.get('response', '').strip()
+            # None/bos yanit genel except'e dusmeden acik hata alsin.
+            raw = str((result or {}).get('response') or '').strip()
+            if raw:
                 try:
                     parsed = json.loads(_clean_json_object(raw))
                     translated = str(parsed.get('translation', '') or '').strip()
@@ -9045,7 +9243,8 @@ def generate_ai_response():
                     'fallback': True,
                 })
             else:
-                return jsonify({'success': False, 'error': 'Çeviri başarısız'})
+                return _ai_failure_json(translate_snapshot, _AI_TRANSLATE_DEADLINE_S,
+                                        'Çeviri başarısız')
 
         elif mode == 'translate':
             # Ceviri - OpenAI ile; 'auto' -> Turkce
@@ -9071,6 +9270,7 @@ def generate_ai_response():
                 if _needs_turkish_pronunciation(effective_translate_lang)
                 else 'romanized: hedef dil Türkçe ise boş string.'
             )
+            translate_snapshot = _deadline_response_snapshot(_AI_TRANSLATE_DEADLINE_S)
             result = transcriber.openai_responder.answer_question(
                 f"Asagidaki metni {effective_translate_name} diline cevir ve gerekiyorsa okunuş üret.\n\n"
                 f"{NATURAL_TRANSLATION_RULES}\n\n"
@@ -9089,11 +9289,12 @@ def generate_ai_response():
                 f"METİN: {text}",
                 json_mode=True,
                 model_type="translation",
-                reasoning="minimal"  # ceviri akil yurutme gerektirmez -> token tasarrufu
+                reasoning="minimal",  # ceviri akil yurutme gerektirmez -> token tasarrufu
+                response_snapshot=translate_snapshot,
             )
 
-            if result:
-                raw = result.get('response', '').strip()
+            raw = str((result or {}).get('response') or '').strip()
+            if raw:
                 try:
                     parsed = json.loads(_clean_json_object(raw))
                     translated = str(parsed.get('translation', '') or '').strip()
@@ -9123,7 +9324,8 @@ def generate_ai_response():
                     'fallback': True,
                 })
             else:
-                return jsonify({'success': False, 'error': 'Ceviri basarisiz'})
+                return _ai_failure_json(translate_snapshot, _AI_TRANSLATE_DEADLINE_S,
+                                        'Çeviri başarısız')
 
         else:
             return jsonify({'success': False, 'error': 'Bilinmeyen mode'})
@@ -9230,20 +9432,23 @@ def ai_chat():
     if busy_response:
         return busy_response
     try:
+        chat_snapshot = _deadline_response_snapshot(_AI_CHAT_DEADLINE_S)
         if action == 'summary':
             result = transcriber.openai_responder.answer_question(
                 "Asagidaki konusma transkriptini Turkce olarak kisa ve madde madde ozetle. "
-                "Sadece ozeti ver, aciklama yazma:\n\n" + context_text
+                "Sadece ozeti ver, aciklama yazma:\n\n" + context_text,
+                response_snapshot=chat_snapshot,
             )
         elif action == 'question':
             result = transcriber.openai_responder.answer_question(
                 "Asagidaki konusma transkriptine dayanarak soruyu Turkce yanitla. "
                 "Cevap transkriptte yoksa bunu belirt.\n\nTRANSKRIPT:\n" + context_text +
-                "\n\nSORU: " + question
+                "\n\nSORU: " + question,
+                response_snapshot=chat_snapshot,
             )
         if result and result.get('response'):
             return jsonify({'success': True, 'response': result['response']})
-        return jsonify({'success': False, 'error': 'AI yaniti alinamadi'})
+        return _ai_failure_json(chat_snapshot, _AI_CHAT_DEADLINE_S, 'AI yaniti alinamadi')
     finally:
         _finish_ai_request(ai_slot)
 
