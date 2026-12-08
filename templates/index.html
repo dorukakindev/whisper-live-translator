@@ -3907,6 +3907,12 @@
                     reusablePartial.classList.add('finalizing');
                 }
                 addTranscription(data, false, reusablePartial);
+                // addTranscription erken donerse (yinelenen/budanmis/temizlenmis id,
+                // PTT kaydi) id'si silinmis onizleme listede sahipsiz "hayalet"
+                // satir olarak kaliyordu; final satira donusmediyse kaldir.
+                if (reusablePartial && !reusablePartial.dataset.transcriptionId) {
+                    reusablePartial.remove();
+                }
                 updateStats();
 
                 // Context buffer size güncelle
@@ -4039,7 +4045,7 @@
             });
 
             socket.on('error', (data) => {
-                showAlert(`Hata: ${data.message}`, 'error');
+                showAlert(`Hata: ${data?.message || 'Bilinmeyen sunucu hatası'}`, 'error');
             });
         }
 
@@ -6849,6 +6855,24 @@
                         && (window._activeTranslateRequests || {})[id] === requestId) {
                     delete window._activeTranslateRequests[id];
                 }
+                // Sahiplik devralinmadan dusurulduyse (baglanti kopmasi /
+                // invalidateReplyCockpit haritayi sifirlar) bayat dallar dugmeyi
+                // kimseye birakmadan sessizce cikiyordu: '⏳ Yükleniyor...'
+                // takili kaliyordu. Kismi cizimde disabled basilan 🔄 Yeni de
+                // hata/zaman asiminda acilmiyordu. Yeni sahip yoksa ikisini de ac.
+                const ownerMap = mode === 'translate'
+                    ? window._activeTranslateRequests : window._activeAnswerRequests;
+                if (!(ownerMap || {})[id]) {
+                    if (button.disabled && button.style.display !== 'none') {
+                        button.disabled = false;
+                        button.textContent = originalText;
+                    }
+                    if (mode !== 'translate') {
+                        const regen = document.getElementById(`ai-result-${id}`)
+                            ?.querySelector('.suggestion-toggle button[disabled]');
+                        if (regen) regen.disabled = false;
+                    }
+                }
             }
         }
 
@@ -6960,7 +6984,8 @@
                             ? `${langIcon} Cevap seçenekleri (tıkla → okunuş, ya da 1-${opts.length} tuşları)`
                             : `${langIcon} Cevap seçenekleri (tıklayarak kopyalayabilirsin, ya da 1-${opts.length} tuşları)`;
 
-                        htmlContent += `<div class="response-section"><div class="response-label">${headerLabel}</div>`;
+                        // langIcon backend/model kaynakli detected_lang'i tasiyabilir: kacir.
+                        htmlContent += `<div class="response-section"><div class="response-label">${escapeHtml(headerLabel)}</div>`;
                         opts.forEach((opt, idx) => {
                             const optionLang = targetLang === 'auto' ? (opt.language || effectiveLang) : targetLang;
                             const reply = (opt.translation && opt.translation.trim()) ? opt.translation : (opt.turkish || "");

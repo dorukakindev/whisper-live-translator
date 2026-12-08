@@ -83,7 +83,23 @@ function portListenCheckCommand(platform, port) {
         : `lsof -i :${port} -sTCP:LISTEN -t`;
 }
 
-function restrictWindowNavigation(contents, appUrl) {
+// Arayuzdeki target=_blank yardim linkleri (HF token sayfasi, pyannote
+// sartlari, DeepL anahtari). Pencere acma her zaman reddedildigi icin bu
+// linkler sessizce olu kaliyordu; yalniz bu https adresleri sistem
+// tarayicisina verilir, gerisi yine reddedilir.
+const EXTERNAL_LINK_HOSTS = new Set(['huggingface.co', 'www.deepl.com']);
+
+function isAllowedExternalUrl(url) {
+    try {
+        const target = new URL(url);
+        return target.protocol === 'https:' && !target.username && !target.password
+            && !target.port && EXTERNAL_LINK_HOSTS.has(target.hostname);
+    } catch (_) {
+        return false;
+    }
+}
+
+function restrictWindowNavigation(contents, appUrl, openExternal) {
     const origin = new URL(appUrl).origin;
     const guard = (event, url) => {
         try {
@@ -94,7 +110,16 @@ function restrictWindowNavigation(contents, appUrl) {
     };
     contents.on('will-navigate', guard);
     contents.on('will-redirect', guard);
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.setWindowOpenHandler(({ url }) => {
+        // Uygulama icinde yeni pencere hic acilmaz; izinli yardim linki
+        // varsayilan tarayicida acilir.
+        if (openExternal && isAllowedExternalUrl(url)) {
+            Promise.resolve()
+                .then(() => openExternal(url))
+                .catch(() => { /* tarayici acilamazsa sessiz gec */ });
+        }
+        return { action: 'deny' };
+    });
 }
 
 const MAX_CORRUPT_BACKUPS = 5;
@@ -152,5 +177,6 @@ module.exports = {
     listeningPidFromNetstat,
     portListenCheckCommand,
     restrictWindowNavigation,
+    isAllowedExternalUrl,
     createStoreWithRecovery,
 };

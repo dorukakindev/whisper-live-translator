@@ -1290,6 +1290,14 @@ def test_api_token_and_model_load_lock():
           f"token'siz transkript GET reddedilmedi: {denied_get.status_code}")
     allowed = make_client().post('/api/clear')
     check(allowed.status_code == 200, f"token'li POST gecmedi: {allowed.status_code}")
+    # DNS rebinding: yabanci Host ile ana sayfa (token tasiyabilir) ve API kapali.
+    rebound = raw_client.get('/', headers={'Host': 'evil.example:5000'})
+    check(rebound.status_code == 421, f'yabanci Host ana sayfayi okudu: {rebound.status_code}')
+    rebound_api = make_client().get('/api/transcriptions', headers={'Host': 'evil.example'})
+    check(rebound_api.status_code == 421, f'yabanci Host API okudu: {rebound_api.status_code}')
+    for local_host in ('127.0.0.1:5000', 'localhost', '[::1]:5000'):
+        local = make_client().get('/api/settings', headers={'Host': local_host})
+        check(local.status_code == 200, f'yerel Host reddedildi: {local_host} {local.status_code}')
     settings_response = make_client().get('/api/settings')
     check(settings_response.status_code == 200, 'tokenli GET /api/settings gecmedi')
     check('silence_duration' in (settings_response.get_json().get('settings') or {}),
@@ -1508,6 +1516,29 @@ def test_capture_open_after_stop_is_stale():
             t.is_running = saved_running
             t._active_audio_stream = saved_active_stream
             t._active_audio_p = saved_active_p
+
+
+def test_watchdog_ignores_slow_device_open():
+    """Cihaz acilisi CAPTURE_STALL_S'den uzun surerse watchdog stall ilan etmemeli."""
+    t = buyedektir.WhisperWebTranscriber.__new__(buyedektir.WhisperWebTranscriber)
+    t._lifecycle_lock = threading.Lock()
+    t.translate_executor = None
+    t._session_id = 1
+    t.is_running = True
+    t._capture_stalled = False
+    t._stop_in_progress = False
+    t.CAPTURE_STALL_S = 0.1
+    t._last_capture_read = time.monotonic() - 60  # acilis cok uzun surdu
+    t.transcriptions = []
+    handshake = {'event': threading.Event(), 'error': None}
+    th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'),
+                          kwargs={'handshake': handshake}, daemon=True)
+    th.start()
+    time.sleep(1.2)
+    check(not t._capture_stalled, 'acilis surerken watchdog stall ilan etti')
+    t.is_running = False
+    th.join(timeout=2)
+    check(not th.is_alive(), 'watchdog kapanmadi')
 
 
 def test_ai_config_tests_connection_once():
@@ -2001,8 +2032,38 @@ def test_anthropic_provider_contract():
         buyedektir._http_session.post = original_post
 
 
+def test_answer_parse_and_pronunciation_fixes():
+    """JSON on/son metni, bolgeli detected_lang ve dile ozgu okunus duzeltmeleri."""
+    b = buyedektir
+    # Anthropic'te JSON modu yok: on-metinli gecerli yanit secenekleri kaybetmesin
+    raw = 'Iste: ```json\n{"options":[{"translation":"はい","turkish":"evet",' \
+          '"romanized":"hai des ka"}],"detected_lang":"ja-JP"}\n```'
+    entries, detected = b._extract_answer_options(raw, 'auto')
+    check(detected == 'ja' and len(entries) == 1
+          and entries[0]['romanized'] == 'hai-des-ka',
+          f'on-metinli JSON / ja-JP okunusu bozuk: {entries} {detected}')
+    # detected_lang yoksa yazidan tespit edilen dil kullanilir
+    entries, _ = b._extract_answer_options(
+        '{"options":[{"translation":"はい","turkish":"evet","romanized":"hai des ka"}]}',
+        'auto', fallback_lang='ja')
+    check(entries and entries[0]['romanized'] == 'hai-des-ka',
+          f'auto fallback dili uygulanmadi: {entries}')
+    # Kesilmis cikti hala tum tamamlanmis secenekleri kurtarir
+    cands, _ = b._parse_answer_options(
+        '{"options":[{"translation":"a","turkish":"b"},{"translation":"c","turkish":"d"},{"tr')
+    check(len(cands) == 2, f'kesik JSON kurtarma bozuldu: {cands}')
+    N = b._normalize_turkish_pronunciation
+    # Hazir Almanca okunusta z = yumusak s; 'tseer' olmamali
+    check(N('zeer gut, danke', 'de', phonetic=True) == 'zeer gut, danke',
+          'Almanca okunusta z->ts uygulandi')
+    check(N('Ja, vielen Dank', 'de') == 'ya, filen dank', 'Almanca yazim j/v donusmedi')
+    # Korece romaji j/ch/w sizintisi
+    check(N('jal jinaeyo / bwayo', 'ko', phonetic=True) == 'cal cineyo / buayo',
+          f"Korece j/w okunusu bozuk: {N('jal jinaeyo / bwayo', 'ko', phonetic=True)}")
+
+
 def main():
-    for fn in (test_pronunciation, test_hallucination, test_answer_contract,
+    for fn in (test_pronunciation, test_answer_parse_and_pronunciation_fixes, test_hallucination, test_answer_contract,
                test_conversation_tools_contract,
                test_auto_mode_style_narrowing, test_bidirectional_conversation_memory,
                test_settings_bounds, test_salvage, test_serialized_file_writes,
@@ -2024,6 +2085,7 @@ def main():
                test_ai_chat_validation_and_identity,
                test_transkribe_helpers,
                test_capture_open_after_stop_is_stale,
+               test_watchdog_ignores_slow_device_open,
                test_ai_config_tests_connection_once,
                test_openai_compatible_reseller_config,
                test_anthropic_provider_contract,

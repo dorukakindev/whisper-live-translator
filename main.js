@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, screen, shell } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -297,7 +297,8 @@ function createWindow() {
         show: false
     });
 
-    restrictWindowNavigation(mainWindow.webContents, `http://localhost:${PORT}`);
+    // Izinli yardim linkleri (HF/DeepL) sistem tarayicisinda acilir.
+    restrictWindowNavigation(mainWindow.webContents, `http://localhost:${PORT}`, url => shell.openExternal(url));
 
     // Simge durumunda/gizliyken isMaximized platforma gore degisebilir.
     let windowIsMaximized = savedWindowState?.isMaximized === true;
@@ -504,6 +505,15 @@ function sendPttRequest(active) {
         request.on('response', response => {
             const chunks = [];
             response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+            // Backend yanit akarken coker/baglantiyi keserse IncomingMessage
+            // 'error' yayar; dinleyicisiz 'error' ana sureci uncaughtException
+            // ile tamamen kapatirdi.
+            response.on('error', () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeout);
+                fail('PTT yanıtı yarıda kesildi.');
+            });
             response.on('end', () => {
                 if (settled) return;
                 settled = true;
@@ -684,6 +694,14 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
     request.on('response', (response) => {
         const chunks = [];
         response.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+        // Yanit akarken backend cokerse 'error' gelir; dinleyicisiz kalirsa
+        // uncaughtException tum uygulamayi kapatir, crash-restart'a hic ulasilmaz.
+        response.on('error', () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            retryOrFail('Flask hazirlik yaniti yarida kesildi.');
+        });
         response.on('end', () => {
             if (settled) return;
             settled = true;

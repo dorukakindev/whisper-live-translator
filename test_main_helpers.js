@@ -89,6 +89,28 @@ for (const name of ['will-navigate', 'will-redirect']) {
 }
 assert.deepStrictEqual(popup({ url: 'http://localhost:5000/' }), { action: 'deny' });
 
+// Izinli yardim linkleri sistem tarayicisina gider; digerleri hic acilmaz.
+{
+    const opened = [];
+    let handler;
+    restrictWindowNavigation({
+        on: () => {},
+        setWindowOpenHandler: h => { handler = h; },
+    }, 'http://localhost:5000', url => { opened.push(url); });
+    for (const url of ['https://huggingface.co/settings/tokens', 'https://www.deepl.com/pro#developer']) {
+        assert.deepStrictEqual(handler({ url }), { action: 'deny' });
+    }
+    for (const url of ['http://huggingface.co/x', 'https://huggingface.co.evil.test/', 'https://user@huggingface.co/',
+        'https://huggingface.co:8443/', 'https://example.com/', 'file:///c:/x', 'javascript:alert(1)', 'invalid']) {
+        assert.deepStrictEqual(handler({ url }), { action: 'deny' });
+    }
+    // openExternal mikro gorevde cagrilir.
+    Promise.resolve().then(() => Promise.resolve()).then(() => {
+        assert.deepStrictEqual(opened, ['https://huggingface.co/settings/tokens', 'https://www.deepl.com/pro#developer']);
+        console.log('harici link testleri gecti');
+    });
+}
+
 // ── preload.js: APP_TOKEN argv'den contextBridge'e tasinir ─────────────────
 // Electron yonetiminde backend HTML'e token gommedigi icin sayfanin tek
 // token kaynagi preload'un expose ettigi electronAPI.appToken'dir.

@@ -504,7 +504,12 @@ document.addEventListener('keydown', (e) => {
     const n = parseInt(e.key, 10);
     if (!n || n < 1 || n > 4) return;
     const button = document.querySelectorAll('#replyCockpitOptions .reply-read-button')[n - 1];
-    if (button) { button.click(); e.preventDefault(); }
+    if (!button) return;
+    // Kart da secilir: okuma modu kapaninca dock okunan secenegi gostersin
+    // (aksi halde gizli kartin okunusu acilip dock eski secenekte kaliyordu).
+    selectCockpitOption(n - 1);
+    button.click();
+    e.preventDefault();
 });
 
 // 'C' tusu: en yeni sistem transkriptinin cevap onerisini fareye dokunmadan

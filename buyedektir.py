@@ -160,9 +160,26 @@ def _app_token_matches(supplied):
         return False
 
 
+def _request_host_allowed(host_header):
+    """DNS rebinding savunmasi: Host basligi yerel ad veya acikca izin verilen
+    origin'in adi olmali. Aksi halde saldirgan alan adi 127.0.0.1'e cozulerek
+    sayfayi ayni-origin okuyup (tek basina modda token HTML'de) API'yi kullanirdi."""
+    try:
+        name = urlsplit('//' + str(host_header or '')).hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    if name in ('localhost', '127.0.0.1', '::1'):
+        return True
+    return name in _extra_allowed_hostnames
+
+
 @app.before_request
 def require_local_app_token():
     """Harici surecler hassas localhost API'lerini okuyamasin veya degistiremesin."""
+    if not _request_host_allowed(request.host):
+        return jsonify({'success': False, 'error': 'Geçersiz Host'}), 421
     if request.path.startswith('/api/') and request.method != 'OPTIONS':
         supplied = request.headers.get('X-Whisper-Token', '')
         if not _app_token_matches(supplied):
@@ -184,6 +201,19 @@ if allowed_origins_env:
     allowed_origins = allowed_origins_env.split(',')
 else:
     allowed_origins = [f"http://127.0.0.1:{_cors_port}", f"http://localhost:{_cors_port}"]
+# Host basligi denetimi icin: ALLOWED_ORIGINS ve yerel olmayan HOST ile acikca
+# genisletilen adlar (LAN erisimi bilincli secildiyse istekler reddedilmesin).
+_extra_allowed_hostnames = set()
+for _origin in allowed_origins:
+    try:
+        _origin_host = urlsplit(_origin.strip()).hostname
+    except ValueError:
+        _origin_host = None
+    if _origin_host:
+        _extra_allowed_hostnames.add(_origin_host)
+_bind_env_host = os.environ.get('HOST', '').strip().strip('[]').lower()
+if _bind_env_host and _bind_env_host not in ('0.0.0.0', '::'):
+    _extra_allowed_hostnames.add(_bind_env_host)
 socketio = SocketIO(app, cors_allowed_origins=allowed_origins, async_mode='threading')
 
 @socketio.on('connect')
@@ -1397,7 +1427,33 @@ def _clean_json_object(raw):
     if cleaned.startswith('```'):
         cleaned = re.sub(r'^`{3,}(?:json)?\s*', '', cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r'\s*`{3,}\s*$', '', cleaned)
+    # Anthropic saglayicisinda JSON modu yok: model JSON'dan once/sonra metin
+    # ("Iste cevap: {...}") yazabiliyor. Tamamı gecersizse ILK '{' ile baslayan
+    # objeyi cikar; yoksa tam gecerli yanit 'bicim hatasi' sayiliyordu. Yalniz
+    # ilk '{' denenir: kesilmis cikti icteki tek secenege indirgenmesin, tum
+    # tamamlanmis secenekler _salvage_answer_options ile kurtarilsin.
+    try:
+        json.loads(cleaned)
+        return cleaned
+    except (ValueError, TypeError):
+        pass
+    start = cleaned.find('{')
+    if start >= 0:
+        try:
+            obj, end = json.JSONDecoder().raw_decode(cleaned, start)
+        except ValueError:
+            return cleaned
+        if isinstance(obj, dict):
+            return cleaned[start:end]
     return cleaned
+
+def _clean_detected_lang(value):
+    """Modelin detected_lang degerini yalin dil koduna indir ('ja-JP' -> 'ja').
+
+    Bolge etiketli kod hicbir okunus dalina uymuyor; Japonca tiresi ve dile
+    ozgu normalizasyon sessizce kayboluyordu. Gecersiz deger bos doner."""
+    code = re.split(r'[-_]', str(value or '').strip().lower(), maxsplit=1)[0]
+    return code if re.fullmatch(r'[a-z]{2,3}', code) else ''
 
 def _salvage_answer_options(raw):
     """Kesilmis/bozuk JSON ciktisindan tamamlanmis cevap objelerini kurtar.
@@ -1410,7 +1466,7 @@ def _salvage_answer_options(raw):
     raw = str(raw or '')
     match = re.search(r'"detected_lang"\s*:\s*"([a-zA-Z-]{2,8})"', raw)
     if match:
-        detected = match.group(1).lower()
+        detected = _clean_detected_lang(match.group(1))
     decoder = json.JSONDecoder()
     position = 0
     while position < len(raw):
@@ -1443,7 +1499,7 @@ def _parse_answer_options(raw):
     candidates = []
     detected = ''
     if isinstance(parsed, dict):
-        detected = str(parsed.get('detected_lang', '') or '').strip().lower()
+        detected = _clean_detected_lang(parsed.get('detected_lang'))
         raw_opts = parsed.get('options')
         if isinstance(raw_opts, list):
             candidates = raw_opts
@@ -1456,12 +1512,16 @@ def _parse_answer_options(raw):
             logger.info(f"answer JSON kurtarma: {len(candidates)} secenek kurtarildi")
     return candidates, detected
 
-def _extract_answer_options(raw, target_lang, glossary_entries=None):
+def _extract_answer_options(raw, target_lang, glossary_entries=None, fallback_lang=''):
     """Tek AI cevabini isle: parse + okunus normalizasyonu + bos kayit ayiklama.
 
     (entry listesi, detected_lang) doner. '[Yanitlanamadi' gurultu kayitlari da
-    listede kalir; cagiran taraf gerekirse ayiklar."""
+    listede kalir; cagiran taraf gerekirse ayiklar. fallback_lang: 'auto' modda
+    model detected_lang vermezse yazidan tespit edilen dil (yoksa okunus genel
+    dala duser; Japonca tireleri silinirdi)."""
     candidates, detected = _parse_answer_options(raw)
+    if target_lang == 'auto' and not detected:
+        detected = _clean_detected_lang(fallback_lang)
     entries = []
     for o in candidates:
         if not isinstance(o, dict):
@@ -1717,10 +1777,19 @@ def _normalize_turkish_pronunciation(text, lang_code, *, phonetic=False):
             (r'\bst', 'şt'), (r'\bsp', 'şp'),  # stehen->ştehen, sprechen->şprehen
             (r'ei', 'ay'), (r'eu', 'oy'), (r'äu', 'oy'),  # nein->nayn, heute->hoyte
             (r'ie', 'i'),                      # wie->vi, sie->si
-            (r'z', 'ts'),                      # Zeit->tsayt
             (r'ä', 'e'),                       # Mädchen->medhen (ö, ü Turkce gibi korunur)
         ):
             normalized = re.sub(src, tgt, normalized)
+        if not phonetic:
+            # Yalniz Almanca YAZIM icin: hazir Turkce okunusta 'z' Almanca
+            # yumusak s'dir (Sie->zi, sehr->zeer) ve 'tsi'/'tseer' olmamali;
+            # 'j' de orada zaten Turkce j'dir.
+            for src, tgt in (
+                (r'z', 'ts'),                  # Zeit->tsayt
+                (r'j', 'y'),                   # ja->ya, jetzt->yetst
+                (r'v', 'f'),                   # vielen->filen, von->fon
+            ):
+                normalized = re.sub(src, tgt, normalized)
         return _finalize_pronunciation(normalized)
 
     if lang == 'es':
@@ -1773,6 +1842,11 @@ def _normalize_turkish_pronunciation(text, lang_code, *, phonetic=False):
         normalized = _turkish_lower(normalized).replace('i̇', 'i')
         for src, tgt in (('eo', 'o'), ('eu', 'ı'), ('ae', 'e'), ('oe', 'ö')):
             normalized = normalized.replace(src, tgt)
+        # Romaji unsuzleri: Korecede /ʒ/ yok; 'j' (ㅈ) Turkce c, 'ch' (ㅊ) ç okunur
+        # (juseyo->cuseyo, cheoncheonhi->çonçonhi). Unsuz sonrasi w kayma sesi
+        # u yazilir (bwayo->buayo, mwoyeyo->muoyeyo); 'bvayo' okunmaz.
+        normalized = normalized.replace('ch', 'ç').replace('j', 'c')
+        normalized = re.sub(r'(?<=[bcçdfghklmnprsştvz])w', 'u', normalized)
         return _finalize_pronunciation(normalized)
 
     if lang == 'el':
@@ -3249,6 +3323,9 @@ class MicRecorder:
                             break
                     if mic_index is None:
                         logger.error("No input device available")
+                        # Hata nedeni tasinmazsa route bunu 'kayit zaten devam
+                        # ediyor' diye yanlis raporluyordu.
+                        self._start_error = 'Kullanılabilir mikrofon bulunamadı'
                         self.is_recording = False
                         return
                     mic_info = self.p.get_device_info_by_index(mic_index)
@@ -4644,7 +4721,8 @@ class WhisperWebTranscriber:
             self.capture_thread = threading.Thread(target=self._capture_audio, args=(device_id, session_id))
             self.transcribe_thread = threading.Thread(target=self._transcribe_audio, args=(session_id,))
             self._watchdog_thread = threading.Thread(
-                target=self._capture_watchdog, args=(session_id, device_id))
+                target=self._capture_watchdog, args=(session_id, device_id),
+                kwargs={'handshake': self._capture_handshake})
             self.capture_thread.daemon = True
             self.transcribe_thread.daemon = True
             self._watchdog_thread.daemon = True
@@ -4710,7 +4788,7 @@ class WhisperWebTranscriber:
             with self._lifecycle_lock:
                 self._stop_in_progress = False
     
-    def _capture_watchdog(self, session_id, device_id):
+    def _capture_watchdog(self, session_id, device_id, handshake=None):
         """stream.read() takilmasini izle (B-BE-011).
 
         USB/Bluetooth cihaz kopunca read hic donmeyebilir; hata firlatmadigi icin
@@ -4725,6 +4803,12 @@ class WhisperWebTranscriber:
             if (session_id != self._session_id or not self.is_running
                     or self._capture_stalled):
                 return
+            # Cihaz acilisi (p.open) CAPTURE_STALL_S'den uzun surebilir (BT/USB);
+            # acilis start_capture'in kendi zaman asimiyla korunur. El sikisma
+            # tamamlanmadan read takilmasi sayilmaz; yoksa yavas acilan cihaz
+            # hic okuma yapmadan "stalled" ilan edilip oturum dusuruluyordu.
+            if handshake is not None and not handshake['event'].is_set():
+                continue
             last_read = self._last_capture_read
             if not last_read or time.monotonic() - last_read < self.CAPTURE_STALL_S:
                 continue
@@ -4879,6 +4963,9 @@ class WhisperWebTranscriber:
                 self._active_audio_stream = stream
                 self._active_audio_p = p
                 stream_registered = True
+                # Stall sayaci akis acildigi andan baslar; acilis suresi
+                # watchdog esigine eklenmesin.
+                self._last_capture_read = time.monotonic()
                 socketio.emit('capture_started', {
                     'device': device_info['name'] if device_info else 'Varsayılan',
                     'status': 'active',
@@ -6264,8 +6351,12 @@ def discord_mode():
 def hf_token():
     """Hugging Face token yapılandırması"""
     data = request.json or {}
-    token = str(data.get('token') or '').strip()
-    
+    # Alan yoklugu bilincli silme sayilmaz: yalniz {token: ''} kayitli tokeni
+    # temizler; metin olmayan deger de str() ile token sanilmaz.
+    if not isinstance(data.get('token'), str):
+        return jsonify({'success': False, 'error': 'token metin olmalı'}), 400
+    token = data['token'].strip()
+
     if token:
         with transcriber.diarizer._setup_lock:
             success = transcriber.diarizer.setup_pyannote(token)
@@ -6345,7 +6436,7 @@ def update_speaker_name():
                                        'profiline kaydedilemedi.'})
         return jsonify({'success': True, 'persisted': True})
 
-    return jsonify({'success': False, 'error': 'speaker_id ve gecerli name gerekli'})
+    return jsonify({'success': False, 'error': 'speaker_id ve gecerli name gerekli'}), 400
 
 @app.route('/api/reset_speakers', methods=['POST'])
 def reset_speakers():
@@ -6358,11 +6449,14 @@ def deepl_config():
     """DeepL API yapılandırması"""
     data = request.json or {}
     api_key = data.get('api_key')
+    # Metin olmayan deger str() ile "['x']" gibi sahte bir anahtara donusmesin.
+    if api_key is not None and not isinstance(api_key, str):
+        return jsonify({'success': False, 'error': 'api_key metin olmalı'}), 400
     provider = str(data.get('provider', 'deepl') or 'deepl').strip().lower()
     if provider == 'openai':
         provider = 'openai_reseller'
     if provider not in {'deepl', 'anthropic', 'openai_reseller', 'openai_official'}:
-        return jsonify({'success': False, 'error': 'Geçersiz çeviri sağlayıcısı'})
+        return jsonify({'success': False, 'error': 'Geçersiz çeviri sağlayıcısı'}), 400
 
     if provider == 'deepl' and api_key:
         candidate_key = str(api_key).strip()
@@ -7383,7 +7477,7 @@ def mark_said():
     text = str(data.get('text', '') or '').strip()
     turkish = str(data.get('turkish', '') or '').strip()
     if not text:
-        return jsonify({'success': False, 'error': 'Metin gerekli'})
+        return jsonify({'success': False, 'error': 'Metin gerekli'}), 400
     if len(text) > 4000 or len(turkish) > 4000:
         return jsonify({'success': False, 'error': 'Metin çok uzun'}), 400
     confirmation_id = data.get('confirmation_id')
@@ -7508,6 +7602,8 @@ def ai_response_config():
     api_key = data.get('api_key') or data.get('openai_key')
     if provider not in {'anthropic', 'openai_official'}:
         return jsonify({'success': False, 'error': 'Gecersiz AI saglayicisi'}), 400
+    if api_key and not isinstance(api_key, str):
+        return jsonify({'success': False, 'error': 'API key metin olmalı'}), 400
     if not api_key:
         return jsonify({'success': False, 'error': 'API key gerekli'}), 400
     try:
@@ -7872,7 +7968,8 @@ def generate_ai_response():
                     if request_id and raw:
                         try:
                             partial_entries, partial_detected = _extract_answer_options(
-                                raw, target_lang, glossary_entries
+                                raw, target_lang, glossary_entries,
+                                fallback_lang=style_lang
                             )
                             partial_entries = [
                                 e for e in partial_entries
@@ -7922,7 +8019,8 @@ def generate_ai_response():
                 if not raw:
                     continue
                 entries, call_detected = _extract_answer_options(
-                    raw, target_lang, glossary_entries
+                    raw, target_lang, glossary_entries,
+                    fallback_lang=style_lang
                 )
                 if call_detected and not detected:
                     detected = call_detected
