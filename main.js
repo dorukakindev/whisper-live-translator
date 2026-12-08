@@ -400,6 +400,8 @@ function createOverlayWindow() {
             nodeIntegration: false,
             contextIsolation: true,
             preload: path.join(__dirname, 'preload.js'),
+            // Kisayolla gelen kalip kullanici tiklamasi olmadan seslendirilir.
+            autoplayPolicy: 'no-user-gesture-required',
         }
     });
     overlayLocked = false;
@@ -407,6 +409,11 @@ function createOverlayWindow() {
     overlayLockShortcut = globalShortcut.register('CommandOrControl+Shift+L', () => setOverlayLocked(!overlayLocked));
 
     restrictWindowNavigation(overlayWindow.webContents, `http://localhost:${PORT}`);
+    overlayWindow.webContents.on('did-finish-load', () => {
+        if (!pendingOverlayCommand || !overlayWindow || overlayWindow.isDestroyed()) return;
+        overlayWindow.webContents.send('overlay-command', pendingOverlayCommand);
+        pendingOverlayCommand = null;
+    });
     overlayWindow.loadURL(`http://localhost:${PORT}/overlay`);
     overlayWindow.once('ready-to-show', () => {
         if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.showInactive();
@@ -427,6 +434,7 @@ function createOverlayWindow() {
         overlayLockShortcut = false;
         overlayLocked = false;
         overlayWindow = null;
+        pendingOverlayCommand = null;
         syncOverlayTrayState();
     });
     syncOverlayTrayState();
@@ -439,6 +447,39 @@ function toggleOverlayWindow() {
         overlayWindow = null;
         createOverlayWindow();
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// "Anlamadim / tekrar eder misin" kisayolu: overlay'i acar veya one getirir
+// ve overlay hedef dildeki kalibi buyuk okunusla gosterip seslendirir.
+// Komut overlay sayfasina preload IPC'si ('overlay-command') ile gider.
+// Yeni acilan overlay henuz yuklenmediyse komut 'did-finish-load'a kadar
+// bekletilir. Acik overlay'de oyun kilidi BOZULMAZ (createOverlayWindow
+// mevcut pencerede kilidi acar; burada yalniz one getirilir).
+// ─────────────────────────────────────────────────────────────────────────
+const REPEAT_PHRASE_ACCELERATOR = 'CommandOrControl+Shift+F1';
+let repeatPhraseShortcut = false;
+let pendingOverlayCommand = null;
+
+function sendOverlayCommand(command) {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.showInactive();
+        overlayWindow.moveTop();
+        if (overlayWindow.webContents.isLoading()) {
+            pendingOverlayCommand = command;
+        } else {
+            overlayWindow.webContents.send('overlay-command', command);
+        }
+        return;
+    }
+    pendingOverlayCommand = command;
+    createOverlayWindow();
+    // Sunucu hazir degilse pencere acilmadi; bayat komut sonra calismasin.
+    if (!overlayWindow) pendingOverlayCommand = null;
+}
+
+function showRepeatPhrase() {
+    sendOverlayCommand({ type: 'repeat-phrase' });
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -862,6 +903,12 @@ function createTray() {
             }
         },
         {
+            label: repeatPhraseShortcut
+                ? `Anlamadım / tekrar eder misin (${REPEAT_PHRASE_ACCELERATOR})`
+                : 'Anlamadım / tekrar eder misin (kısayol alınamadı)',
+            click: () => showRepeatPhrase()
+        },
+        {
             label: `Yakalama PTT — seçili ses kaynağı (${GLOBAL_PTT_ACCELERATOR})`,
             type: 'checkbox',
             checked: false,
@@ -909,6 +956,12 @@ if (!singleInstanceLockHeld) {
         }
     });
     app.on('ready', () => {
+        // Tepsi etiketi kisayolun alinip alinmadigini gosterir; tepsi
+        // createWindow icinde kuruldugu icin kayit ondan once yapilir.
+        repeatPhraseShortcut = globalShortcut.register(REPEAT_PHRASE_ACCELERATOR, showRepeatPhrase);
+        if (!repeatPhraseShortcut) {
+            console.warn(`${REPEAT_PHRASE_ACCELERATOR} kisayolu alinamadi; tepsi menusunden kullanilabilir.`);
+        }
         createWindow();
         globalShortcut.register('CommandOrControl+Shift+O', toggleOverlayWindow);
     });

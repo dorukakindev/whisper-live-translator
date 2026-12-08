@@ -1684,6 +1684,7 @@
                 <button type="button" class="cockpit-status-value cockpit-latency-trigger"
                     id="cockpitLatencyState" data-on-click="toggleLatencyDetails()" aria-expanded="false"
                     aria-controls="cockpitLatencyDetails">Ölçülüyor</button>
+                <span class="latency-badge" id="latencyBadge" hidden></span>
                 <div class="latency-details" id="cockpitLatencyDetails" hidden>
                     Henüz gecikme ölçümü yok.
                 </div>
@@ -2066,6 +2067,17 @@
                             AI cevap önerileri üretirken bu konuşma üslubunu ve tonunu kullanır.
                         </div>
                     </div>
+
+                    <label for="stressMarksToggle"
+                        style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; cursor:pointer;">
+                        <input type="checkbox" id="stressMarksToggle"
+                            data-on-change="saveStressMarks(this.checked)">
+                        Vurguyu büyük harfle göster
+                    </label>
+                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                        Açıkken okunuşta vurgulu hece BÜYÜK harfle yazılır (ör. araBA). Yalnız yeni cevap önerilerinde geçerlidir.
+                    </div>
+                    <script nonce="{{ csp_nonce }}">try { document.getElementById('stressMarksToggle').checked = whisperStorage.getItem('stressMarks') === 'true'; } catch (e) {}</script>
                     </div>
                 </div>
 
@@ -2484,6 +2496,15 @@
                     </div>
                     <span class="reply-cockpit-progress" id="replyCockpitProgress" aria-live="polite"></span>
                 </header>
+                <!-- "Söylemek istediğim şu": Türkçe cümle -> çeviri + büyük okunuş (sonuç aşağıdaki kartta) -->
+                <form class="say-this-form" novalidate data-on-submit="sayThis()" data-prevent>
+                    <label for="sayThisText">Söylemek istediğim şu</label>
+                    <div class="say-this-row">
+                        <input type="text" id="sayThisText" maxlength="2000" autocomplete="off" placeholder="Türkçe yaz, Enter'a bas" aria-describedby="sayThisStatus">
+                        <button type="submit" id="sayThisBtn">Okunuşu göster</button>
+                    </div>
+                    <p id="sayThisStatus" class="say-this-status" role="status"></p>
+                </form>
                 <div class="conversation-tools">
                     <div class="answer-length"><label for="responseLength">Öneri uzunluğu</label><select id="responseLength" data-on-change="saveResponseLength(this.value)"><option value="short">Kısa</option><option value="normal" selected>Normal</option><option value="detailed">Detaylı</option></select></div>
                     <details id="replyComposerPanel" class="composer-panel"><summary>Kendi cevabını yaz veya söyle <span>Türkçeden çevir</span></summary>
@@ -5390,6 +5411,7 @@
                 clearInterval(timerInterval);
                 timerInterval = null;
             }
+            renderLatencyBadge(null);
         }
 
         function updateTimer() {
@@ -5401,6 +5423,43 @@
 
             document.getElementById('sessionTime').textContent =
                 `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            // Gecikme rozeti: ayri interval acmadan, kayit sayaci calistikca
+            // (yalniz kayit acikken) ~10 sn'de bir seyrek yoklanir.
+            if (++_latencyPollTick % 10 === 0) pollLatencyBadge();
+        }
+
+        // Durum cubugu gecikme rozeti: transkripsiyon (ASR) ve AI icin p50/p95.
+        let _latencyPollTick = 0;
+        let _latencyPollBusy = false;
+        function renderLatencyBadge(latency) {
+            const badge = document.getElementById('latencyBadge');
+            if (!badge) return;
+            if (!isCapturing || !latency) { badge.hidden = true; return; }
+            const fmt = value => {
+                const number = Number(value);
+                if (value == null || value === '' || !Number.isFinite(number)) return '—';
+                return number >= 1000 ? `${(number / 1000).toFixed(1)} sn` : `${Math.round(number)} ms`;
+            };
+            const pair = stage => `${fmt(stage && stage.p50_ms)}/${fmt(stage && stage.p95_ms)}`;
+            // Backend AI gecikmesini 'ai' (ya da 'answer') anahtariyla verebilir; yoksa '—'.
+            const ai = latency.ai || latency.answer || null;
+            badge.textContent = `ASR ${pair(latency.asr)} · AI ${pair(ai)}`;
+            badge.title = 'Gecikme p50/p95: transkripsiyon ve AI cevabı';
+            badge.hidden = false;
+        }
+        async function pollLatencyBadge() {
+            if (_latencyPollBusy || !isCapturing || !_socketConnected) return;
+            _latencyPollBusy = true;
+            try {
+                const response = await fetch('/api/stats', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+                    ? {signal: AbortSignal.timeout(5000)} : {});
+                const stats = response.ok ? await response.json() : null;
+                renderLatencyBadge(stats && stats.latency);
+            } catch (error) {
+                renderLatencyBadge(null);
+            } finally {
+                _latencyPollBusy = false;
+            }
         }
 
         // İstatistikleri güncelle
@@ -5438,6 +5497,7 @@
                     ),
                     queue: Number.isFinite(queueValue) ? queueValue : 0
                 };
+                renderLatencyBadge(latency);
                 updateCockpitStatus();
             } catch (error) {
                 _cockpitStats = null;
@@ -6231,7 +6291,9 @@
                 showAlert('Sesli okuma başlatılamadı. Windows ses ayarlarını kontrol edip tekrar deneyin.', 'error');
             };
             try { speechSynthesis.speak(utter); }
-            catch (error) { utter.onerror({error: 'synthesis-failed'}); }
+            catch (error) { utter.onerror({error: 'synthesis-failed'}); return null; }
+            // Okuma modu vurgulamasi boundary/end olaylarina abone olur.
+            return utter;
         }
 
         // Okuma modu static/reading-mode.js modülünde tutulur.
@@ -6773,7 +6835,9 @@
                         tone: document.getElementById('aiResponseTone')?.value || 'arkadasca',
                         response_length: document.getElementById('responseLength')?.value || 'normal',
                         request_id: requestId,
-                        transcript_id: id
+                        transcript_id: id,
+                        // Vurgulu heceyi BUYUK harfle isaretle (yalniz cevap modu)
+                        ...(mode === 'translate' ? {} : {stress_marks: document.getElementById('stressMarksToggle')?.checked === true})
                     })
                 });
 
@@ -7009,7 +7073,8 @@
                                         <span class="shortcut-chip" aria-hidden="true">${idx + 1}</span>
                                         <span class="response-text answer-native-text">${escapeHtml(reply)}</span>
                                     </button>
-                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği sesli dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}')">Dinle</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği sesli dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}', 1)">Dinle 1×</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği yavaş dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}', 0.7)">Yavaş 0,7×</button>
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği kalıplara kaydet" data-on-click="saveFavorite('${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}')">Kaydet</button>
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" title="Gelecek önerilerde tekrarlama" data-on-click="markAsSaid('${escapeJsString(reply)}', '${escapeJsString(meaning)}', this)">Söyledim</button>
                                 </div>

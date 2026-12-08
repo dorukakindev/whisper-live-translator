@@ -23,11 +23,11 @@ const UI_ACTIONS = new Set([
     'downloadSpeakerDiagnostics', 'downloadTranscriptions', 'flushNow', 'focusSetupTarget',
     'getAIResponseById', 'getSummary', 'invalidateTranscriptSearch', 'loadDevices',
     'loadSelectedModel', 'markAsSaid', 'onCaptureModeChange', 'onTranscriptSearchInput',
-    'openReadingMode', 'openTranscriptEditor', 'quickReset', 'recordPronunciationFeedback',
+    'openReadingMode', 'openTranscriptEditor', 'quickReset', 'readingSpeak', 'recordPronunciationFeedback',
     'refreshReadiness', 'refreshReadinessWhenOpen', 'regenerateAnswer', 'renderFavorites',
     'requestAnswer', 'resetSpeakers', 'runAudioTest', 'saveAIConfig', 'saveCpuPreference',
     'saveDeepLKey', 'saveFavorite', 'saveGlossary', 'saveHFToken', 'saveHudAppearance',
-    'saveResponseLength', 'saveResponseTone', 'saveTranscriptCorrection',
+    'saveResponseLength', 'saveResponseTone', 'saveStressMarks', 'saveTranscriptCorrection', 'sayThis',
     'searchHistoryFromInput', 'searchHistoryOnEnter', 'selectCockpitOption', 'selectModel',
     'setFlowPreference', 'setOtherPartyLanguage', 'setUiLanguage', 'speakText', 'startCapture',
     'stopCapture', 'stopSpeech', 'syncAutoTranslateTargetLang', 'toggleAIResponse',
@@ -98,6 +98,8 @@ function closeWindow() { window.close(); }
 function setUiLanguage(value) { window.whisperI18n.setLanguage(value); }
 function saveResponseLength(value) { whisperStorage.setItem('responseLength', value); }
 function saveCpuPreference(checked) { whisperStorage.setItem('whisper_use_cpu', checked ? '1' : '0'); }
+// Vurgu (buyuk harfli hece) tercihi; cevap istegine stress_marks olarak gider.
+function saveStressMarks(checked) { whisperStorage.setItem('stressMarks', checked ? 'true' : 'false'); }
 function searchHistoryFromInput() {
     searchFullTranscriptHistory(document.getElementById('transcriptSearchInput').value);
 }

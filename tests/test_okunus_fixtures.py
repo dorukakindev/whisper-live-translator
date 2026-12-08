@@ -1,0 +1,150 @@
+"""Kredisiz okunuş regresyon testi: elle yazılmış gerçekçi HAM model çıktıları.
+
+Ücretli test_cevap_onerisi.py ile AYNI otomatik denetimleri
+(tests/okunus_denetimleri.py: yabancı yazı sızıntısı, ja dışında tire, ton
+işareti, Türkçe sızıntı) gerçek /api/generate_ai_response rotası üzerinden
+uygular; yalnız sağlayıcı çağrısı (answer_question) sabit ham çıktıyla
+sahtelenir. Normalizasyon/parse gerilemelerini API kredisi harcamadan yakalar.
+Vurgu işareti (stress_marks) açık ve kapalı durumları da kapsanır.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+sys.path.insert(0, _ROOT)
+sys.path.insert(0, _HERE)
+_TMP = tempfile.mkdtemp(prefix='wlt-okunus-')
+os.environ.setdefault('WHISPER_SKIP_DOTENV', '1')
+os.environ['WHISPER_SKIP_API_VERIFY'] = '1'
+os.environ['WHISPER_SPEAKER_PROFILE_FILE'] = os.path.join(_TMP, 'speaker_profiles.json')
+
+import buyedektir as b  # noqa: E402
+import okunus_denetimleri  # noqa: E402
+
+# (hedef dil, mesaj, ham model çıktısı [modelin gerçekte yazdığı biçimde:
+# kod çiti, tire, kesme, büyük harf vurgu, sızan yazı], beklenen okunuşlar
+# (vurgu kapalı), beklenen okunuşlar (vurgu açık))
+FIXTURES = [
+    ('ru', 'Как дела?',
+     '{"options":[{"translation":"Хорошо, спасибо!","turkish":"İyi, teşekkürler!",'
+     '"romanized":"haraŞO, spaSİbo"},{"translation":"А у тебя?","turkish":"Ya sende?",'
+     '"romanized":"a u tiBYA"}],"detected_lang":"ru"}',
+     ['haraşo, spasibo', 'a u tibya'], ['haraŞO, spaSİbo', 'a u tiBYA']),
+    ('es', '¿Cómo estás?',
+     '```json\n{"options":[{"translation":"¡Muy bien! ¿Y tú?","turkish":"Çok iyi! Ya sen?",'
+     '"romanized":"Muy byen / i TU"},{"translation":"Todo bien, gracias.","turkish":'
+     '"Her şey yolunda, teşekkürler.","romanized":"TOdo byen / GRAsyas"}],'
+     '"detected_lang":"es"}\n```',
+     ['muy byen / i tu', 'todo byen / grasyas'], ['muy byen / i tu', 'TOdo byen / GRAsyas']),
+    ('it', 'Come stai?',
+     '{"options":[{"translation":"Sto bene, grazie!","turkish":"İyiyim, sağ ol!",'
+     '"romanized":"sto BEne / GRAtsie"}],"detected_lang":"it"}',
+     ['sto bene / gratsie'], ['sto BEne / GRAtsie']),
+    ('de', 'Wie geht es dir?',
+     'Hier ist die Antwort: {"options":[{"translation":"Sehr gut, danke!",'
+     '"turkish":"Çok iyi, teşekkürler!","romanized":"zeer gut, DANke"}],'
+     '"detected_lang":"de-DE"}',
+     ['zeer gut, danke'], ['zeer gut, DANke']),
+    ('ar', 'كيف حالك؟',
+     '{"options":[{"translation":"الحمد لله، منيح","turkish":"Hamdolsun, iyiyim",'
+     '"romanized":"el-hamdu lillah / MNIH"},{"translation":"شكراً","turkish":"Sağ ol",'
+     '"romanized":"SHUKran"}],"detected_lang":"ar"}',
+     ['el hamdu lillah / mnih', 'şukran'], ['el hamdu lillah / mnih', 'ŞUKran']),
+    ('ja', '元気？',
+     '{"options":[{"translation":"うん、元気だよ！","turkish":"Evet, iyiyim!",'
+     '"romanized":"un / GENki da yo"},{"translation":"好きですか？","turkish":'
+     '"Seviyor musun?","romanized":"suki desu ka"}],"detected_lang":"ja"}',
+     ['un / genki-da-yo', 'suki-des-ka'], ['un / genki-da-yo', 'suki-des-ka']),
+    ('zh', '你好吗？',
+     '{"options":[{"translation":"我很好，你呢？","turkish":"İyiyim, ya sen?",'
+     '"romanized":"vo hın HAO / nı nı"}],"detected_lang":"zh"}',
+     ['vo hın hao / nı nı'], ['vo hın hao / nı nı']),
+    ('ko', '잘 지내요?',
+     '{"options":[{"translation":"네, 잘 지내요","turkish":"Evet, iyiyim",'
+     '"romanized":"ne / jal jinaeyo"}],"detected_lang":"ko"}',
+     ['ne / cal cineyo'], ['ne / cal cineyo']),
+]
+
+
+def _client():
+    c = b.app.test_client()
+    c.environ_base['HTTP_X_WHISPER_TOKEN'] = b.APP_TOKEN
+    return c
+
+
+class TestOkunusFixtures(unittest.TestCase):
+    def _run(self, lang, message, raw, stress_marks):
+        prompts = []
+
+        def fake(text, **_kw):
+            prompts.append(text)
+            return {'response': raw}
+
+        body = {'text': message, 'mode': 'answer', 'target_lang': lang,
+                'tone': 'arkadasca'}
+        if stress_marks is not None:
+            body['stress_marks'] = stress_marks
+        with patch.object(b.transcriber.openai_responder, 'answer_question', fake), \
+                patch.object(b.socketio, 'emit', lambda *a, **k: None):
+            r = _client().post('/api/generate_ai_response', json=body).get_json()
+        return r, prompts
+
+    def test_fixtures_stress_off_and_on(self):
+        for lang, message, raw, expected_off, expected_on in FIXTURES:
+            for stress, expected in ((None, expected_off), (False, expected_off),
+                                     (True, expected_on)):
+                with self.subTest(lang=lang, stress=stress):
+                    r, prompts = self._run(lang, message, raw, stress)
+                    self.assertTrue(r.get('success'), r)
+                    romanized = [o['romanized'] for o in r['options']]
+                    self.assertEqual(romanized, expected)
+                    for opt in r['options']:
+                        problems = okunus_denetimleri.option_problems(
+                            b.transcriber, lang, opt['translation'], opt['romanized'])
+                        self.assertEqual(problems, [], opt)
+                    # Vurgu kurali yalniz acikken ve yalniz vurgu dillerinde prompta girer
+                    has_rule = any('VURGU İŞARETİ' in p for p in prompts)
+                    self.assertEqual(has_rule, bool(stress) and lang in b.STRESS_MARK_LANGS)
+                    # Emoji talimati kalmadi
+                    self.assertFalse(any('emoji olsun' in p for p in prompts))
+
+    def test_stress_off_is_byte_identical_to_legacy(self):
+        # Kapaliyken eski yol: buyuk harf kucuge iner, kural prompta girmez.
+        self.assertEqual(b._build_pronunciation_guide('ru'),
+                         b._build_pronunciation_guide('ru', False))
+        self.assertNotIn('VURGU', b._build_pronunciation_guide('ja', True))
+        self.assertEqual(
+            b._normalize_turkish_pronunciation('haraŞO', 'ru', phonetic=True), 'haraşo')
+        # Cumle basi buyuk harf ve tamami buyuk kelime vurgu sayilmaz
+        self.assertEqual(
+            b._normalize_turkish_pronunciation('Hola / DA', 'es', phonetic=True,
+                                               stress_marks=True), 'hola / da')
+
+    def test_invalid_stress_flag_rejected(self):
+        r = _client().post('/api/generate_ai_response', json={
+            'text': 'hi', 'mode': 'answer', 'target_lang': 'es',
+            'stress_marks': 'true'})
+        self.assertEqual(r.status_code, 400)
+
+    def test_translate_modes_honor_stress(self):
+        raw = json.dumps({'translation': 'Хорошо', 'turkish': 'İyi',
+                          'romanized': 'haraŞO'})
+        for mode in ('translate', 'translate_dual'):
+            for stress, expected in ((False, 'haraşo'), (True, 'haraŞO')):
+                with self.subTest(mode=mode, stress=stress), \
+                        patch.object(b.transcriber.openai_responder, 'answer_question',
+                                     lambda text, **kw: {'response': raw}):
+                    r = _client().post('/api/generate_ai_response', json={
+                        'text': 'iyi', 'mode': mode, 'target_lang': 'ru',
+                        'stress_marks': stress}).get_json()
+                    self.assertTrue(r.get('success'), r)
+                    self.assertEqual(r['romanized'], expected)
+
+
+if __name__ == '__main__':
+    unittest.main()

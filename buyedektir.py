@@ -399,6 +399,41 @@ def _release_ai_slot_when_done(slot, futures):
         # Zaten bitmisse callback hemen calisir; sayac yine tek kez sifira iner.
         future.add_done_callback(_done)
 
+# Kisa, baglamsiz mesajlara ("Hello", "How are you?") verilen cevap onerileri
+# icin kucuk LRU+TTL onbellek: ayni selamlasmaya her seferinde API odenmez.
+# Yalniz basarili ve bos olmayan sonuc yazilir; /api/clear tamamen temizler.
+_ANSWER_CACHE_MAX = 100
+_ANSWER_CACHE_TTL_S = 600.0
+_ANSWER_CACHE_MAX_TEXT = 40
+_answer_cache = OrderedDict()
+_answer_cache_lock = threading.Lock()
+
+
+def _answer_cache_get(key):
+    with _answer_cache_lock:
+        item = _answer_cache.get(key)
+        if item is None:
+            return None
+        stored_at, payload = item
+        if time.monotonic() - stored_at > _ANSWER_CACHE_TTL_S:
+            _answer_cache.pop(key, None)
+            return None
+        _answer_cache.move_to_end(key)
+        return json.loads(payload)  # her isabet bagimsiz kopya alir
+
+
+def _answer_cache_put(key, payload):
+    with _answer_cache_lock:
+        _answer_cache[key] = (time.monotonic(), json.dumps(payload, ensure_ascii=False))
+        _answer_cache.move_to_end(key)
+        while len(_answer_cache) > _ANSWER_CACHE_MAX:
+            _answer_cache.popitem(last=False)
+
+
+def _answer_cache_clear():
+    with _answer_cache_lock:
+        _answer_cache.clear()
+
 # PTT mikrofon transkripsiyonu (process_mic_audio) tek-worker havuzda calisir:
 # her PTT birakisinda yeni thread acmak yerine sira korunur; ust uste mic istekleri
 # Whisper modelini yaristirmaz ve sinirsiz thread dogurmaz.
@@ -1079,15 +1114,33 @@ PRONUNCIATION_GUIDE_OTHER = """  ═══ DİĞER DİLLER ═══
 # diller. Tum (16) rehberi birlestirmek prompt'u gereksiz sisirir.
 _AUTO_GUIDE_LANGS = ('ja', 'zh', 'ar', 'es', 'ru', 'en')
 
-def _build_pronunciation_guide(lang_code):
-    """Hedef dile uygun okunus rehberini dondur; 'auto'/bilinmeyen icin genis rehber."""
+# Vurgu isareti (istege bagli, varsayilan kapali): yalniz vurgusu kelimeden
+# kelimeye degisen ve yanlis vurgunun anlasilmayi bozdugu dillerde.
+STRESS_MARK_LANGS = frozenset({'ru', 'es', 'it', 'pt', 'de', 'ar'})
+
+STRESS_MARK_RULE = """  ═══ VURGU İŞARETİ (ru/es/it/pt/de/ar) ═══
+    * Bu dillerde okunuşta her çok heceli kelimenin VURGULU hecesini BÜYÜK harfle yaz,
+      diğer harfler küçük kalsın: haraŞO, spaSİbo, komo esTAS, graTSİe, obriGAdu, DANke, şukRAN.
+    * Tek heceli kelimelerde büyük harf kullanma (da, net, si, ja). Cümle başını büyük
+      harfle BAŞLATMA; büyük harf YALNIZ vurgu demektir.
+    * Diğer dillerde (ja, zh, ko vb.) büyük harf kullanma."""
+
+def _build_pronunciation_guide(lang_code, stress_marks=False):
+    """Hedef dile uygun okunus rehberini dondur; 'auto'/bilinmeyen icin genis rehber.
+
+    stress_marks: acikken vurgu dillerinde (ve 'auto'da) rehberin yanina vurgu
+    kurali eklenir; kapaliyken cikti birebir eskisidir."""
     lang = str(lang_code or '').strip().lower()
     if lang in PRONUNCIATION_GUIDES:
-        return PRONUNCIATION_GUIDES[lang]
-    if lang in ('', 'auto'):
+        guide = PRONUNCIATION_GUIDES[lang]
+    elif lang in ('', 'auto'):
         parts = [PRONUNCIATION_GUIDES[l] for l in _AUTO_GUIDE_LANGS if l in PRONUNCIATION_GUIDES]
-        return "\n\n".join(parts + [PRONUNCIATION_GUIDE_OTHER])
-    return PRONUNCIATION_GUIDE_OTHER
+        guide = "\n\n".join(parts + [PRONUNCIATION_GUIDE_OTHER])
+    else:
+        guide = PRONUNCIATION_GUIDE_OTHER
+    if stress_marks and (lang in STRESS_MARK_LANGS or lang in ('', 'auto')):
+        guide += "\n\n" + STRESS_MARK_RULE
+    return guide
 
 ANSWER_QUALITY_RULES = """
 CEVAP KALİTE KURALLARI (tüm diller için, ÇOK ÖNEMLİ):
@@ -1512,7 +1565,8 @@ def _parse_answer_options(raw):
             logger.info(f"answer JSON kurtarma: {len(candidates)} secenek kurtarildi")
     return candidates, detected
 
-def _extract_answer_options(raw, target_lang, glossary_entries=None, fallback_lang=''):
+def _extract_answer_options(raw, target_lang, glossary_entries=None, fallback_lang='',
+                            stress_marks=False):
     """Tek AI cevabini isle: parse + okunus normalizasyonu + bos kayit ayiklama.
 
     (entry listesi, detected_lang) doner. '[Yanitlanamadi' gurultu kayitlari da
@@ -1536,7 +1590,8 @@ def _extract_answer_options(raw, target_lang, glossary_entries=None, fallback_la
         if not tk or not (tr or tk.startswith('[Yanitlanamadi')):
             continue
         pronunciation_lang = detected if target_lang == 'auto' and detected else target_lang
-        rom = _normalize_turkish_pronunciation(o.get('romanized', ''), pronunciation_lang, phonetic=True)
+        rom = _normalize_turkish_pronunciation(o.get('romanized', ''), pronunciation_lang, phonetic=True,
+                                               stress_marks=stress_marks)
         rom = _apply_exact_pronunciation_override(
             tr, rom, pronunciation_lang, glossary_entries
         )
@@ -1588,8 +1643,57 @@ def _join_japanese_particles(text):
             joined.append(token)
     return ' '.join(joined)
 
-def _normalize_turkish_pronunciation(text, lang_code, *, phonetic=False):
-    """Modelin okunuş çıktısını Türkçe okunabilir pratik forma yaklaştır."""
+_STRESS_OPEN, _STRESS_CLOSE = '', ''
+_TR_UPPER_MAP = str.maketrans({'i': 'İ', 'ı': 'I'})
+
+
+def _mark_stress_runs(text):
+    """Vurgu icin yazilmis BUYUK harf gruplarini isaretle ve kucult.
+
+    Yalniz karisik harfli kelimede ve yalniz ilk harf buyuk DEGILSE vurgu
+    sayilir: cumle basi buyuk harfi ('Hola') veya tamami buyuk kelime ('DA')
+    vurgu degildir, eskisi gibi kucuk harfe iner."""
+    def word(match):
+        w = match.group(0)
+        letters = [ch for ch in w if ch.isalpha()]
+        uppers = [ch for ch in letters if ch.isupper()]
+        if not uppers or len(uppers) == len(letters):
+            return w
+        if len(uppers) == 1 and letters[0].isupper():
+            return w
+        out, in_upper = [], False
+        for ch in w:
+            if ch.isupper() != in_upper:
+                out.append(_STRESS_OPEN if ch.isupper() else _STRESS_CLOSE)
+                in_upper = ch.isupper()
+            out.append(_turkish_lower(ch) if ch.isupper() else ch)
+        if in_upper:
+            out.append(_STRESS_CLOSE)
+        return ''.join(out)
+    return re.sub(r'[^\W\d_]+', word, str(text))
+
+
+def _apply_stress_runs(text):
+    """Isaretli gruplari Turkce buyuk harfe cevir (i->İ, ı->I), isaretleri sil."""
+    text = re.sub(
+        _STRESS_OPEN + '([^' + _STRESS_OPEN + _STRESS_CLOSE + ']*)' + _STRESS_CLOSE,
+        lambda m: m.group(1).translate(_TR_UPPER_MAP).upper(), text)
+    return text.replace(_STRESS_OPEN, '').replace(_STRESS_CLOSE, '')
+
+
+def _normalize_turkish_pronunciation(text, lang_code, *, phonetic=False, stress_marks=False):
+    """Modelin okunuş çıktısını Türkçe okunabilir pratik forma yaklaştır.
+
+    stress_marks: acikken STRESS_MARK_LANGS dillerinde modelin BUYUK harfle
+    yazdigi vurgulu hece korunur; kapaliyken davranis birebir eskisidir."""
+    if not stress_marks or _normalize_lang_code(lang_code) not in STRESS_MARK_LANGS or not text:
+        return _normalize_pronunciation_core(text, lang_code, phonetic=phonetic)
+    marked = _mark_stress_runs(text)
+    return _apply_stress_runs(_normalize_pronunciation_core(marked, lang_code, phonetic=phonetic))
+
+
+def _normalize_pronunciation_core(text, lang_code, *, phonetic=False):
+    """_normalize_turkish_pronunciation'in vurgusuz cekirdegi."""
     if not text:
         return ''
 
@@ -2421,8 +2525,12 @@ class OpenAIResponder:
     def answer_question(
             self, text, context_list=None, json_mode=False, model_type="response",
             max_tokens=None, reasoning=None, translation_provider=None,
-            translation_snapshot=None, response_snapshot=None):
-        """Secili OpenAI veya Anthropic saglayicisiyla cevap uret."""
+            translation_snapshot=None, response_snapshot=None, on_stream_text=None):
+        """Secili OpenAI veya Anthropic saglayicisiyla cevap uret.
+
+        on_stream_text verilirse (yalniz cevap modu, OpenAI uyumlu uc) yanit
+        token token akitilir ve biriken metinle geri cagrilir. Akis
+        desteklenmez ya da hata verirse sessizce akissiz istege dusulur."""
         snap = response_snapshot or self.snapshot_response_request()
         with self._token_lock:
             token_generation = self._token_generation
@@ -2495,48 +2603,55 @@ class OpenAIResponder:
                 elif model_name.startswith(('o3', 'o4')):
                     payload["reasoning_effort"] = "low" if effort == "minimal" else effort
 
-            response = None
-            transient_retried = False
             deadline = snap.get('deadline')
-            for _ in range(3):
-                timeout = _provider_timeout(deadline)
-                if timeout is None:
-                    logger.warning(f"{provider} istegi sure siniri nedeniyle gonderilmedi")
-                    break
-                try:
-                    response = _http_session.post(
-                        request_url,
-                        headers=self._build_headers(request_key, provider),
-                        json=payload,
-                        timeout=timeout,
-                    )
-                except requests.RequestException as req_err:
-                    if not transient_retried and _can_retry(deadline, 1.0):
-                        transient_retried = True
-                        logger.warning(f"{provider} istegi basarisiz, yeniden deneniyor: {req_err}")
-                        time.sleep(1.0)
+            result = None
+            if on_stream_text is not None and provider != 'anthropic':
+                result = self._stream_chat_completion(
+                    request_url, self._build_headers(request_key, provider),
+                    payload, deadline, on_stream_text)
+
+            if result is None:
+                response = None
+                transient_retried = False
+                for _ in range(3):
+                    timeout = _provider_timeout(deadline)
+                    if timeout is None:
+                        logger.warning(f"{provider} istegi sure siniri nedeniyle gonderilmedi")
+                        break
+                    try:
+                        response = _http_session.post(
+                            request_url,
+                            headers=self._build_headers(request_key, provider),
+                            json=payload,
+                            timeout=timeout,
+                        )
+                    except requests.RequestException as req_err:
+                        if not transient_retried and _can_retry(deadline, 1.0):
+                            transient_retried = True
+                            logger.warning(f"{provider} istegi basarisiz, yeniden deneniyor: {req_err}")
+                            time.sleep(1.0)
+                            continue
+                        raise
+                    if (provider != 'anthropic' and response.status_code == 400
+                            and 'reasoning_effort' in payload
+                            and 'reasoning' in (response.text or '').lower()):
+                        payload.pop('reasoning_effort', None)
+                        logger.warning("Model reasoning_effort desteklemiyor, parametresiz yeniden deneniyor")
                         continue
-                    raise
-                if (provider != 'anthropic' and response.status_code == 400
-                        and 'reasoning_effort' in payload
-                        and 'reasoning' in (response.text or '').lower()):
-                    payload.pop('reasoning_effort', None)
-                    logger.warning("Model reasoning_effort desteklemiyor, parametresiz yeniden deneniyor")
-                    continue
-                if (response.status_code in (429, 500, 502, 503, 504) and not transient_retried
-                        and _can_retry(deadline, 1.5)):
-                    transient_retried = True
-                    logger.warning(f"{provider} gecici hata {response.status_code}, yeniden deneniyor")
-                    time.sleep(1.5)
-                    continue
-                break
+                    if (response.status_code in (429, 500, 502, 503, 504) and not transient_retried
+                            and _can_retry(deadline, 1.5)):
+                        transient_retried = True
+                        logger.warning(f"{provider} gecici hata {response.status_code}, yeniden deneniyor")
+                        time.sleep(1.5)
+                        continue
+                    break
 
-            if response is None or response.status_code != 200:
-                if response is not None:
-                    logger.error(f"{provider} API hatasi: HTTP {response.status_code}")
-                return None
+                if response is None or response.status_code != 200:
+                    if response is not None:
+                        logger.error(f"{provider} API hatasi: HTTP {response.status_code}")
+                    return None
 
-            result = response.json()
+                result = response.json()
             usage = result.get('usage') or {}
             if provider == 'anthropic':
                 prompt_tokens = int(usage.get('input_tokens', 0) or 0)
@@ -2582,6 +2697,54 @@ class OpenAIResponder:
         except Exception as exc:
             logger.error(f"{provider} cevap hatasi: {exc}", exc_info=True)
             return None
+
+    def _stream_chat_completion(self, url, headers, payload, deadline, on_text):
+        """OpenAI uyumlu ucta SSE akisi. Basarida akissiz yanitla ayni bicimde
+        {'choices': [...], 'usage': {...}} doner; akis desteklenmez, hata
+        verir ya da bos kalirsa None (cagiran akissiz yola duser)."""
+        timeout = _provider_timeout(deadline)
+        if timeout is None:
+            return None
+        stream_payload = dict(payload, stream=True, stream_options={'include_usage': True})
+        parts = []
+        usage = {}
+        try:
+            with _http_session.post(url, headers=headers, json=stream_payload,
+                                    timeout=timeout, stream=True) as response:
+                if response.status_code != 200:
+                    logger.info(f"Akis kullanilamadi (HTTP {response.status_code}); akissiz deneniyor")
+                    return None
+                content_type = str(response.headers.get('Content-Type') or '').lower()
+                if 'text/event-stream' not in content_type:
+                    # Uc stream'i yok sayip tek JSON dondurduyse onu kullan.
+                    result = response.json()
+                    return result if isinstance(result, dict) else None
+                for line in response.iter_lines():
+                    if not line or not line.startswith(b'data:'):
+                        continue
+                    data = line[5:].strip()
+                    if data == b'[DONE]':
+                        break
+                    chunk = json.loads(data.decode('utf-8'))
+                    if not isinstance(chunk, dict):
+                        continue
+                    if chunk.get('usage'):
+                        usage = chunk['usage']
+                    for choice in chunk.get('choices') or []:
+                        delta = (choice or {}).get('delta') or {}
+                        piece = delta.get('content')
+                        if isinstance(piece, str) and piece:
+                            parts.append(piece)
+                            try:
+                                on_text(''.join(parts))
+                            except Exception as cb_err:
+                                logger.warning(f"Akis geri cagrisi hatasi: {cb_err}")
+        except Exception as exc:
+            logger.warning(f"Akis yarida kaldi ({type(exc).__name__}); akissiz deneniyor")
+            return None
+        if not parts:
+            return None
+        return {'choices': [{'message': {'content': ''.join(parts)}}], 'usage': usage}
 
     def _build_headers(self, api_key=None, provider='openai_official'):
         key = api_key if api_key is not None else self.api_key
@@ -3541,6 +3704,8 @@ class WhisperWebTranscriber:
             'asr': deque(maxlen=120),
             'partial': deque(maxlen=120),
             'translation': deque(maxlen=120),
+            # Cevap onerisi (answer) toplam suresi; onbellek isabetleri haric.
+            'ai': deque(maxlen=120),
         }
 
         # Terim sozlugu localStorage'dan her backend baslangicinda geri gonderilir.
@@ -6729,17 +6894,7 @@ def _ptt_mic_command(data):
             # 'dinleniyor' gosteriminde birakiyordu (false-success); acik hata don.
             return jsonify({'success': False, 'discarded': True,
                             'error': 'Bu kayıt kimliği iptal edildi.'}), 409
-        if target_lang == 'auto':
-            recent = transcriber.get_transcriptions_snapshot()
-            target_lang = next((str(item.get('model_language', '')).lower()
-                                for item in reversed(recent)
-                                if item.get('source') not in ('mic', 'ptt')
-                                and str(item.get('model_language', '')).lower()
-                                in transcriber._LANG_INITIAL_PROMPTS), '')
-            if not target_lang:
-                target_lang = transcriber.whisper_language or ''
-            if target_lang == 'tr':
-                target_lang = ''  # Turkce mikrofon icin auto hedef Turkce olamaz.
+        target_lang = _resolve_spoken_target_lang(target_lang)
         if target_lang not in transcriber._LANG_INITIAL_PROMPTS:
             return jsonify({'success': False, 'error': 'PTT için somut bir hedef dil seçin.'}), 400
         if mic_recorder._job_slot_reserved:
@@ -6835,6 +6990,23 @@ def _ptt_mic_command(data):
                 _mic_job_slots.release()
 
 
+def _resolve_spoken_target_lang(target_lang):
+    """'auto' hedefi son karsi taraf diline, yoksa Whisper giris diline coz.
+    Turkce sozun hedefi Turkce olamaz; cozulemezse '' doner."""
+    if target_lang == 'auto':
+        recent = transcriber.get_transcriptions_snapshot()
+        target_lang = next((str(item.get('model_language', '')).lower()
+                            for item in reversed(recent)
+                            if item.get('source') not in ('mic', 'ptt')
+                            and str(item.get('model_language', '')).lower()
+                            in transcriber._LANG_INITIAL_PROMPTS), '')
+        if not target_lang:
+            target_lang = transcriber.whisper_language or ''
+        if target_lang == 'tr':
+            target_lang = ''  # Turkce mikrofon icin auto hedef Turkce olamaz.
+    return target_lang
+
+
 def _schedule_mic_slot_guard(recording_id):
     """Kapanis istegi hic ulasmazsa bitmis kaydin ayirdigi slotu geri al."""
     def check():
@@ -6852,6 +7024,127 @@ def _schedule_mic_slot_guard(recording_id):
     timer.daemon = True
     mic_recorder._slot_reservation_timer = timer
     timer.start()
+
+
+def _translate_turkish_for_speech(full_text, target_lang, translation_request=None):
+    """Turkce metni hedef dile cevir ve Turkce okunusunu uret.
+
+    Alt-PTT mikrofon yolu ile klavye "Soylemek istedigim su" yolu ortak
+    kullanir. translation/romanized ve durum alanlarini dondurur."""
+    # Translate and Romanize
+    translation = ""
+    romanized = ""
+
+    # Language maps
+    lang_names = {
+        'ja': 'Japonca', 'en': 'İngilizce', 'de': 'Almanca', 'tr': 'Türkçe',
+        'zh': 'Çince', 'ar': 'Arapça', 'fr': 'Fransızca', 'es': 'İspanyolca',
+        'ko': 'Korece', 'it': 'İtalyanca', 'pt': 'Portekizce', 'da': 'Danca',
+        'sv': 'İsveççe', 'ru': 'Rusça', 'el': 'Yunanca', 'ka': 'Gürcüce',
+        'az': 'Azerice', 'fi': 'Fince', 'sk': 'Slovakça',
+    }
+    target_lang_name = lang_names.get(target_lang, target_lang)
+
+    translation_request = translation_request or transcriber.translator.snapshot_request(
+        source_lang='TR', target_lang=str(target_lang).upper()
+    )
+    translation_request.setdefault(
+        'glossary_note',
+        transcriber.get_glossary_prompt(target_lang, include_pronunciation=True)
+    )
+    openai_request = translation_request.get('openai') or {}
+    if target_lang == 'tr':
+        translation = full_text
+    elif (translation_request.get('provider') in {
+            'anthropic', 'openai', 'openai_reseller', 'openai_official'}
+            and openai_request.get('api_key')):
+        # Sabit kurallar basta, degisken METIN sonda: ayni hedef dilde OpenAI
+        # otomatik prompt onbellegi sabit on-eki cache'ler (daha hizli yanit).
+        prompt = (
+            f"Kullanicinin Türkçe olarak söylediği ve EN ALTTA 'METİN' olarak verilen sözü "
+            f"{target_lang_name} diline çevir ve Türkçe harflerle okunuşunu oluştur.\n"
+            f"Bu çeviri CANLI bir konuşmada karşıdaki kişiye SÖYLENECEK; yazılı metin değil.\n\n"
+            f"{NATURAL_TRANSLATION_RULES}\n\n"
+            f"Okunuş ('romanized') Kuralları:\n"
+            f"  - Eger hedef dil zaten Turkce ('tr') ise, 'romanized' alanini bos string (\"\") yap.\n"
+            f"  - AMAC: Bir Türk bu okunuşu gördüğü gibi okuyunca, karşısındaki kişi doğal ve anlaşılır duymalı. Robot gibi hece hece değil, KONUŞMA DILI gibi akıcı yaz.\n"
+            f"  - OKUMA KOLAYLIĞI İÇİN BÖLME: anlamlı kelime grupları arasına ' / ' (eğik çizgi) koy ki kullanıcı neyi tek solukta okuyacağını ve nerede duraklayacağını net görsün (örn: 'ola / komo estas', 'kore-va / ni-cuu go sai-des'). 1-2 kelimelik çok kısa okunuşlarda gerekmez; 3+ kelimede en az bir bölme koy. Kelimenin ortasına değil GRUPLAR ARASINA koy; üst üste birden fazla ' / ' koyma.\n"
+            f"  - ASLA tire (-) kullanma (Japonca hariç)! Japonca okunuşlarda kelimeleri, edatları ve yardımcı fiilleri tire ile ayırarak yaz (örn: kore-va, iru-no-ka, suki-des-ka). Diğer dillerde tire kullanma.\n\n"
+            f"{SIMPLE_JAPANESE_STYLE_RULES if target_lang == 'ja' else ''}\n\n"
+            f"{SIMPLE_SPANISH_STYLE_RULES if target_lang == 'es' else ''}\n\n"
+            f"{SIMPLE_FRENCH_STYLE_RULES if target_lang == 'fr' else ''}\n\n"
+            f"{SIMPLE_ARABIC_STYLE_RULES if target_lang == 'ar' else ''}\n\n"
+            f"{SIMPLE_CHINESE_STYLE_RULES if target_lang == 'zh' else ''}\n\n"
+            f"{TURKISH_PRONUNCIATION_RULES}\n\n"
+            f"{_build_pronunciation_guide(target_lang)}\n\n"
+            f"CIKTI SADECE TEK SATIR GECERLI JSON OLSUN, başka açıklama yazma. Format:\n"
+            f"{{\"translation\":\"{target_lang_name} dilindeki çeviri\",\"romanized\":\"Türkçe harflerle okunuş\"}}\n\n"
+            f"{translation_request.get('glossary_note', '')}\n\n"
+            f"METİN: {full_text}"
+        )
+
+        logger.info("Translating and romanizing mic text with OpenAI...")
+        ai_result = transcriber.openai_responder.answer_question(
+            prompt, json_mode=True, model_type="translation", reasoning="minimal",
+            translation_snapshot=openai_request,
+        )
+        if ai_result:
+            raw = ai_result.get('response', '').strip()
+            try:
+                parsed = json.loads(_clean_json_object(raw))
+                translation = parsed.get('translation', '').strip()
+                romanized = _normalize_turkish_pronunciation(parsed.get('romanized', '').strip(), target_lang, phonetic=True)
+                romanized = _apply_exact_pronunciation_override(
+                    translation, romanized, target_lang,
+                    transcriber.get_glossary_snapshot()
+                )
+            except Exception as e:
+                logger.warning(
+                    f"Mic translation JSON parse hatasi: {e} "
+                    f"(ham uzunluk={len(raw)})"
+                )
+                translation = transcriber.translator.translate(
+                    full_text, force=True, request_snapshot=translation_request
+                )
+        else:
+            translation = transcriber.translator.translate(
+                full_text, force=True, request_snapshot=translation_request
+            )
+    else:
+        translation = transcriber.translator.translate(
+            full_text, force=True, request_snapshot=translation_request
+        )
+
+    # Hata isareti ceviri icerigi olarak SAKLANMAZ: ASR basarisi, ceviri ve
+    # okunus durumu ayri alanlarla tasinir (istemci yanlis 'cevrildi'
+    # mesaji gostermesin, ozgun metin yeniden denemeye acik kalsin).
+    translation = str(translation or '').strip()
+    translation_status = 'done' if translation else 'failed'
+    if not translation and _same_translation_language(translation_request):
+        # Turkce hedef: soylenecek metin zaten ozgun metin.
+        translation, translation_status = full_text, 'not_needed'
+
+    # Fallback yollarinda (OpenAI JSON parse hatasi / devre disi / basarisiz)
+    # 'translation' DeepL/OpenAI ceviriden geliyor ama 'romanized' hep bos
+    # kaliyordu — kullanici PTT'nin butun amaci olan Turkce okunusu
+    # goremiyordu. _normalize_turkish_pronunciation Latin alfabeli hedeflerde
+    # fonetik sadelestirme, ru/el/ka'da GERCEK Kiril/Yunan/Gurcu harf haritasi
+    # icerir; ja/zh/ko/ar'da ise boyle bir harf haritasi YOK (kanji/kana,
+    # hanzi, Hangul, Arap harfleri oldugu gibi kalir) — o dillerde bos birak.
+    if not romanized and translation and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
+        romanized = _normalize_turkish_pronunciation(translation, target_lang)
+    if target_lang == 'tr':
+        romanization_status = 'not_needed'
+    elif not translation:
+        romanization_status = 'failed'
+    else:
+        romanization_status = 'done' if str(romanized or '').strip() else 'missing'
+    return {
+        'translation': translation, 'romanized': romanized,
+        'translation_status': translation_status,
+        'romanization_status': romanization_status,
+    }
+
 
 def process_mic_audio(
         audio_data, target_lang, result_generation=None,
@@ -6915,114 +7208,12 @@ def process_mic_audio(
             emit_stale_result()
             return
 
-        # Translate and Romanize
-        translation = ""
-        romanized = ""
-
-        # Language maps
-        lang_names = {
-            'ja': 'Japonca', 'en': 'İngilizce', 'de': 'Almanca', 'tr': 'Türkçe',
-            'zh': 'Çince', 'ar': 'Arapça', 'fr': 'Fransızca', 'es': 'İspanyolca',
-            'ko': 'Korece', 'it': 'İtalyanca', 'pt': 'Portekizce', 'da': 'Danca',
-            'sv': 'İsveççe', 'ru': 'Rusça', 'el': 'Yunanca', 'ka': 'Gürcüce',
-            'az': 'Azerice', 'fi': 'Fince', 'sk': 'Slovakça',
-        }
-        target_lang_name = lang_names.get(target_lang, target_lang)
-
-        translation_request = translation_request or transcriber.translator.snapshot_request(
-            source_lang='TR', target_lang=str(target_lang).upper()
-        )
-        translation_request.setdefault(
-            'glossary_note',
-            transcriber.get_glossary_prompt(target_lang, include_pronunciation=True)
-        )
-        openai_request = translation_request.get('openai') or {}
-        if target_lang == 'tr':
-            translation = full_text
-        elif (translation_request.get('provider') in {
-                'anthropic', 'openai', 'openai_reseller', 'openai_official'}
-                and openai_request.get('api_key')):
-            # Sabit kurallar basta, degisken METIN sonda: ayni hedef dilde OpenAI
-            # otomatik prompt onbellegi sabit on-eki cache'ler (daha hizli yanit).
-            prompt = (
-                f"Kullanicinin Türkçe olarak söylediği ve EN ALTTA 'METİN' olarak verilen sözü "
-                f"{target_lang_name} diline çevir ve Türkçe harflerle okunuşunu oluştur.\n"
-                f"Bu çeviri CANLI bir konuşmada karşıdaki kişiye SÖYLENECEK; yazılı metin değil.\n\n"
-                f"{NATURAL_TRANSLATION_RULES}\n\n"
-                f"Okunuş ('romanized') Kuralları:\n"
-                f"  - Eger hedef dil zaten Turkce ('tr') ise, 'romanized' alanini bos string (\"\") yap.\n"
-                f"  - AMAC: Bir Türk bu okunuşu gördüğü gibi okuyunca, karşısındaki kişi doğal ve anlaşılır duymalı. Robot gibi hece hece değil, KONUŞMA DILI gibi akıcı yaz.\n"
-                f"  - OKUMA KOLAYLIĞI İÇİN BÖLME: anlamlı kelime grupları arasına ' / ' (eğik çizgi) koy ki kullanıcı neyi tek solukta okuyacağını ve nerede duraklayacağını net görsün (örn: 'ola / komo estas', 'kore-va / ni-cuu go sai-des'). 1-2 kelimelik çok kısa okunuşlarda gerekmez; 3+ kelimede en az bir bölme koy. Kelimenin ortasına değil GRUPLAR ARASINA koy; üst üste birden fazla ' / ' koyma.\n"
-                f"  - ASLA tire (-) kullanma (Japonca hariç)! Japonca okunuşlarda kelimeleri, edatları ve yardımcı fiilleri tire ile ayırarak yaz (örn: kore-va, iru-no-ka, suki-des-ka). Diğer dillerde tire kullanma.\n\n"
-                f"{SIMPLE_JAPANESE_STYLE_RULES if target_lang == 'ja' else ''}\n\n"
-                f"{SIMPLE_SPANISH_STYLE_RULES if target_lang == 'es' else ''}\n\n"
-                f"{SIMPLE_FRENCH_STYLE_RULES if target_lang == 'fr' else ''}\n\n"
-                f"{SIMPLE_ARABIC_STYLE_RULES if target_lang == 'ar' else ''}\n\n"
-                f"{SIMPLE_CHINESE_STYLE_RULES if target_lang == 'zh' else ''}\n\n"
-                f"{TURKISH_PRONUNCIATION_RULES}\n\n"
-                f"{_build_pronunciation_guide(target_lang)}\n\n"
-                f"CIKTI SADECE TEK SATIR GECERLI JSON OLSUN, başka açıklama yazma. Format:\n"
-                f"{{\"translation\":\"{target_lang_name} dilindeki çeviri\",\"romanized\":\"Türkçe harflerle okunuş\"}}\n\n"
-                f"{translation_request.get('glossary_note', '')}\n\n"
-                f"METİN: {full_text}"
-            )
-
-            logger.info("Translating and romanizing mic text with OpenAI...")
-            ai_result = transcriber.openai_responder.answer_question(
-                prompt, json_mode=True, model_type="translation", reasoning="minimal",
-                translation_snapshot=openai_request,
-            )
-            if ai_result:
-                raw = ai_result.get('response', '').strip()
-                try:
-                    parsed = json.loads(_clean_json_object(raw))
-                    translation = parsed.get('translation', '').strip()
-                    romanized = _normalize_turkish_pronunciation(parsed.get('romanized', '').strip(), target_lang, phonetic=True)
-                    romanized = _apply_exact_pronunciation_override(
-                        translation, romanized, target_lang,
-                        transcriber.get_glossary_snapshot()
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"Mic translation JSON parse hatasi: {e} "
-                        f"(ham uzunluk={len(raw)})"
-                    )
-                    translation = transcriber.translator.translate(
-                        full_text, force=True, request_snapshot=translation_request
-                    )
-            else:
-                translation = transcriber.translator.translate(
-                    full_text, force=True, request_snapshot=translation_request
-                )
-        else:
-            translation = transcriber.translator.translate(
-                full_text, force=True, request_snapshot=translation_request
-            )
-
-        # Hata isareti ceviri icerigi olarak SAKLANMAZ: ASR basarisi, ceviri ve
-        # okunus durumu ayri alanlarla tasinir (istemci yanlis 'cevrildi'
-        # mesaji gostermesin, ozgun metin yeniden denemeye acik kalsin).
-        translation = str(translation or '').strip()
-        translation_status = 'done' if translation else 'failed'
-        if not translation and _same_translation_language(translation_request):
-            # Turkce hedef: soylenecek metin zaten ozgun metin.
-            translation, translation_status = full_text, 'not_needed'
-
-        # Fallback yollarinda (OpenAI JSON parse hatasi / devre disi / basarisiz)
-        # 'translation' DeepL/OpenAI ceviriden geliyor ama 'romanized' hep bos
-        # kaliyordu — kullanici PTT'nin butun amaci olan Turkce okunusu
-        # goremiyordu. _normalize_turkish_pronunciation Latin alfabeli hedeflerde
-        # fonetik sadelestirme, ru/el/ka'da GERCEK Kiril/Yunan/Gurcu harf haritasi
-        # icerir; ja/zh/ko/ar'da ise boyle bir harf haritasi YOK (kanji/kana,
-        # hanzi, Hangul, Arap harfleri oldugu gibi kalir) — o dillerde bos birak.
-        if not romanized and translation and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
-            romanized = _normalize_turkish_pronunciation(translation, target_lang)
-        if target_lang == 'tr':
-            romanization_status = 'not_needed'
-        elif not translation:
-            romanization_status = 'failed'
-        else:
-            romanization_status = 'done' if str(romanized or '').strip() else 'missing'
+        # Ceviri + okunus ortak yardimcida (klavye yolu /api/say_this ile ayni).
+        speech = _translate_turkish_for_speech(full_text, target_lang, translation_request)
+        translation = speech['translation']
+        romanized = speech['romanized']
+        translation_status = speech['translation_status']
+        romanization_status = speech['romanization_status']
 
         # Stop/Reset, mikrofon çözümlemesi sürerken geldiyse bayat sonucu yeni
         # konuşmaya veya arayüze ekleme.
@@ -7444,6 +7635,7 @@ def clear_transcriptions():
         transcriber._conversation_generation += 1
         transcriber._said_confirmations.clear()
         transcriber.said_turns.clear()
+        _answer_cache_clear()
         # cleared_through: su ana kadar atanmis en yuksek id. Bu esik sayesinde
         # clear oncesi baslamis bir mic/PTT veya kuyrukta bekleyen kaydin sonucu
         # gec ulasip listeyi yeniden dolduramaz (id esigi frontend tutar).
@@ -7524,6 +7716,54 @@ def mark_said():
                         'warning': 'Bu oturumda kaydedildi, ancak diske yazılamadı; '
                                    'yeniden başlatınca kaybolur.'})
     return jsonify({'success': True, 'persisted': True})
+
+@app.route('/api/say_this', methods=['POST'])
+def say_this():
+    """'Soylemek istedigim su': yazilan Turkce cumleyi hedef dile cevirip
+    okunusunu dondur (Alt-PTT mikrofon diktesinin klavye karsiligi)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Geçersiz istek'}), 400
+    text = data.get('text')
+    text = text.strip() if isinstance(text, str) else ''
+    if not 1 <= len(text) <= 500:
+        return jsonify({'success': False, 'error': 'Metin 1-500 karakter olmalı'}), 400
+    raw_lang = data.get('target_lang')
+    if raw_lang is not None and not isinstance(raw_lang, str):
+        return jsonify({'success': False, 'error': 'target_lang metin olmalı'}), 400
+    target_lang = _resolve_spoken_target_lang((raw_lang or 'auto').strip().lower() or 'auto')
+    if target_lang not in transcriber._LANG_INITIAL_PROMPTS:
+        return jsonify({'success': False, 'error': 'Somut bir hedef dil seçin.'}), 400
+
+    translation_request = transcriber.translator.snapshot_request(
+        source_lang='TR', target_lang=target_lang.upper())
+    if target_lang != 'tr':
+        if translation_request.get('provider') in {
+                'anthropic', 'openai', 'openai_reseller', 'openai_official'}:
+            has_key = bool((translation_request.get('openai') or {}).get('api_key'))
+        else:
+            has_key = bool(translation_request.get('deepl_api_key'))
+        if not has_key:
+            return jsonify({'success': False,
+                            'error': 'Çeviri servisi yapılandırılmamış (API anahtarı yok).'}), 503
+    translation_request['glossary_note'] = transcriber.get_glossary_prompt(
+        target_lang, include_pronunciation=True)
+    try:
+        speech = _translate_turkish_for_speech(text, target_lang, translation_request)
+    except Exception as exc:
+        _record_health_error('say_this_failed')
+        logger.error(f"say_this cevirisi basarisiz ({type(exc).__name__})")
+        return jsonify({'success': False, 'error': 'Çeviri sırasında hata oluştu.'}), 502
+    translation = speech['translation']
+    if speech['translation_status'] == 'failed' or not translation:
+        return jsonify({'success': False, 'error': 'Çeviri alınamadı; tekrar deneyin.'}), 502
+    # Sonuc mikrofon yolu gibi yalniz bir TASLAKTIR: konusma hafizasina ancak
+    # kullanici 'Söyledim' (/api/mark_said) dediginde girer.
+    return jsonify({
+        'success': True, 'translation': translation,
+        'romanized': speech['romanized'] or '',
+        'target_lang': target_lang, 'turkish': text,
+    })
 
 @app.route('/api/ai_response_toggle', methods=['POST'])
 def ai_response_toggle():
@@ -7637,6 +7877,7 @@ def ai_response_config():
 @app.route('/api/generate_ai_response', methods=['POST'])
 def generate_ai_response():
     """AI Cevap Önerisi - Otomatik Düzelt, Çeviri vb."""
+    request_started = time.perf_counter()
     data = request.json or {}
     text = data.get('text')
     mode = data.get('mode', 'answer')  # answer, translate, translate_dual
@@ -7645,6 +7886,11 @@ def generate_ai_response():
     response_length = data.get('response_length', 'normal')
     if response_length not in ('short', 'normal', 'detailed'):
         return jsonify({'success': False, 'error': 'Geçersiz cevap uzunluğu'}), 400
+    # Istege bagli vurgu isareti (varsayilan kapali): ru/es/it/pt/de/ar okunusunda
+    # vurgulu hece BUYUK harfle gosterilir. Katı bool; metin 'false' 400 doner.
+    stress_marks, stress_error = _bool_field(data, 'stress_marks', False)
+    if stress_error:
+        return stress_error
 
     allowed_target_langs = set(transcriber._LANG_INITIAL_PROMPTS) | {'auto', 'tr'}
     if not isinstance(mode, str) or mode not in {'answer', 'translate', 'translate_dual'}:
@@ -7820,7 +8066,7 @@ def generate_ai_response():
                 "  - Eger hedef dil zaten Turkce ('tr') ise, 'romanized' alanini bos string (\"\") yap.\n"
                 "  - OKUMA KOLAYLIGI ICIN BOLME: anlamli kelime gruplari arasina ' / ' (egik cizgi) koy ki kullanici neyi tek solukta okuyacagini ve nerede duraklayacagini net gorsun (orn: 'ola / komo estas', 'kore-va / ni-cuu go sai-des'). 1-2 kelimelik cok kisa cevaplarda gerekmez; 3+ kelimede en az bir bolme koy. Kelimenin ortasina degil GRUPLAR ARASINA koy; ust uste birden fazla ' / ' koyma.\n"
                 "  - ASLA tire (-) kullanma (Japonca haric)! Japonca okunuslarda kelimeleri, edatlari ve yardimci fiilleri tire ile ayirarak yaz (orn: kore-va, iru-no-ka, suki-des-ka). Diger dillerde tire kullanma.\n\n"
-                f"{_build_pronunciation_guide(style_lang)}"
+                f"{_build_pronunciation_guide(style_lang, stress_marks)}"
             )
 
             answers_in_turkish = style_lang == 'tr'
@@ -7912,7 +8158,7 @@ def generate_ai_response():
             # Ek kazanc: tek cagri basarisiz olursa digerinin secenekleri yine gosterilir.
             style_splits = (
                 ("TARZLAR: TAM 2 secenek uret, su tarzlarda: 1) kisa olumlu, "
-                 "2) soru soran. En fazla bir secenekte emoji olsun.\n\n", 1000),
+                 "2) soru soran. Emoji kullanma.\n\n", 1000),
                 ("TARZLAR: TAM 2 secenek uret, su tarzlarda: 1) ilgili/merakli, "
                  "2) dogal kisa tepki. Emoji kullanma.\n\n", 1000),
             )
@@ -7938,6 +8184,69 @@ def generate_ai_response():
                 transcriber.openai_responder.snapshot_response_request(),
                 deadline=time.monotonic() + _AI_ANSWER_DEADLINE_S)
             timed_out = False
+
+            def _emit_partial_options(raw_text):
+                """Tamamlanan secenekleri 'ai_options_partial' ile hemen ilet."""
+                try:
+                    partial_entries, partial_detected = _extract_answer_options(
+                        raw_text, target_lang, glossary_entries,
+                        fallback_lang=style_lang, stress_marks=stress_marks
+                    )
+                    partial_entries = [
+                        e for e in partial_entries
+                        if not e['turkish'].startswith('[Yanitlanamadi')
+                    ][:2]
+                    if partial_entries:
+                        socketio.emit('ai_options_partial', {
+                            'request_id': request_id,
+                            'options': partial_entries,
+                            'detected_lang': partial_detected,
+                        })
+                except Exception as emit_err:
+                    logger.warning("Kismi oneri socket olayi gonderilemedi: %s", emit_err)
+
+            def _make_stream_callback():
+                # Akan JSON'da yeni bir secenek objesi kapandikca erken yayinla.
+                state = {'seen': 0, 'scanned': 0}
+
+                def _on_text(partial_raw):
+                    new_part = partial_raw[state['scanned']:]
+                    state['scanned'] = len(partial_raw)
+                    if '}' not in new_part:
+                        return
+                    candidates, partial_detected = _salvage_answer_options(partial_raw)
+                    if len(candidates) <= state['seen']:
+                        return
+                    state['seen'] = len(candidates)
+                    _emit_partial_options(json.dumps(
+                        {'options': candidates, 'detected_lang': partial_detected},
+                        ensure_ascii=False))
+                return _on_text
+
+            # Kisa ve baglamsiz mesajlarda ayni ayarlarla uretilmis onceki
+            # basarili sonuc tekrar kullanilir; saglayici cagrilmaz.
+            cache_key = None
+            normalized_text = re.sub(
+                r'\s+', ' ', unicodedata.normalize('NFC', text).strip().casefold())
+            if (len(normalized_text) <= _ANSWER_CACHE_MAX_TEXT
+                    and len(recent_turns) <= 1):
+                cache_key = json.dumps([
+                    normalized_text, target_lang, style_lang, tone, response_length,
+                    response_snapshot.get('provider'), response_snapshot.get('model'),
+                    bool(stress_marks),
+                    context_block, glossary_note,
+                ], ensure_ascii=False)
+                cached = _answer_cache_get(cache_key)
+                if cached:
+                    if request_id:
+                        socketio.emit('ai_options_partial', {
+                            'request_id': request_id,
+                            'options': cached['options'],
+                            'detected_lang': cached.get('detected_lang', ''),
+                        })
+                    cached['cached'] = True
+                    return jsonify(cached)
+
             for call_index, (style_line, token_cap) in enumerate(style_splits):
                 fut = _ai_executor.submit(
                     transcriber.openai_responder.answer_question,
@@ -7945,6 +8254,7 @@ def generate_ai_response():
                     json_mode=True,
                     max_tokens=1800 if response_length == 'detailed' else token_cap,
                     response_snapshot=response_snapshot,
+                    on_stream_text=_make_stream_callback() if request_id else None,
                 )
                 future_order[fut] = call_index
 
@@ -7966,23 +8276,7 @@ def generate_ai_response():
                     raws[call_index] = raw
 
                     if request_id and raw:
-                        try:
-                            partial_entries, partial_detected = _extract_answer_options(
-                                raw, target_lang, glossary_entries,
-                                fallback_lang=style_lang
-                            )
-                            partial_entries = [
-                                e for e in partial_entries
-                                if not e['turkish'].startswith('[Yanitlanamadi')
-                            ][:2]
-                            if partial_entries:
-                                socketio.emit('ai_options_partial', {
-                                    'request_id': request_id,
-                                    'options': partial_entries,
-                                    'detected_lang': partial_detected,
-                                })
-                        except Exception as emit_err:
-                            logger.warning("Kismi oneri socket olayi gonderilemedi: %s", emit_err)
+                        _emit_partial_options(raw)
             except FuturesTimeoutError:
                 timed_out = True
                 # Calisan HTTP cagrisi zorla kesilemez; yalniz bekleyenler iptal
@@ -8020,7 +8314,7 @@ def generate_ai_response():
                     continue
                 entries, call_detected = _extract_answer_options(
                     raw, target_lang, glossary_entries,
-                    fallback_lang=style_lang
+                    fallback_lang=style_lang, stress_marks=stress_marks
                 )
                 if call_detected and not detected:
                     detected = call_detected
@@ -8049,14 +8343,24 @@ def generate_ai_response():
 
             if options:
                 first = options[0]
-                return jsonify({
+                payload = {
                     'success': True,
                     'options': options,
                     'translation': first['translation'],
                     'turkish': first['turkish'],
                     'romanized': first['romanized'],
                     'detected_lang': detected
-                })
+                }
+                # Yalniz iki cagrinin da tam ve gercek secenek urettigi sonuc
+                # onbellege girer (gurultu/eksik/zaman asimi sonucu yazilmaz).
+                if (cache_key and not timed_out and all(raws)
+                        and not first['turkish'].startswith('[Yanitlanamadi')):
+                    _answer_cache_put(cache_key, payload)
+                # Arayuz gecikme rozeti (latency.ai): yalniz saglayiciya giden
+                # basarili istekler; onbellek isabeti yukarida erken doner.
+                transcriber._record_latency(
+                    'ai', (time.perf_counter() - request_started) * 1000.0)
+                return jsonify(payload)
 
             # Ham/model-bozuk ciktiyi Turkce anlam gibi gostermek kullaniciyi
             # yaniltir ve olasi HTML/metaveriyi UI'a tasir. Detay logda kalsin;
@@ -8091,7 +8395,7 @@ def generate_ai_response():
             pronunciation_note = (
                 f"romanized: {effective_translate_name} çevirinin Türkçe harflerle pratik okunuşu. "
                 f"{TURKISH_PRONUNCIATION_RULES}\n"
-                f"{_build_pronunciation_guide(effective_translate_lang)}"
+                f"{_build_pronunciation_guide(effective_translate_lang, stress_marks)}"
                 if _needs_turkish_pronunciation(effective_translate_lang)
                 else 'romanized: hedef dil Türkçe ise boş string.'
             )
@@ -8130,7 +8434,8 @@ def generate_ai_response():
                         raise ValueError("translation/turkish alani bos")
                     romanized = _normalize_turkish_pronunciation(
                         parsed.get('romanized', ''),
-                        effective_translate_lang, phonetic=True
+                        effective_translate_lang, phonetic=True,
+                        stress_marks=stress_marks
                     )
                     romanized = _apply_exact_pronunciation_override(
                         translated, romanized, effective_translate_lang, glossary_entries
@@ -8177,7 +8482,7 @@ def generate_ai_response():
             pronunciation_note = (
                 f"romanized: {effective_translate_name} çevirinin Türkçe harflerle pratik okunuşu. "
                 f"{TURKISH_PRONUNCIATION_RULES}\n"
-                f"{_build_pronunciation_guide(effective_translate_lang)}"
+                f"{_build_pronunciation_guide(effective_translate_lang, stress_marks)}"
                 if _needs_turkish_pronunciation(effective_translate_lang)
                 else 'romanized: hedef dil Türkçe ise boş string.'
             )
@@ -8211,7 +8516,8 @@ def generate_ai_response():
                         raise ValueError("translation alani bos")
                     romanized = _normalize_turkish_pronunciation(
                         parsed.get('romanized', ''),
-                        effective_translate_lang, phonetic=True
+                        effective_translate_lang, phonetic=True,
+                        stress_marks=stress_marks
                     )
                     romanized = _apply_exact_pronunciation_override(
                         translated, romanized, effective_translate_lang, glossary_entries

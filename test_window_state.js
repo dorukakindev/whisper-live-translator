@@ -57,6 +57,8 @@ function harness(saved, displays = [primary], withTray = false) {
         overlayLocked: false, overlayLockShortcut: false, isQuitting: false,
         serverReady: true, PORT: 5000, path, __dirname, restoreWindowBounds,
         GLOBAL_PTT_ACCELERATOR: 'test', globalPttEnabled: false,
+        repeatPhraseShortcut: true, REPEAT_PHRASE_ACCELERATOR: 'test', pendingOverlayCommand: null,
+        showRepeatPhrase() {},
         store: {get: () => saved, set: (key, value) => writes.push([key, JSON.parse(JSON.stringify(value))])},
         screen: {getPrimaryDisplay: () => primary, getAllDisplays: () => displays},
         BrowserWindow: FakeWindow,

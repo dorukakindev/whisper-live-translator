@@ -21,5 +21,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         const listener = (_event, state) => callback(state);
         ipcRenderer.on('overlay-state', listener);
         return () => ipcRenderer.removeListener('overlay-state', listener);
+    },
+    // Ana surecten overlay'e komut (or. 'Anlamadim' kisayolu).
+    onOverlayCommand: callback => {
+        const listener = (_event, command) => callback(command);
+        ipcRenderer.on('overlay-command', listener);
+        return () => ipcRenderer.removeListener('overlay-command', listener);
     }
 });

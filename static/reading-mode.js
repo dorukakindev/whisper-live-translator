@@ -23,6 +23,8 @@ function openReadingMode(okunus, translation, meaning, lang) {
     const savedScale = Number(whisperStorage.getItem('readingFontScale'));
     _readingFontScale = Number.isFinite(savedScale) && savedScale >= 0.7 && savedScale <= 1.6 ? savedScale : 1;
     stopSpeech();
+    clearReadingHighlight();
+    _readingSpeech = {translation: String(translation || ''), lang: String(lang || '')};
     // ' / ' nefes bolmelerini ayri satirlara cevir: okumasi daha rahat
     const lines = String(okunus || '').split(/\s*\/\s*/).filter(Boolean);
     ov.innerHTML = `
@@ -35,13 +37,13 @@ function openReadingMode(okunus, translation, meaning, lang) {
                     <button type="button" class="reading-close-btn" aria-label="Okuma modunu kapat" data-on-click="closeReadingMode()">Kapat</button>
                 </div>
             </div>
-            <div class="reading-okunus" tabindex="0" style="--reading-scale: ${_readingFontScale.toFixed(1)}">${lines.map(l => escapeHtml(l)).join('<br>')}</div>
+            <div class="reading-okunus" tabindex="0" style="--reading-scale: ${_readingFontScale.toFixed(1)}">${lines.map(l => `<span class="reading-group">${escapeHtml(l)}</span>`).join('<br>')}</div>
             ${translation ? `<div class="reading-translation">${escapeHtml(translation)}</div>` : ''}
             ${meaning ? `<div class="reading-meaning">${escapeHtml(meaning)}</div>` : ''}
             ${translation ? `<div class="reading-audio-actions">
-                <button type="button" class="reading-speak-btn" data-on-click="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}')">Dinle</button>
-                <button type="button" class="reading-speak-btn" data-on-click="speakText('${escapeJsString(translation)}', '${escapeJsString(lang || '')}', 0.65)">Yavaş dinle</button>
-                <button type="button" class="reading-speak-btn" data-on-click="stopSpeech()">Sesi durdur</button>
+                <button type="button" class="reading-speak-btn" data-on-click="readingSpeak(1)">Dinle 1×</button>
+                <button type="button" class="reading-speak-btn" data-on-click="readingSpeak(0.7)">Yavaş 0,7×</button>
+                <button type="button" class="reading-speak-btn" data-on-click="readingSpeak(0)">Sesi durdur</button>
             </div>` : ''}
             <div class="reading-hint">1–4 ile seçenek değiştir · Esc ile kapat</div>
         </div>
@@ -60,10 +62,79 @@ function changeReadingFont(delta) {
     if (text) text.style.setProperty('--reading-scale', _readingFontScale.toFixed(1));
 }
 
+// --- Dinlerken okunus gruplarini (' / ' bolmeleri) sirayla vurgula ---
+// Konusulan metin yabanci yazidir, gruplar Turkce okunustur: ikisi arasinda
+// harf eslemesi yok. Ilerleme ORANI (charIndex / metin uzunlugu) grup
+// uzunluklarina gore bir gruba eslenir. boundary olayi gelmeyen seslerde
+// okunus uzunluguna dayali sure tahminiyle ilerlenir.
+let _readingSpeech = {translation: '', lang: ''};
+let _readingHighlightToken = 0;
+let _readingHighlightTimer = null;
+
+function clearReadingHighlight() {
+    _readingHighlightToken++;
+    clearTimeout(_readingHighlightTimer);
+    _readingHighlightTimer = null;
+    document.querySelectorAll('#readingOverlay .reading-group.speaking')
+        .forEach(el => el.classList.remove('speaking'));
+}
+
+// rate 0: sesi durdur (CSP'li eylem cagrisi yalniz sabit arguman tasir).
+function readingSpeak(rate) {
+    const ov = document.getElementById('readingOverlay');
+    clearReadingHighlight();
+    if (!Number(rate) || !ov?.classList.contains('visible')) { stopSpeech(); return; }
+    const text = _readingSpeech.translation;
+    const utter = speakText(text, _readingSpeech.lang, Number(rate));
+    const groups = Array.from(ov.querySelectorAll('.reading-group'));
+    if (!utter || typeof utter.addEventListener !== 'function' || !groups.length) return;
+    const token = _readingHighlightToken;
+    const weights = groups.map(el => Math.max(1, el.textContent.length));
+    const total = weights.reduce((sum, value) => sum + value, 0);
+    const show = index => {
+        if (token !== _readingHighlightToken) return;
+        groups.forEach((el, i) => el.classList.toggle('speaking', i === index));
+    };
+    const groupAt = fraction => {
+        let acc = 0;
+        for (let i = 0; i < weights.length; i++) {
+            acc += weights[i];
+            if (fraction * total < acc) return i;
+        }
+        return weights.length - 1;
+    };
+    let sawBoundary = false;
+    utter.addEventListener('boundary', event => {
+        if (token !== _readingHighlightToken) return;
+        sawBoundary = true;
+        clearTimeout(_readingHighlightTimer);
+        show(groupAt((Number(event.charIndex) || 0) / Math.max(1, text.length)));
+    });
+    utter.addEventListener('start', () => {
+        if (token !== _readingHighlightToken) return;
+        show(0);
+        // Tahmin: Turkce okunusta saniyede ~13 harf (hiz carpanina gore).
+        const msPerChar = 1000 / (13 * Math.max(0.5, Number(utter.rate) || 1));
+        let index = 0;
+        const step = () => {
+            if (sawBoundary || token !== _readingHighlightToken) return;
+            show(index);
+            const wait = weights[index] * msPerChar;
+            index++;
+            if (index < weights.length) _readingHighlightTimer = setTimeout(step, wait);
+        };
+        step();
+    });
+    const finish = () => { if (token === _readingHighlightToken) clearReadingHighlight(); };
+    utter.addEventListener('end', finish);
+    utter.addEventListener('error', finish);
+}
+
 function closeReadingMode() {
     const ov = document.getElementById('readingOverlay');
     if (!ov || !ov.classList.contains('visible')) return;
     stopSpeech();
+    clearReadingHighlight();
     ov.classList.remove('visible');
     document.body.classList.remove('reading-mode-open');
     if (_readingModeOpener && _readingModeOpener.isConnected && typeof _readingModeOpener.focus === 'function') {

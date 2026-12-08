@@ -2132,3 +2132,20 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
   .ui-language-control > span { display: none; }
   .ui-language-control { padding-inline: 6px; }
 }
+
+/* "Söylemek istediğim şu" kutusu: tek satır, Enter ile gönderilir. */
+.say-this-form { margin: 0 0 12px; }
+.say-this-form label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.say-this-row { display: flex; gap: 8px; }
+.say-this-row input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 10px; font: inherit; background: var(--wp-input); color: var(--wp-text); border: 1px solid var(--wp-border-control); border-radius: 6px; }
+.say-this-row button { min-height: 36px; background: var(--wp-accent); color: var(--wp-canvas); }
+.say-this-status { min-height: 1em; margin: 6px 0 0; color: var(--wp-text-secondary); font-size: 12px; }
+.say-this-status:empty { display: none; }
+
+/* Okuma modunda TTS çalarken konuşulan okunuş grubu. */
+.reading-group { border-radius: 6px; transition: background-color .15s ease, color .15s ease; }
+.reading-group.speaking { background: var(--wp-accent-soft); color: var(--wp-text); box-shadow: 0 0 0 4px var(--wp-accent-soft); }
+
+/* Durum çubuğu gecikme rozeti (p50/p95). */
+.latency-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border: 1px solid var(--wp-border); border-radius: 999px; color: var(--wp-text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.latency-badge[hidden] { display: none; }

@@ -188,6 +188,63 @@ async function translateOwnReply() {
     }
 }
 
+// "Söylemek istediğim şu": tek satır Türkçe cümle /api/say_this ile çevrilir;
+// sonuç cevap kokpitine tek seçenek olarak çizilir (büyük okunuş, okuma modu, TTS).
+let _sayThisBusy = false;
+async function sayThis() {
+    if (_sayThisBusy) return;
+    const input = document.getElementById('sayThisText');
+    const text = input.value.trim();
+    const lang = document.getElementById('aiTargetLang').value;
+    if (!text || text.length > 2000) {
+        setCockpitValue('sayThisStatus', '1–2000 karakter arasında Türkçe bir cümle yaz.');
+        input.setAttribute('aria-invalid', 'true');
+        input.focus();
+        return;
+    }
+    input.removeAttribute('aria-invalid');
+    _sayThisBusy = true;
+    const button = document.getElementById('sayThisBtn');
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    const id = 'say-' + crypto.randomUUID();
+    selectReplyTarget(id, text, true);
+    const generation = _replyGeneration;
+    const label = getSelectedTargetLanguageLabel();
+    setCockpitValue('sayThisStatus', 'Çevriliyor…');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    try {
+        const response = await fetch('/api/say_this', {
+            method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
+            body:JSON.stringify({text, target_lang:lang})
+        });
+        // JSON olmayan hata sayfasi kullaniciya ham ayristirma hatasi gostermesin.
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) throw new Error(data.error || 'Çeviri alınamadı. Tekrar dene.');
+        if (!String(data.translation || '').trim()) throw new Error('Çeviri alınamadı. Tekrar dene.');
+        if (generation !== _replyGeneration) {
+            setCockpitValue('sayThisStatus', 'Seçim değiştiği için sonuç gösterilmedi. Yeniden gönderebilirsin.');
+            return;
+        }
+        // Taslak hafizaya kendiliginden girmez: kartin 'Söyledim' dugmesi
+        // /api/mark_said'e text=ceviri, turkish=girdi gonderir.
+        renderReplyCockpit(id, [{translation:data.translation, turkish:text,
+            romanized:data.romanized || ''}], data.target_lang || lang, label, false);
+        input.value = '';
+        setCockpitValue('sayThisStatus', 'Hazır. Okunuşu sesli oku; 1 ile okuma modunu aç.');
+    } catch (error) {
+        const message = error.name === 'AbortError' ? 'İstek zaman aşımına uğradı. Tekrar dene.' : error.message;
+        setCockpitValue('sayThisStatus', message, 'error');
+        if (generation === _replyGeneration) failReplyCockpit(id, message);
+    } finally {
+        clearTimeout(timer);
+        _sayThisBusy = false;
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+    }
+}
+
 function toggleOwnReplyMic() {
     if (altPttHeld) finishAltPtt();
     else startOwnReplyMic();
@@ -465,7 +522,8 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
                 <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} data-on-click="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
                 <button type="button" data-reply-action="copy"${disabledAttr} data-on-click="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
                 <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this)">Söyledim</button>
-                <button type="button" data-reply-action="listen" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}')">Dinle</button>
+                <button type="button" data-reply-action="listen" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',1)">Dinle 1×</button>
+                <button type="button" data-reply-action="listen-slow" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',0.7)">Yavaş 0,7×</button>
                 <button type="button" data-reply-action="save" data-on-click="saveFavorite('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}','${escapeJsString(opt.romanized || '')}','${escapeJsString(lang)}')">Kalıplara kaydet</button>
             </div>
         </article>`;

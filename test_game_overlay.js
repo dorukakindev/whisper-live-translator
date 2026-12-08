@@ -9,7 +9,7 @@ let options;
 const handlers = {};
 const fakeWindow = {
     isDestroyed: () => false,
-    webContents: {send: (...args) => calls.push(['send', ...args])},
+    webContents: {send: (...args) => calls.push(['send', ...args]), on() {}},
     setIgnoreMouseEvents: (...args) => calls.push(['mouse', ...args]),
     setFocusable: flag => calls.push(['focusable', flag]),
     setAlwaysOnTop: (...args) => calls.push(['top', ...args]),
