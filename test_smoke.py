@@ -42,6 +42,8 @@ os.environ['WHISPER_TRANSCRIPT_FILE'] = os.path.join(
     _import_state.name, 'transcriptions.txt')
 os.environ['WHISPER_TRANSCRIPT_STATE_FILE'] = os.path.join(
     _import_state.name, 'transcriptions.state.jsonl')
+os.environ['WHISPER_SAID_PHRASES_FILE'] = os.path.join(
+    _import_state.name, 'said_phrases.json')
 
 print("buyedektir import ediliyor (yavas olabilir)...")
 import buyedektir
@@ -370,6 +372,63 @@ def _sse_lines(text, size=7):
              for i in range(0, len(text), size)]
     lines.append(b'data: ' + json.dumps({'choices': [], 'usage': {'total_tokens': 5}}).encode())
     return lines + [b'', b'data: [DONE]']
+
+
+def test_answer_overlay_events():
+    client = make_client()
+    sio = buyedektir.socketio.test_client(buyedektir.app, auth={'token': buyedektir.APP_TOKEN})
+    responder = buyedektir.transcriber.openai_responder
+    saved_key, saved_fn = responder.api_key, responder.answer_question
+    responder.api_key = 'test-key'
+
+    def fake(text, **kw):
+        style = 'A' if 'kisa olumlu' in text else 'B'
+        return {'response': json.dumps({'options': [
+            {'translation': f'Ov {style}1', 'turkish': f'Ov {style}1 tr', 'romanized': 'x'},
+            {'translation': f'Ov {style}2', 'turkish': f'Ov {style}2 tr', 'romanized': 'x'},
+        ], 'detected_lang': 'en'})}
+    responder.answer_question = fake
+    body = {'text': 'Overlay olay testi icin yeterince uzun bir mesaj', 'mode': 'answer',
+            'target_lang': 'en', 'tone': 'arkadasca'}
+    try:
+        buyedektir._answer_cache_clear()
+        sio.get_received()
+        r = client.post('/api/generate_ai_response',
+                        json=dict(body, request_id='ov-1', transcript_id=42)).get_json()
+        events = sio.get_received()
+        partials = [e['args'][0] for e in events if e['name'] == 'ai_options_partial']
+        finals = [e['args'][0] for e in events if e['name'] == 'ai_options_final']
+        check(partials and all(p.get('transcript_id') == 42 and 'rephrase' not in p for p in partials),
+              f'partial transcript_id tasimiyor: {partials}')
+        check(len(finals) == 1 and finals[0] == {
+            'request_id': 'ov-1', 'transcript_id': 42, 'options': r['options'],
+            'detected_lang': r['detected_lang'], 'rephrase': False},
+              f'final olayi HTTP listesiyle ayni degil: {finals}')
+
+        client.post('/api/generate_ai_response',
+                    json=dict(body, request_id='ov-2', transcript_id=42, rephrase_of='Hello'))
+        events = sio.get_received()
+        check(all(e['args'][0].get('rephrase') is True for e in events
+                  if e['name'] in ('ai_options_partial', 'ai_options_final')),
+              'rephrase istegi olaylarda isaretlenmedi')
+
+        client.post('/api/generate_ai_response', json=dict(body, request_id='ov-3'))
+        events = sio.get_received()
+        check(not any(e['name'] == 'ai_options_final' for e in events),
+              'transcript_id yokken final yayinlandi')
+        check(all('transcript_id' not in e['args'][0] for e in events
+                  if e['name'] == 'ai_options_partial'), 'transcript_id yokken alan kondu')
+
+        responder.answer_question = lambda *a, **k: None
+        client.post('/api/generate_ai_response',
+                    json=dict(body, text=body['text'] + ' x', request_id='ov-4', transcript_id=7))
+        check(not any(e['name'] == 'ai_options_final' for e in sio.get_received()),
+              'basarisiz istekte final yayinlandi')
+    finally:
+        responder.answer_question = saved_fn
+        responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+        sio.disconnect()
 
 
 def test_user_profile_note():
@@ -802,6 +861,28 @@ def test_say_this_contract():
         check(data.get('success') is True and data.get('romanization_status') == 'missing'
               and data.get('romanized') == '', f'okunussuz sonuc missing donmedi: {data}')
 
+        # en + DeepL: kural tabanli okunus yaklasik; AI anahtari varsa ikinci cagri.
+        t.translator.translate = lambda *a, **kw: 'Though it is fine'
+        calls.clear()
+        responder.answer_question = lambda prompt, **kw: (
+            calls.append(kw) or {'response': json.dumps({'romanized': 'zo it iz fayn'})})
+        data = client.post('/api/say_this', json={'text': 'Olur', 'target_lang': 'en'}).get_json()
+        check(data.get('romanization_status') == 'done' and len(calls) == 1
+              and data.get('romanized'), f'en ikinci okunus cagrisi yapilmadi: {data} {calls}')
+        responder.snapshot_response_request = lambda: {
+            'provider': 'openai_official', 'api_key': None, 'url': '', 'model': 'm',
+            'cheap_mode': False}
+        calls.clear()
+        data = client.post('/api/say_this', json={'text': 'Olur', 'target_lang': 'en'}).get_json()
+        check(data.get('success') is True and data.get('romanization_status') == 'approximate'
+              and data.get('romanized') and not calls,
+              f'anahtarsiz en approximate donmedi: {data} {calls}')
+        responder.snapshot_response_request = lambda: {
+            'provider': 'openai_official', 'api_key': 'test-key', 'url': '', 'model': 'm',
+            'cheap_mode': False}
+        t.translator.translate = lambda *a, **kw: 'ありがとう'
+        responder.answer_question = lambda prompt, **kw: None
+
         # Ayni metin icin es zamanli istek 409; yuva birakilinca yeniden kabul.
         with buyedektir.app.app_context():
             slot, _err = buyedektir._begin_ai_request('say', 'Teşekkürler')
@@ -829,8 +910,11 @@ def test_said_phrases_contract():
     saved_path = buyedektir.TRANSCRIPT_STATE_FILE
     saved_turns = list(t.conversation_turns)
     saved_said = list(t.said_turns)
+    saved_store = buyedektir.SAID_PHRASES_FILE
     tmp = tempfile.TemporaryDirectory()
     buyedektir.TRANSCRIPT_STATE_FILE = os.path.join(tmp.name, 'state.jsonl')
+    # Depo yok: ilk okumada onay olaylarindan tohumlanir.
+    buyedektir.SAID_PHRASES_FILE = os.path.join(tmp.name, 'said_phrases.json')
     try:
         def ev(i, text, lang=None, romanized=None):
             e = {'event_id': f'e{i}', 'text': text, 'turkish': f'tr{i}', 'after_id': 0}
@@ -865,8 +949,39 @@ def test_said_phrases_contract():
               f'mark_said romanized yazmadi: {ja}')
         bad = client.post('/api/mark_said', json={'text': 'x', 'romanized': 5})
         check(bad.status_code == 400, 'mark_said gecersiz romanized kabul etti')
+
+        # Temizle sayaclari silmez; konusma hafizasi yine sifirlanir.
+        before = client.get('/api/said_phrases?limit=50').get_json()['phrases']
+        check(client.post('/api/clear').status_code == 200, 'clear basarisiz')
+        after = client.get('/api/said_phrases?limit=50').get_json()['phrases']
+        check(after == before and len(after) == 4, f'clear kalip sayaclarini sildi: {after}')
+        check(not t.conversation_turns, 'clear konusma hafizasini sifirlamadi')
+
+        # Sinir asilinca en az kullanilan atilir; yeni soz korunur.
+        saved_max = buyedektir._SAID_PHRASES_MAX
+        buyedektir._SAID_PHRASES_MAX = 2
+        try:
+            buyedektir._record_said_phrase('Neu', lang='de')
+        finally:
+            buyedektir._SAID_PHRASES_MAX = saved_max
+        kept = [p['text'] for p in client.get('/api/said_phrases?limit=50').get_json()['phrases']]
+        check(kept == ['ARIGATOU', 'Neu'], f'en az kullanilan atilmadi: {kept}')
+
+        # Silme: gecersiz govdeler 400; tek cumle normalize eslesir; all bosaltir.
+        for body in ({}, {'text': ''}, {'text': 5}, {'all': 'evet'}, ['x']):
+            r = client.post('/api/said_phrases/forget', json=body)
+            check(r.status_code == 400, f'forget gecersiz govdeyi kabul etti: {body!r}')
+        r = client.post('/api/said_phrases/forget', json={'text': ' arigatou '}).get_json()
+        kept = [p['text'] for p in client.get('/api/said_phrases').get_json()['phrases']]
+        check(r == {'success': True, 'removed': 1} and kept == ['Neu'],
+              f'tek cumle silinmedi: {r} {kept}')
+        r = client.post('/api/said_phrases/forget', json={'all': True}).get_json()
+        kept = client.get('/api/said_phrases').get_json()['phrases']
+        check(r == {'success': True, 'removed': 1} and kept == [],
+              f'tum depo bosaltilmadi: {r} {kept}')
     finally:
         buyedektir.TRANSCRIPT_STATE_FILE = saved_path
+        buyedektir.SAID_PHRASES_FILE = saved_store
         t.conversation_turns.clear()
         t.conversation_turns.extend(saved_turns)
         t.said_turns.clear()
@@ -2526,7 +2641,7 @@ def test_answer_parse_and_pronunciation_fixes():
 
 
 def main():
-    for fn in (test_pronunciation, test_answer_parse_and_pronunciation_fixes, test_hallucination, test_answer_contract, test_answer_cache, test_user_profile_note, test_answer_streaming,
+    for fn in (test_pronunciation, test_answer_parse_and_pronunciation_fixes, test_hallucination, test_answer_contract, test_answer_cache, test_answer_overlay_events, test_user_profile_note, test_answer_streaming,
                test_conversation_tools_contract,
                test_auto_mode_style_narrowing, test_bidirectional_conversation_memory,
                test_say_this_contract, test_said_phrases_contract,

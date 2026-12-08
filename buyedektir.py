@@ -732,6 +732,108 @@ def _said_phrase_cards(events, lang=None, limit=10):
     ordered = sorted(groups.values(), key=lambda c: (-c['count'], -c['_last']))
     return [{k: v for k, v in card.items() if k != '_last'} for card in ordered[:limit]]
 
+# "Benim cumlelerim" sayaclari: konusma durumundan AYRI, Temizle'den etkilenmez.
+# Kisisel konusma verisidir (build allowlist'inde yok, .gitignore'da).
+SAID_PHRASES_FILE = (os.environ.get('WHISPER_SAID_PHRASES_FILE')
+                     or "said_phrases.json")
+_SAID_PHRASES_MAX = 300
+_said_phrases_lock = threading.Lock()
+
+def _said_phrase_key(text):
+    return unicodedata.normalize('NFC', str(text or '').strip()).casefold()
+
+def _load_said_phrase_store_locked():
+    """_said_phrases_lock altinda sayac deposunu oku. Dosya yoksa (ilk
+    kullanim) son Temizle'den beri duran onay olaylarindan tohumlanir."""
+    try:
+        with open(SAID_PHRASES_FILE, encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        cards = _said_phrase_cards(_load_said_events(), limit=_SAID_PHRASES_MAX)
+        return {_said_phrase_key(c['text']): dict(c, last=len(cards) - i)
+                for i, c in enumerate(cards)}
+    phrases = data.get('phrases') if isinstance(data, dict) else None
+    if not isinstance(phrases, dict):
+        return {}
+    return {k: v for k, v in phrases.items()
+            if isinstance(v, dict) and isinstance(v.get('text'), str)
+            and type(v.get('count')) is int and v['count'] > 0}
+
+def _record_said_phrase(text, turkish=None, romanized=None, lang=None):
+    """Onaylanan sozun sayacini artir; depo sinirliysa en az kullanilani at.
+    Atomik yazim (tmp + os.replace). Diske yazilamadiysa False."""
+    key = _said_phrase_key(text)
+    if not key:
+        return False
+    with _said_phrases_lock:
+        try:
+            store = _load_said_phrase_store_locked()
+        except (OSError, ValueError) as e:
+            logger.warning(f"Soylenen kalip deposu okunamadi, yeniden kuruluyor ({type(e).__name__})")
+            store = {}
+        last = max((int(v.get('last') or 0) for v in store.values()), default=0) + 1
+        card = store.setdefault(key, {'text': text, 'turkish': '', 'romanized': '',
+                                      'lang': '', 'count': 0})
+        card.update(text=str(text).strip(), count=int(card.get('count') or 0) + 1, last=last)
+        for field, value in (('turkish', turkish), ('romanized', romanized), ('lang', lang)):
+            value = str(value or '').strip()
+            if value:
+                card[field] = value
+        if len(store) > _SAID_PHRASES_MAX:
+            # Yeni/guncel soz atilmaz; yoksa yeni kalip hic giremezdi.
+            victims = sorted((k for k in store if k != key),
+                             key=lambda k: (store[k].get('count', 0), store[k].get('last', 0)))
+            for old in victims[:len(store) - _SAID_PHRASES_MAX]:
+                del store[old]
+        return _write_said_phrase_store_locked(store)
+
+def _write_said_phrase_store_locked(store):
+    """_said_phrases_lock altinda depoyu atomik yaz (tmp + os.replace)."""
+    tmp_path = SAID_PHRASES_FILE + '.tmp'
+    try:
+        with open(tmp_path, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump({'version': 1, 'phrases': store}, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, SAID_PHRASES_FILE)
+    except OSError as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        logger.warning(f"Soylenen kalip deposu yazilamadi ({type(e).__name__})")
+        return False
+    return True
+
+def _forget_said_phrases(text=None):
+    """Tek cumleyi (ayni normalizasyonla) ya da text=None ise tum depoyu sil.
+    (silinen sayisi, yazildi_mi) doner."""
+    with _said_phrases_lock:
+        try:
+            store = _load_said_phrase_store_locked()
+        except (OSError, ValueError) as e:
+            logger.warning(f"Soylenen kalip deposu okunamadi ({type(e).__name__})")
+            store = {}
+        if text is None:
+            removed = len(store)
+            store = {}
+        else:
+            removed = 1 if store.pop(_said_phrase_key(text), None) is not None else 0
+        # Bos depo da yazilir: dosya yoksa olaylardan yeniden tohumlanmasin.
+        return removed, _write_said_phrase_store_locked(store)
+
+def _said_phrase_cards_from_store(lang=None, limit=10):
+    """said_phrases sozlesmesindeki kartlar: sayaca gore azalan, esitlikte en son."""
+    with _said_phrases_lock:
+        store = _load_said_phrase_store_locked()
+    cards = [c for c in store.values()
+             if not lang or str(c.get('lang') or '').strip().lower() == lang]
+    cards.sort(key=lambda c: (-c['count'], -int(c.get('last') or 0)))
+    return [{'text': c['text'], 'turkish': str(c.get('turkish') or ''),
+             'romanized': str(c.get('romanized') or ''),
+             'lang': str(c.get('lang') or '').strip().lower(), 'count': c['count']}
+            for c in cards[:limit]]
+
 def _merge_conversation_history(records, said_events):
     """Kayitlari ve onaylanan sozleri zaman sirasinda birlestir. after_id=N olan
     onay, N numarali kayittan sonra soylenmistir. ('record'|'said', ogesi)."""
@@ -3084,11 +3186,18 @@ class DeepLTranslator:
             if source and source != "AUTO":
                 data["source_lang"] = source
 
+            # Snapshot 'deadline' tasiyorsa (say_this) kalan butceyle kisalt.
+            timeout = (5, 10)
+            if snapshot.get('deadline') is not None:
+                budget = _provider_timeout(snapshot['deadline'])
+                if budget is None:
+                    return None
+                timeout = (min(5.0, budget[0]), min(10.0, budget[1]))
             response = _http_session.post(
                 snapshot.get('deepl_api_url') or self.endpoint_for_key(request_key),
                 headers=headers,
                 data=data,
-                timeout=(5, 10)
+                timeout=timeout
             )
 
             if response.status_code == 200:
@@ -7305,7 +7414,9 @@ def _translate_turkish_for_speech(full_text, target_lang, translation_request=No
     # fonetik sadelestirme, ru/el/ka'da GERCEK Kiril/Yunan/Gurcu harf haritasi
     # icerir; ja/zh/ko/ar'da ise boyle bir harf haritasi YOK (kanji/kana,
     # hanzi, Hangul, Arap harfleri oldugu gibi kalir) — o dillerde bos birak.
+    rule_based = False
     if not romanized and translation and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
+        rule_based = True
         # Vurgu isareti burada uygulanmaz: girdi modelin buyuk-harf vurgulu
         # okunusu degil, yabanci yazimdir (cumle basi buyuk harf vurgu sanilir).
         romanized = _normalize_turkish_pronunciation(translation, target_lang)
@@ -7319,6 +7430,8 @@ def _translate_turkish_for_speech(full_text, target_lang, translation_request=No
         'translation': translation, 'romanized': romanized,
         'translation_status': translation_status,
         'romanization_status': romanization_status,
+        # Okunus AI'dan degil, ceviriden kuralla uretildi (say_this kullanir).
+        'romanization_rule_based': rule_based and bool(str(romanized or '').strip()),
     }
 
 
@@ -7952,6 +8065,9 @@ def mark_said():
         }
         transcriber.said_turns.append(event)
         # Clear isaretiyle sira tutarli kalsin diye yasam-dongusu kilidinde yazilir.
+        # Kalip sayaci ONCE: depo yoksa olaylardan tohumlanir; yeni olay
+        # henuz dosyada olmadigindan iki kez sayilmaz.
+        _record_said_phrase(text, turkish, romanized, lang)
         persisted = _append_said_event(event)
     if not persisted:
         return jsonify({'success': True, 'persisted': False,
@@ -7962,7 +8078,7 @@ def mark_said():
 @app.route('/api/said_phrases', methods=['GET'])
 def said_phrases():
     """Kullanicinin en sik 'Söyledim' dedigi cumleler (kalip kartlari).
-    Diskteki onay olaylarindan uretilir; AI cagrisi/kredi yoktur."""
+    Temizle'den etkilenmeyen sayac deposundan uretilir; AI cagrisi/kredi yoktur."""
     lang = (request.args.get('lang') or '').strip().lower()
     if lang and not re.fullmatch(r'[a-z]{2,3}', lang):
         return jsonify({'success': False, 'error': 'lang geçersiz'}), 400
@@ -7973,11 +8089,31 @@ def said_phrases():
         return jsonify({'success': False, 'error': 'limit tam sayı olmalı'}), 400
     limit = max(1, min(50, limit))
     try:
-        phrases = _said_phrase_cards(_load_said_events(), lang or None, limit)
+        phrases = _said_phrase_cards_from_store(lang or None, limit)
     except Exception as exc:
         logger.warning(f"Soylenen kaliplar okunamadi ({type(exc).__name__})")
         phrases = []
     return jsonify({'success': True, 'phrases': phrases})
+
+@app.route('/api/said_phrases/forget', methods=['POST'])
+def said_phrases_forget():
+    """Kalip sayac deposundan tek cumleyi ya da tumunu sil. Konusma
+    hafizasina dokunmaz; /api/clear bu depoyu silmez."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Geçersiz istek'}), 400
+    if 'text' in data:
+        text = data['text']
+        if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+            return jsonify({'success': False, 'error': 'text geçersiz'}), 400
+    elif data.get('all') is True:
+        text = None
+    else:
+        return jsonify({'success': False, 'error': 'text ya da all: true gerekli'}), 400
+    removed, written = _forget_said_phrases(text)
+    if not written:
+        return jsonify({'success': False, 'error': 'Depo diske yazılamadı.'}), 500
+    return jsonify({'success': True, 'removed': removed})
 
 @app.route('/api/say_this', methods=['POST'])
 def say_this():
@@ -8014,6 +8150,10 @@ def say_this():
 _SAY_THIS_DEADLINE_S = 25.0
 # Okunus ikinci cagrisi yalniz bu kadar sure kaldiysa denenir.
 _SAY_THIS_MIN_ROMANIZE_S = 3.0
+# Yazim-okunus iliskisi kuralla cozulemeyen Latin dilleri (en: "though",
+# fr: "beaucoup", pt: nazal/indirgenmis unluler). es/it/de gibi duzenli
+# yazimlarda kural tabanli okunus yeterli sayilir.
+_SAY_THIS_RULE_UNRELIABLE_LANGS = frozenset({'en', 'fr', 'pt'})
 
 
 def _say_this_unlocked(text, target_lang, stress_marks):
@@ -8031,6 +8171,8 @@ def _say_this_unlocked(text, target_lang, stress_marks):
     translation_request['glossary_note'] = transcriber.get_glossary_prompt(
         target_lang, include_pronunciation=True)
     deadline = time.monotonic() + _SAY_THIS_DEADLINE_S
+    # DeepL istegi de ayni butceye baglanir (translate timeout'u kisalir).
+    translation_request['deadline'] = deadline
     response_snapshot = dict(
         transcriber.openai_responder.snapshot_response_request(), deadline=deadline)
     try:
@@ -8046,23 +8188,30 @@ def _say_this_unlocked(text, target_lang, stress_marks):
         return jsonify({'success': False, 'error': 'Çeviri alınamadı; tekrar deneyin.'}), 502
     romanized = speech['romanized'] or ''
     romanization_status = speech['romanization_status']
-    if romanization_status == 'missing':
-        # DeepL/bozuk JSON yolunda ja/zh/ko/ar okunussuz kalir: AI anahtari
-        # varsa yalniz okunus icin kisa ikinci cagri (ceviri anahtari oncelikli).
+    # Yazimi kuralla okunusa cevrilemeyen Latin dillerinde ("though",
+    # "beaucoup") kural tabanli okunus yalniz yaklasiktir.
+    rule_guess = (speech.get('romanization_rule_based')
+                  and target_lang in _SAY_THIS_RULE_UNRELIABLE_LANGS)
+    if rule_guess:
+        romanization_status = 'approximate'
+    if romanization_status in ('missing', 'approximate'):
+        # DeepL/bozuk JSON yolunda ja/zh/ko/ar okunussuz, en/fr/pt yaklasik
+        # kalir: AI anahtari varsa yalniz okunus icin kisa ikinci cagri
+        # (ceviri anahtari oncelikli).
         translation_ai = translation_request.get('openai') or {}
         if not translation_ai.get('api_key'):
             translation_ai = None
         if ((translation_ai or response_snapshot.get('api_key'))
                 and deadline - time.monotonic() >= _SAY_THIS_MIN_ROMANIZE_S):
             try:
-                romanized = _romanize_translation_only(
+                ai_romanized = _romanize_translation_only(
                     translation, target_lang, response_snapshot,
                     translation_snapshot=translation_ai, stress_marks=stress_marks)
             except Exception as exc:
                 logger.warning(f"say_this okunus cagrisi basarisiz ({type(exc).__name__})")
-                romanized = ''
-            if romanized.strip():
-                romanization_status = 'done'
+                ai_romanized = ''
+            if ai_romanized.strip():
+                romanized, romanization_status = ai_romanized, 'done'
     # Sonuc mikrofon yolu gibi yalniz bir TASLAKTIR: konusma hafizasina ancak
     # kullanici 'Söyledim' (/api/mark_said) dediginde girer.
     return jsonify({
@@ -8361,6 +8510,15 @@ def generate_ai_response():
                     "Japonca/Ispanyolca ise genel, basit, herkesin anlayacagi gunluk dili kullan."
                 )
                 translation_label = "tespit ettigin kaynak dil"
+                if rephrase_of:
+                    # Yeniden soylemede text Turkce taslak olabilir; 'MESAJ Turkce ise
+                    # Turkce cevap' kurali yeniden soyleyisi Turkce/okunussuz yapardi.
+                    target_directive = (
+                        "DIL KURALI: translation'in dili = asagidaki SOYLENEN cumlenin dili; "
+                        "ASLA Turkce yazma, MESAJ/IPUCU dilini kullanma. 'romanized' o cumlenin "
+                        "Turkce harfli OKUNUSUDUR; Turkce bir cumle DEGILDIR."
+                    )
+                    translation_label = "SOYLENEN cumlenin dili"
             elif target_lang == 'tr':
                 target_directive = (
                     "MUTLAK KURAL: 'translation' alanini SADECE Türkçe yaz. 'romanized' alani "
@@ -8487,10 +8645,11 @@ def generate_ai_response():
             if rephrase_of:
                 # Degisken kuyrukta: statik on-ek (ve onbellek) degismez. text burada
                 # karsi tarafin mesaji VEYA kullanicinin Turkce niyeti olabilir;
-                # yalniz anlam ipucudur, ona cevap uretilmez.
+                # yalniz anlam ipucudur, ona cevap uretilmez. Konusma gecmisi ve
+                # 'konusmayi ileri tasi' notu BILEREK verilmez: 'ayni anlami soyle'
+                # goreviyle celisip anlami kaydirabilir; anlam SOYLENEN'de zaten tam.
                 rephrase_lang = '' if is_auto else f" ({target_lang_name})"
                 message_tail = (
-                    f"{context_block}"
                     f"{glossary_note + chr(10) + chr(10) if glossary_note else ''}"
                     f"OZEL GOREV (yukaridaki cevap gorevinin ve MESAJ kurallarinin YERINE "
                     f"gecer): Kullanici su cumleyi SOYLEDI ama karsi taraf ANLAMADI:\n"
@@ -8559,6 +8718,29 @@ def generate_ai_response():
             stream_texts = [''] * len(style_splits)
             first_emit = {'done': False}
             first_emit_lock = threading.Lock()
+            # Overlay ayni sonucu ikinci istek atmadan gosterebilsin: olaylar
+            # hangi transkript satirina (ve yeniden soyleme istegine) ait
+            # oldugunu tasir.
+            event_meta = {}
+            if context_id is not None:
+                event_meta['transcript_id'] = context_id
+            if rephrase_of:
+                event_meta['rephrase'] = True
+
+            def _emit_final_options(result_payload):
+                """Basarili nihai (dedup edilmis) listeyi 'ai_options_final' ile yayinla."""
+                if not request_id or context_id is None:
+                    return
+                try:
+                    socketio.emit('ai_options_final', {
+                        'request_id': request_id,
+                        'transcript_id': context_id,
+                        'options': result_payload['options'],
+                        'detected_lang': result_payload.get('detected_lang', ''),
+                        'rephrase': bool(rephrase_of),
+                    })
+                except Exception as emit_err:
+                    logger.warning("Nihai oneri socket olayi gonderilemedi: %s", emit_err)
 
             def _emit_partial_options(raw_text):
                 """Tamamlanan secenekleri 'ai_options_partial' ile hemen ilet."""
@@ -8576,6 +8758,7 @@ def generate_ai_response():
                             'request_id': request_id,
                             'options': partial_entries,
                             'detected_lang': partial_detected,
+                            **event_meta,
                         })
                         # Arayuz rozeti (latency.ai_first): ilk secenegin ekrana
                         # cikma suresi; onbellek isabeti bu yoldan gecmez.
@@ -8635,7 +8818,9 @@ def generate_ai_response():
                             'request_id': request_id,
                             'options': cached['options'],
                             'detected_lang': cached.get('detected_lang', ''),
+                            **event_meta,
                         })
+                    _emit_final_options(cached)
                     cached['cached'] = True
                     return jsonify(cached)
 
@@ -8759,6 +8944,7 @@ def generate_ai_response():
                     'ai', (time.perf_counter() - request_started) * 1000.0)
                 if timed_out:
                     payload['timed_out'] = True
+                _emit_final_options(payload)
                 return jsonify(payload)
 
             # Ham/model-bozuk ciktiyi Turkce anlam gibi gostermek kullaniciyi

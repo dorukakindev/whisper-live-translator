@@ -516,9 +516,14 @@ const OVERLAY_GAME_KEYS = [
     ['CommandOrControl+Shift+3', { type: 'zoom-option', index: 2 }],
     ['CommandOrControl+Shift+4', { type: 'zoom-option', index: 3 }],
     ['CommandOrControl+Shift+5', { type: 'next-group' }],
+    // Kilitte tiklama oyuna gider: cevap isteme ve buyutulmus secenegi
+    // onaylama da tusla yapilabilsin.
+    ['CommandOrControl+Shift+0', { type: 'request-answer' }],
+    ['CommandOrControl+Shift+9', { type: 'said-zoomed' }],
 ];
 let overlayGameKeysEnabled = null; // null: henuz store'dan okunmadi
 let overlayGameKeysRegistered = [];
+let overlayGameKeysFailed = [];    // alinamayanlar; her 'show'da yeniden denenir
 
 function isOverlayGameKeysEnabled() {
     if (overlayGameKeysEnabled === null) {
@@ -534,18 +539,34 @@ function sendOverlayKeyCommand(command) {
     overlayWindow.webContents.send('overlay-command', { ...command, sentAt: Date.now() });
 }
 
+// Tepside alinamayan tuslari gosteren pasif satir (kismi kayit sessiz kalmasin).
+function syncOverlayGameKeysTray() {
+    const item = trayContextMenu ? trayContextMenu.getMenuItemById('overlay-keys-status') : null;
+    if (!item) return;
+    const failed = isOverlayGameKeysEnabled() ? overlayGameKeysFailed : [];
+    item.visible = failed.length > 0;
+    item.label = failed.length
+        ? `Alınamayan oyun tuşları: ${failed.map(a => a.replace('CommandOrControl', 'Ctrl')).join(', ')}`
+        : 'Oyun tuşları alındı';
+    if (tray) tray.setContextMenu(trayContextMenu);
+}
+
 function registerOverlayGameKeys() {
-    if (!isOverlayGameKeysEnabled() || overlayGameKeysRegistered.length
+    if (!isOverlayGameKeysEnabled()
             || !overlayWindow || overlayWindow.isDestroyed() || !overlayWindow.isVisible()) return;
+    // Yalniz eksikler denenir: once alinamayan tus baska uygulama birakinca alinir.
     const failed = [];
     for (const [accelerator, command] of OVERLAY_GAME_KEYS) {
+        if (overlayGameKeysRegistered.includes(accelerator)) continue;
         if (globalShortcut.register(accelerator, () => sendOverlayKeyCommand(command))) {
             overlayGameKeysRegistered.push(accelerator);
         } else {
             failed.push(accelerator);
         }
     }
+    overlayGameKeysFailed = failed;
     if (failed.length) console.warn(`Overlay oyun tuslari alinamadi: ${failed.join(', ')}`);
+    syncOverlayGameKeysTray();
 }
 
 function unregisterOverlayGameKeys() {
@@ -558,13 +579,15 @@ function setOverlayGameKeysEnabled(enabled) {
     if (store) store.set('overlayGameKeys', overlayGameKeysEnabled);
     if (!overlayGameKeysEnabled) {
         unregisterOverlayGameKeys();
+        overlayGameKeysFailed = [];
+        syncOverlayGameKeysTray();
         return;
     }
     registerOverlayGameKeys();
     const visible = overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible();
     if (visible && !overlayGameKeysRegistered.length) {
         dialog.showErrorBox('Kısayol Kaydedilemedi',
-            'Ctrl+Shift+1–5 başka bir uygulama tarafından kullanılıyor olabilir.');
+            'Ctrl+Shift+0–5 ve 9 başka bir uygulama tarafından kullanılıyor olabilir.');
     }
 }
 
@@ -995,11 +1018,12 @@ function createTray() {
             click: () => showRepeatPhrase()
         },
         {
-            label: 'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, Ctrl+Shift+5 sonraki grup)',
+            label: 'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 9 Söyledim)',
             type: 'checkbox',
             checked: isOverlayGameKeysEnabled(),
             click: (menuItem) => setOverlayGameKeysEnabled(menuItem.checked)
         },
+        { id: 'overlay-keys-status', label: 'Oyun tuşları alındı', enabled: false, visible: false },
         {
             label: `Yakalama PTT — seçili ses kaynağı (${GLOBAL_PTT_ACCELERATOR})`,
             type: 'checkbox',

@@ -234,16 +234,21 @@ async function sayThis() {
         renderReplyCockpit(id, [{translation:data.translation, turkish:text,
             romanized:data.romanized || ''}], data.target_lang || lang, label, false);
         input.value = '';
-        // Okunus uretilemediyse (AI saglayicisi/anahtari yok) kartta acik uyari.
+        // Okunus uretilemediyse (AI saglayicisi/anahtari yok) kartta acik uyari;
+        // kural tabanli yaklasik okunusta (approximate) kucuk bir not.
         const romanizationFailed = ['missing', 'failed'].includes(data.romanization_status);
-        if (romanizationFailed) {
+        const romanizationApproximate = data.romanization_status === 'approximate';
+        if (romanizationFailed || romanizationApproximate) {
             const card = document.querySelector('#replyCockpitOptions .reply-option-card');
             if (card && !card.querySelector('.say-this-romanization-warning')) {
                 const warning = document.createElement('div');
                 warning.className = 'say-this-romanization-warning';
+                if (romanizationApproximate) warning.classList.add('is-approximate');
                 warning.setAttribute('role', 'status');
                 warning.dataset.state = 'warn';
-                warning.textContent = 'Okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli)';
+                warning.textContent = romanizationFailed
+                    ? 'Okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli)'
+                    : 'Okunuş yaklaşık (AI anahtarı yok)';
                 const topline = card.querySelector('.reply-option-topline');
                 if (topline) topline.after(warning);
                 else card.prepend(warning);
@@ -281,16 +286,24 @@ async function syncUserProfileNote() {
     _userProfileTimer = null;
     const seq = ++_userProfileSeq;
     const note = String(whisperStorage.getItem(USER_PROFILE_KEY) || '').slice(0, 300);
+    // Backend yanit vermezse durum yazisi takili kalmasin: ~8 sn sonra iptal.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
         const response = await fetch('/api/user_profile', {
-            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({note})
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({note}),
+            signal: controller.signal
         });
         const data = await response.json().catch(() => ({}));
         if (seq !== _userProfileSeq) return;
         if (!response.ok || !data.success) throw new Error(data.error || 'Not kaydedilemedi.');
         setCockpitValue('userProfileStatus', note ? 'Not kaydedildi.' : '');
     } catch (error) {
-        if (seq === _userProfileSeq) setCockpitValue('userProfileStatus', 'Not sunucuya gönderilemedi; bu cihazda saklandı.', 'error');
+        if (seq === _userProfileSeq) setCockpitValue('userProfileStatus', error.name === 'AbortError'
+            ? 'Not gönderilemedi (sunucu yanıt vermedi); bu cihazda saklandı.'
+            : 'Not sunucuya gönderilemedi; bu cihazda saklandı.', 'error');
+    } finally {
+        clearTimeout(timer);
     }
 }
 

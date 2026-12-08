@@ -17,6 +17,9 @@ transcriptions.txt.*
 # Bellek-ici transkript listesinin dayanikli kopyasi (konusma icerigi barindirir)
 transcriptions.state.jsonl
 transcriptions.state.jsonl.*
+# "Benim cumlelerim" sayaclari (kullanicinin soyledigi cumleler)
+said_phrases.json
+said_phrases.json.*
 
 # Python
 __pycache__/

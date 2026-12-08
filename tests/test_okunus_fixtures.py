@@ -215,8 +215,12 @@ class TestOkunusFixtures(unittest.TestCase):
         def fake(text, **_kw):
             prompts.append(text)
             return {'response': FIXTURES[0][2]}
+        # Gecmiste 'Soyledim' ile onaylanmis bir tur var (C5)
+        history = [{'role': 'me', 'text': 'Большое спасибо', 'turkish': 'Çok teşekkürler'}]
         with patch.object(b.transcriber.openai_responder, 'answer_question', fake), \
-                patch.object(b.socketio, 'emit', lambda *a, **k: None):
+                patch.object(b.socketio, 'emit', lambda *a, **k: None), \
+                patch.object(b.transcriber, 'get_conversation_snapshot',
+                             lambda limit=8: history):
             r = _client().post('/api/generate_ai_response', json={
                 'text': 'Teşekkürler', 'mode': 'answer', 'target_lang': 'auto',
                 'rephrase_of': 'Большое спасибо за помощь'}).get_json()
@@ -226,6 +230,12 @@ class TestOkunusFixtures(unittest.TestCase):
             self.assertIn('RUSÇA (ru)', p)          # dil rephrase_of'tan tespit edildi
             self.assertNotIn('JAPONCA', p)          # genis auto rehberi degil
             self.assertIn('IPUCU: Teşekkürler', p)
+            # C5: gecmis ve 'ileri tasi' notu rephrase isteminde yok
+            self.assertNotIn('ILERI tasi', p)
+            self.assertNotIn('[Ben]:', p)
+            # C6: 'MESAJ Turkce ise Turkce cevap' yok; dil SOYLENEN'e bagli
+            self.assertNotIn('MESAJ Turkce ise', p)
+            self.assertIn("translation'in dili = asagidaki SOYLENEN cumlenin dili", p)
         self.assertEqual([o['language'] for o in r['options']], ['ru', 'ru'])
 
     def test_translate_modes_honor_stress(self):

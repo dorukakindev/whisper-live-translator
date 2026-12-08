@@ -2168,3 +2168,17 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 
 /* "Söylemek istediğim şu": okunuş üretilemedi uyarısı. */
 .say-this-romanization-warning { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--warning, #f5a524); background: var(--wp-subtle); color: var(--wp-text); font-size: 13px; font-weight: 600; }
+
+/* Kullanıcı kalıpları: kaldır düğmesi ve dışa/içe aktarma. */
+.user-phrase { display: inline-flex; align-items: stretch; gap: 2px; }
+.user-phrase-remove { min-width: 30px; padding: 0 8px; background: var(--wp-raised); color: var(--wp-text-secondary); border: 1px solid var(--wp-border-control); border-radius: 6px; cursor: pointer; }
+.user-phrase-remove:hover, .user-phrase-remove:focus-visible { color: var(--wp-text); border-color: var(--wp-accent); }
+.user-phrases-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.say-this-romanization-warning.is-approximate { font-weight: 400; font-size: 12px; }
+
+/* "Benim cümlelerim": unut / tümünü sil. */
+.said-phrases-note { margin: 0 0 6px; color: var(--wp-text-muted); font-size: 11.5px; }
+.said-phrase-forget { margin-left: 6px; padding: 4px 8px; background: transparent; color: var(--wp-text-secondary); border: 1px solid var(--wp-border-control); border-radius: 6px; font-size: 11.5px; cursor: pointer; }
+.said-phrase-forget:hover, .said-phrase-forget:focus-visible { color: var(--wp-text); border-color: var(--wp-accent); }
+.said-phrases-forget-all { margin-top: 8px; padding: 6px 10px; background: transparent; color: var(--wp-text-secondary); border: 1px solid var(--wp-border-control); border-radius: 6px; font-size: 12px; cursor: pointer; }
+.said-phrases-forget-all:hover, .said-phrases-forget-all:focus-visible { color: var(--wp-text); border-color: var(--wp-accent); }

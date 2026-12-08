@@ -2530,7 +2530,8 @@
                         <p id="ownReplyStatus" role="status">Türkçe yaz veya Alt tuşunu basılı tutarak konuş.</p>
                     </form></details>
                     <details id="quickPhrasesPanel" class="main-quick-phrases" data-on-toggle="loadSaidPhrasesWhenOpen(this)"><summary>Hızlı kalıplar <span id="quickPhrasesLang"></span><span class="quick-hint">Tekrar eder misin? · Daha yavaş lütfen</span></summary><div id="quickPhrasesList"></div>
-                        <section class="said-phrases" aria-labelledby="saidPhrasesTitle"><h3 id="saidPhrasesTitle">Benim cümlelerim</h3><div id="saidPhrasesList" aria-live="polite"></div></section></details>
+                        <section class="said-phrases" aria-labelledby="saidPhrasesTitle"><h3 id="saidPhrasesTitle">Benim cümlelerim</h3><p class="said-phrases-note">Söylediğin cümleler bu bilgisayarda saklanır; Temizle bunları silmez.</p><div id="saidPhrasesList" aria-live="polite"></div><button type="button" class="said-phrases-forget-all" data-on-click="forgetAllSaidPhrases(this)">Tüm cümlelerimi sil</button></section>
+                        <div class="user-phrases-tools"><button type="button" class="quick-phrase-choice" data-on-click="exportUserPhrases()">Kalıplarımı dışa aktar</button><button type="button" class="quick-phrase-choice" data-on-click="openUserPhrasesImport()">İçe aktar</button><input type="file" id="userPhrasesImport" accept="application/json,.json" hidden data-on-change="importUserPhrases(this)"></div></details>
                 </div>
                 <div class="reply-cockpit-options" id="replyCockpitOptions">
                     <div class="reply-cockpit-empty"><span class="reply-empty-symbol" aria-hidden="true">Aa</span><strong>Cevabın burada hazırlanacak</strong><span>Gelen konuşmada Cevap öner düğmesine bas.<br>Yabancı dil bilmeden, okunuşu takip ederek yanıt ver.</span></div>
@@ -4974,6 +4975,9 @@
 
             // Metni global array'e kaydet
             transcriptionTexts[data.id] = data.text;
+            // Cevap dili 'auto' iken kalip paneli bu dili kullanir (bkz. quickPhrasesLang).
+            const detectedOtherLang = String(data.model_language || '').toLowerCase();
+            if (/^[a-z]{2,3}$/.test(detectedOtherLang) && detectedOtherLang !== 'tr') window._lastOtherPartyLang = detectedOtherLang;
             // DOM item silinince transcriptionTexts'ten de silebilmek icin ID iliştir
             item.dataset.transcriptionId = String(data.id);
 
@@ -5033,15 +5037,17 @@
             const autoAnswerCheckbox2 = document.getElementById('autoAnswerEnabled');
             if (!restoring && autoAnswerCheckbox2 && autoAnswerCheckbox2.checked && aiEnabledCheckbox && aiEnabledCheckbox.checked) {
                 const answerBtn = item.querySelector('.ai-answer-btn');
-                if (answerBtn) {
+                if (answerBtn && !tryAutoRephrase(data.id, data.text, answerBtn)) {
                     scheduleAutoAnswer(data.id, data.text, answerBtn);
                 }
             }
         }
 
         // Otomatik cevap akilli tetikleme:
-        // - Cok kisa metin ("evet", "tamam": 2 kelimeden az ve soru isareti yok)
-        //   cevap gerektirmez; istek atilmaz (bosluksuz CJK yazida 4+ karakter yeter).
+        // - Cok kisa metin cevap gerektirmez: tek kelime en az 3 harf olmali
+        //   ("Hola", "Gracias", "Спасибо" tetikler; "a", "ok" tetiklemez). Bosluksuz
+        //   yazilarda (CJK, Hangul) ve Arapcada 2 karakter yeter ("你好", "안녕").
+        //   Gurultuyu backend'in halusinasyon filtresi zaten eler.
         // - Karsi taraf hala konusuyorsa (canli onizleme aktif) ~400 ms aralikla
         //   beklenir. Onizleme bitince yalniz bu satir hala en yeni final satirsa
         //   tetiklenir; araya yeni satir girdiyse cumlenin devami odur ve onu o
@@ -5054,8 +5060,56 @@
             const value = String(text || '').trim();
             if (!value) return false;
             if (/[?？؟]/.test(value)) return true;
+            const letters = value.replace(/[^\p{L}]/gu, '');
+            if (!letters) return false;
             if (value.split(/\s+/).filter(Boolean).length >= 2) return true;
-            return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/.test(value) && value.length >= 4;
+            const dense = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u1100-\u11ff\u0600-\u06ff]/.test(value);
+            return letters.length >= (dense ? 2 : 3);
+        }
+
+        // Karsi taraf "anlamadim" dediginde otomatik yeniden soyleyis:
+        // gelen satir yalniz kisa bir "ne?/anlamadim/tekrar eder misin?" ifadesiyse
+        // ve kullanicinin "Söyledim" ile son onayladigi cumle 2 dakikadan yeniyse
+        // normal otomatik cevap yerine o cumle icin rephrase_of istegi gider.
+        // Eslesme tum ifade uzerindendir (noktalama/aksan atilir); cok kisa ve
+        // belirsiz kaliplar (え, ne, 何) yalniz soru isaretiyle kabul edilir.
+        const NOT_UNDERSTOOD_PHRASES = [
+            'what', 'sorry', 'pardon', 'come again', 'excuse me', 'huh', 'i dont understand',
+            'i didnt understand', 'i didnt get that', 'can you repeat that', 'could you repeat that', 'say that again',
+            'que', 'como', 'perdon', 'no entiendo', 'no te entiendo', 'puedes repetir', 'repite por favor',
+            'was', 'wie bitte', 'nochmal', 'ich verstehe nicht', 'ich habe das nicht verstanden',
+            'quoi', 'comment', 'je ne comprends pas', 'vous pouvez repeter', 'repetez',
+            'cosa', 'come', 'non capisco', 'puoi ripetere',
+            'o que', 'nao entendi', 'pode repetir',
+            'что', 'повторите', 'не понял', 'не поняла', 'не понимаю', 'еще раз', 'ещё раз',
+            'え', 'もう一度', 'もう一回', '何', 'なに', 'わかりません', 'もう一度お願いします',
+            '什么', '再说一遍', '请再说一遍', '我不明白', '听不懂',
+            '뭐라고요', '뭐라고', '다시 말해 주세요', '못 알아들었어요',
+            'ماذا', 'عفوا', 'لم افهم', 'ممكن تعيد',
+            'ne', 'efendim', 'anlamadim', 'tekrar eder misin', 'tekrar eder misiniz'
+        ];
+        const _normalizeNotUnderstood = value => String(value || '').normalize('NFD')
+            .replace(/\p{M}/gu, '').normalize('NFC').toLowerCase().replace(/ı/g, 'i')
+            .replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+        const _notUnderstoodSet = new Set(NOT_UNDERSTOOD_PHRASES.map(_normalizeNotUnderstood));
+        const LAST_SAID_MAX_AGE_MS = 2 * 60 * 1000;
+        let _lastSaidConfirmation = null;  // {text, at}: "Söyledim" ile son onaylanan yabanci cumle
+        function isNotUnderstoodPhrase(text) {
+            const raw = String(text || '').trim();
+            if (!raw || raw.length > 60) return false;
+            const normalized = _normalizeNotUnderstood(raw);
+            if (!normalized || !_notUnderstoodSet.has(normalized)) return false;
+            return normalized.length > 2 || /[?？؟]/.test(raw);
+        }
+        function tryAutoRephrase(id, text, button) {
+            const idKey = String(id);
+            const last = _lastSaidConfirmation;
+            if (!last || Date.now() - last.at > LAST_SAID_MAX_AGE_MS || !isNotUnderstoodPhrase(text)) return false;
+            // Bu satir icin normal otomatik cevap yerine yalniz bu istek gider.
+            if (_autoAnswerRequested.has(idKey) || (window._activeAnswerRequests || {})[idKey]) return true;
+            _autoAnswerRequested.add(idKey);
+            rephraseAnswer(id, last.text, button);
+            return true;
         }
         function scheduleAutoAnswer(id, text, button) {
             const idKey = String(id);
@@ -6536,6 +6590,8 @@
                 .then(r => r.json())
                 .then(data => {
                     if (data.success) {
+                        // Karsi taraf hemen "anlamadim" derse bu cumle yeniden soylenir.
+                        _lastSaidConfirmation = {text, at: Date.now()};
                         if (data.persisted === false) {
                             showAlert(data.warning || 'Bu oturumda kaydedildi, ancak diske yazılamadı.', 'warning');
                         } else {

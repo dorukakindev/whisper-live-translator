@@ -20,9 +20,12 @@ function renderQuickPhrases() {
     const list = document.getElementById('quickPhrasesList');
     if (!list) return;
     const sel = document.getElementById('aiTargetLang');
-    const lang = sel ? sel.value : '';
+    const lang = quickPhrasesLang();
     const langLabelEl = document.getElementById('quickPhrasesLang');
-    if (langLabelEl) langLabelEl.textContent = sel ? '(' + (sel.options[sel.selectedIndex]?.textContent || lang) + ')' : '';
+    if (langLabelEl) {
+        const selected = sel ? (sel.options[sel.selectedIndex]?.textContent || sel.value) : '';
+        langLabelEl.textContent = sel ? '(' + (sel.value === 'auto' && lang ? `${selected} · ${lang.toUpperCase()}` : selected) + ')' : '';
+    }
     const phrases = quickPhrasesFor(lang);
     // Panel acikken cevap dili degistiyse "Benim cümlelerim" de yeni dile gore dolar.
     if (document.getElementById('quickPhrasesPanel')?.open && _saidPhrasesLang !== lang) loadSaidPhrases();
@@ -30,14 +33,18 @@ function renderQuickPhrases() {
         list.innerHTML = `<div style="font-size:12px; color:var(--text-muted); padding:4px 0;">Bu cevap dili için hazır kalıp yok. Mevcut: Japonca, İngilizce, İspanyolca, Almanca, Fransızca, İtalyanca, Portekizce, Rusça, Korece, Çince, Arapça.</div>`;
         return;
     }
-    list.innerHTML = phrases.map((p, index) => `
+    const builtinCount = (QUICK_PHRASES[lang] || []).length;
+    list.innerHTML = phrases.map((p, index) => index < builtinCount ? `
         <button type="button" class="quick-phrase-choice" data-on-click="chooseQuickPhrase(${index})">${escapeHtml(p.tr)}</button>
-    `).join('');
+    ` : `<span class="user-phrase">
+        <button type="button" class="quick-phrase-choice" data-on-click="chooseQuickPhrase(${index})">📌 ${escapeHtml(p.tr)}</button>
+        <button type="button" class="user-phrase-remove" aria-label="${escapeHtml(p.tr)} kalıbını kaldır" title="Kalıbı kaldır" data-on-click="removeUserPhrase(${index - builtinCount})">✕</button>
+    </span>`).join('');
 }
 
 // Hazır okunuşları ortak okuma yüzeyine taşır; ağ isteği oluşturmaz.
 function chooseQuickPhrase(index) {
-    const lang = document.getElementById('aiTargetLang').value;
+    const lang = quickPhrasesLang();
     const phrase = quickPhrasesFor(lang)[index];
     if (!phrase) return;
     selectReplyTarget('quick-phrase', phrase.tr, true);
@@ -59,6 +66,17 @@ function loadUserPhrases() {
     } catch (_) { return {}; }
 }
 
+// Kalip dili: cevap dili 'auto' iken (ko/pt/fi/sk/az zorunlu olarak auto)
+// once "Karşı taraf" secimi, o da yoksa son tespit edilen karsi taraf dili.
+function quickPhrasesLang() {
+    const target = document.getElementById('aiTargetLang')?.value || '';
+    if (target && target !== 'auto') return target;
+    const other = document.getElementById('otherPartyLang')?.value || '';
+    if (other && other !== 'auto') return other;
+    const detected = String(window._lastOtherPartyLang || '').toLowerCase();
+    return /^[a-z]{2,3}$/.test(detected) && detected !== 'tr' ? detected : '';
+}
+
 function quickPhrasesFor(lang) {
     const own = loadUserPhrases()[lang];
     const valid = Array.isArray(own) ? own.filter(p => p && typeof p.t === 'string' && p.t.trim()
@@ -72,18 +90,19 @@ let _saidPhrasesLang = '';
 let _saidPhrasesGeneration = 0;
 
 function loadSaidPhrasesWhenOpen(element) {
-    if (element.open) loadSaidPhrases();
+    // Tespit edilen dil kapaliyken degismis olabilir: kaliplar da tazelenir.
+    if (element.open) { renderQuickPhrases(); loadSaidPhrases(); }
 }
 
 async function loadSaidPhrases() {
     const host = document.getElementById('saidPhrasesList');
     if (!host) return;
-    const lang = document.getElementById('aiTargetLang')?.value || '';
+    const lang = quickPhrasesLang();
     const generation = ++_saidPhrasesGeneration;
     _saidPhrases = [];
     _saidPhrasesLang = lang;
-    if (!lang || lang === 'auto') {
-        host.textContent = 'Cümlelerini görmek için cevap dilini seç.';
+    if (!lang) {
+        host.textContent = 'Cümlelerini görmek için karşı tarafın dilini seç.';
         return;
     }
     host.textContent = 'Yükleniyor…';
@@ -109,6 +128,7 @@ async function loadSaidPhrases() {
             ${p.romanized ? `<div class="okunus-text">${escapeHtml(p.romanized)}</div>` : ''}
             ${p.turkish ? `<div class="said-phrase-meaning">${escapeHtml(p.turkish)}${Number(p.count) > 1 ? ` · ${Math.floor(Number(p.count))}×` : ''}</div>` : ''}
             <button type="button" class="quick-phrase-choice" ${added ? 'disabled' : ''} data-on-click="addSaidPhrase(${index}, this)">${added ? '✓ Kalıplarda' : '📌 Kalıplara ekle'}</button>
+            <button type="button" class="said-phrase-forget" aria-label="${escapeHtml(p.text)} cümlesini unut" data-on-click="forgetSaidPhrase(${index}, this)">✕ unut</button>
         </div>`;
     }).join('');
 }
@@ -120,10 +140,145 @@ function addSaidPhrase(index, button) {
     const entry = {tr: String(phrase.turkish || phrase.text).trim(), t: phrase.text.trim(), o: String(phrase.romanized || '').trim()};
     const all = loadUserPhrases();
     const list = Array.isArray(all[lang]) ? all[lang].filter(p => p && p.t !== entry.t) : [];
+    // Sinir doluysa en eski kalip sessizce dusurulmez; kullanici once birini kaldirir.
+    if (list.length >= USER_PHRASES_MAX) {
+        showAlert(`Bu dilde en fazla ${USER_PHRASES_MAX} kalıp tutulur. Yenisini eklemek için önce bir kalıbı kaldır.`, 'warning');
+        return;
+    }
     list.push(entry);
-    all[lang] = list.slice(-USER_PHRASES_MAX);
+    all[lang] = list;
     whisperStorage.setItem(USER_PHRASES_KEY, JSON.stringify(all));
     if (button) { button.disabled = true; button.textContent = '✓ Kalıplarda'; }
     // Ayni dilde "Benim cümlelerim" yeniden cekilmez; yalniz hazir kalip dugmeleri tazelenir.
     renderQuickPhrases();
+}
+
+function removeUserPhrase(index) {
+    const lang = quickPhrasesLang();
+    const all = loadUserPhrases();
+    if (!lang || !Array.isArray(all[lang]) || !all[lang][index]) return;
+    all[lang].splice(index, 1);
+    if (!all[lang].length) delete all[lang];
+    whisperStorage.setItem(USER_PHRASES_KEY, JSON.stringify(all));
+    renderQuickPhrases();
+    // "Benim cümlelerim"deki ekle dugmesi yeniden acilsin.
+    if (document.getElementById('quickPhrasesPanel')?.open) loadSaidPhrases();
+}
+
+// --- Kullanici kaliplarini disa/ice aktar (JSON). Ice aktarilan veri
+// bicim, tip, uzunluk ve dil basina sinir icin dogrulanir; mevcutla
+// birlestirilir, ayni yabanci cumle (t) tekrar eklenmez. ---
+const USER_PHRASES_IMPORT_MAX_BYTES = 256 * 1024;
+
+function exportUserPhrases() {
+    const data = loadUserPhrases();
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'whisper-kaliplarim.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function openUserPhrasesImport() {
+    document.getElementById('userPhrasesImport')?.click();
+}
+
+// Ham nesneyi dogrular; gecerli girdileri {dil: [{tr,t,o}]} olarak dondurur.
+function sanitizeUserPhrases(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Dosya biçimi geçersiz.');
+    const result = {};
+    let skipped = 0;
+    for (const [lang, items] of Object.entries(raw).slice(0, 50)) {
+        if (!/^[a-z]{2,3}$/.test(lang) || !Array.isArray(items)) { skipped++; continue; }
+        const valid = [];
+        for (const item of items.slice(0, 200)) {
+            const ok = item && typeof item === 'object' && typeof item.t === 'string' && typeof item.tr === 'string'
+                && typeof item.o === 'string' && item.t.trim() && item.t.length <= 500
+                && item.tr.length <= 300 && item.o.length <= 500;
+            if (ok) valid.push({tr: item.tr.trim() || item.t.trim(), t: item.t.trim(), o: item.o.trim()});
+            else skipped++;
+        }
+        if (valid.length) result[lang] = valid;
+    }
+    return {phrases: result, skipped};
+}
+
+async function importUserPhrases(input) {
+    const file = input?.files?.[0];
+    if (input) input.value = '';
+    if (!file) return;
+    try {
+        if (file.size > USER_PHRASES_IMPORT_MAX_BYTES) throw new Error('Dosya çok büyük (en fazla 256 KB).');
+        let raw;
+        try { raw = JSON.parse(await file.text()); } catch (_) { throw new Error('Dosya geçerli JSON değil.'); }
+        const {phrases, skipped} = sanitizeUserPhrases(raw);
+        const all = loadUserPhrases();
+        let added = 0, overflow = 0;
+        for (const [lang, items] of Object.entries(phrases)) {
+            const list = Array.isArray(all[lang]) ? all[lang] : [];
+            const seen = new Set(list.map(p => p && p.t));
+            for (const item of items) {
+                if (seen.has(item.t)) continue;
+                if (list.length >= USER_PHRASES_MAX) { overflow++; continue; }
+                list.push(item); seen.add(item.t); added++;
+            }
+            if (list.length) all[lang] = list;
+        }
+        whisperStorage.setItem(USER_PHRASES_KEY, JSON.stringify(all));
+        renderQuickPhrases();
+        const notes = [];
+        if (skipped) notes.push(`${skipped} geçersiz kayıt atlandı`);
+        if (overflow) notes.push(`${overflow} kalıp dil başına ${USER_PHRASES_MAX} sınırı nedeniyle eklenmedi`);
+        showAlert(`${added} kalıp içe aktarıldı.` + (notes.length ? ' ' + notes.join('; ') + '.' : ''), overflow || skipped ? 'warning' : 'success');
+    } catch (error) {
+        showAlert(error.message || 'Kalıplar içe aktarılamadı.', 'error');
+    }
+}
+
+// "Benim cümlelerim" backend'de kalici tutulur (Temizle silmez): tek cumle
+// ya da tumu /api/said_phrases/forget ile unutulur, sonra liste yenilenir.
+async function postForgetSaidPhrases(body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+        const response = await fetch('/api/said_phrases/forget', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body), signal: controller.signal
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) throw new Error(data.error || 'Cümleler silinemedi.');
+        return data;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function forgetSaidPhrase(index, button) {
+    const phrase = _saidPhrases[index];
+    if (!phrase) return;
+    if (button) button.disabled = true;
+    try {
+        await postForgetSaidPhrases({text: phrase.text});
+        loadSaidPhrases();
+    } catch (error) {
+        if (button) button.disabled = false;
+        showAlert(error.name === 'AbortError' ? 'Sunucu yanıt vermedi; cümle silinemedi.' : error.message, 'error');
+    }
+}
+
+async function forgetAllSaidPhrases(button) {
+    if (!confirm('Bu bilgisayarda saklanan tüm "Benim cümlelerim" kayıtları silinecek. Bu işlem geri alınamaz. Emin misiniz?')) return;
+    if (button) button.disabled = true;
+    try {
+        const data = await postForgetSaidPhrases({all: true});
+        showAlert(`${Number(data.removed) || 0} cümle silindi.`, 'success');
+        loadSaidPhrases();
+    } catch (error) {
+        showAlert(error.name === 'AbortError' ? 'Sunucu yanıt vermedi; cümleler silinemedi.' : error.message, 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
 }
