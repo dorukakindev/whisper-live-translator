@@ -410,10 +410,18 @@ function createOverlayWindow() {
 
     restrictWindowNavigation(overlayWindow.webContents, `http://localhost:${PORT}`);
     overlayWindow.webContents.on('did-finish-load', () => {
-        if (!pendingOverlayCommand || !overlayWindow || overlayWindow.isDestroyed()) return;
-        overlayWindow.webContents.send('overlay-command', pendingOverlayCommand);
-        pendingOverlayCommand = null;
+        const command = takePendingOverlayCommand();
+        if (!command || !overlayWindow || overlayWindow.isDestroyed()) return;
+        overlayWindow.webContents.send('overlay-command', command);
     });
+    // Yukleme basarisizsa bekleyen komut dakikalar sonra (yeniden yuklemede)
+    // kendiliginden calmasin.
+    overlayWindow.webContents.on('did-fail-load', (_event, _code, _desc, _url, isMainFrame) => {
+        if (isMainFrame !== false) pendingOverlayCommand = null;
+    });
+    // Oyun tuslari yalniz overlay gorunurken sistem genelinde tutulur.
+    overlayWindow.on('show', registerOverlayGameKeys);
+    overlayWindow.on('hide', unregisterOverlayGameKeys);
     overlayWindow.loadURL(`http://localhost:${PORT}/overlay`);
     overlayWindow.once('ready-to-show', () => {
         if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.showInactive();
@@ -435,6 +443,7 @@ function createOverlayWindow() {
         overlayLocked = false;
         overlayWindow = null;
         pendingOverlayCommand = null;
+        unregisterOverlayGameKeys();
         syncOverlayTrayState();
     });
     syncOverlayTrayState();
@@ -458,10 +467,22 @@ function toggleOverlayWindow() {
 // mevcut pencerede kilidi acar; burada yalniz one getirilir).
 // ─────────────────────────────────────────────────────────────────────────
 const REPEAT_PHRASE_ACCELERATOR = 'CommandOrControl+Shift+F1';
+const OVERLAY_COMMAND_TTL_MS = 5000;
 let repeatPhraseShortcut = false;
 let pendingOverlayCommand = null;
 
-function sendOverlayCommand(command) {
+// Bekleyen komutu al ve sil; ~5 sn'den eskiyse (yavas/basarisiz yukleme)
+// sesli kalip artik baglamsiz olur, atilir.
+function takePendingOverlayCommand() {
+    const command = pendingOverlayCommand;
+    pendingOverlayCommand = null;
+    if (!command || Date.now() - command.sentAt > OVERLAY_COMMAND_TTL_MS) return null;
+    return command;
+}
+
+function sendOverlayCommand(rawCommand) {
+    // Overlay de ayni damgayla gec gelen komutu yok sayar.
+    const command = { ...rawCommand, sentAt: Date.now() };
     if (overlayWindow && !overlayWindow.isDestroyed()) {
         overlayWindow.showInactive();
         overlayWindow.moveTop();
@@ -480,6 +501,71 @@ function sendOverlayCommand(command) {
 
 function showRepeatPhrase() {
     sendOverlayCommand({ type: 'repeat-phrase' });
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Overlay oyun tuslari (istege bagli, varsayilan KAPALI): overlay showInactive
+// ile acildigi icin odak almaz; oyundayken 1-4/Bosluk ona ulasmaz. Bu global
+// kisayollar YALNIZ overlay gorunurken kayitlidir. Varsayilan kapali, cunku
+// Ctrl+Shift+1..5 baska uygulamalarda (or. Excel sayi bicimleri) kullanilir;
+// overlay acikken bunlari sessizce gasp etmek surpriz olurdu.
+// ─────────────────────────────────────────────────────────────────────────
+const OVERLAY_GAME_KEYS = [
+    ['CommandOrControl+Shift+1', { type: 'zoom-option', index: 0 }],
+    ['CommandOrControl+Shift+2', { type: 'zoom-option', index: 1 }],
+    ['CommandOrControl+Shift+3', { type: 'zoom-option', index: 2 }],
+    ['CommandOrControl+Shift+4', { type: 'zoom-option', index: 3 }],
+    ['CommandOrControl+Shift+5', { type: 'next-group' }],
+];
+let overlayGameKeysEnabled = null; // null: henuz store'dan okunmadi
+let overlayGameKeysRegistered = [];
+
+function isOverlayGameKeysEnabled() {
+    if (overlayGameKeysEnabled === null) {
+        overlayGameKeysEnabled = Boolean(store && store.get('overlayGameKeys') === true);
+    }
+    return overlayGameKeysEnabled;
+}
+
+function sendOverlayKeyCommand(command) {
+    // Kisayol overlay acmaz; yalniz gorunur ve yuklu overlay'e gider.
+    if (!overlayWindow || overlayWindow.isDestroyed() || !overlayWindow.isVisible()
+            || overlayWindow.webContents.isLoading()) return;
+    overlayWindow.webContents.send('overlay-command', { ...command, sentAt: Date.now() });
+}
+
+function registerOverlayGameKeys() {
+    if (!isOverlayGameKeysEnabled() || overlayGameKeysRegistered.length
+            || !overlayWindow || overlayWindow.isDestroyed() || !overlayWindow.isVisible()) return;
+    const failed = [];
+    for (const [accelerator, command] of OVERLAY_GAME_KEYS) {
+        if (globalShortcut.register(accelerator, () => sendOverlayKeyCommand(command))) {
+            overlayGameKeysRegistered.push(accelerator);
+        } else {
+            failed.push(accelerator);
+        }
+    }
+    if (failed.length) console.warn(`Overlay oyun tuslari alinamadi: ${failed.join(', ')}`);
+}
+
+function unregisterOverlayGameKeys() {
+    for (const accelerator of overlayGameKeysRegistered) globalShortcut.unregister(accelerator);
+    overlayGameKeysRegistered = [];
+}
+
+function setOverlayGameKeysEnabled(enabled) {
+    overlayGameKeysEnabled = Boolean(enabled);
+    if (store) store.set('overlayGameKeys', overlayGameKeysEnabled);
+    if (!overlayGameKeysEnabled) {
+        unregisterOverlayGameKeys();
+        return;
+    }
+    registerOverlayGameKeys();
+    const visible = overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible();
+    if (visible && !overlayGameKeysRegistered.length) {
+        dialog.showErrorBox('Kısayol Kaydedilemedi',
+            'Ctrl+Shift+1–5 başka bir uygulama tarafından kullanılıyor olabilir.');
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -907,6 +993,12 @@ function createTray() {
                 ? `Anlamadım / tekrar eder misin (${REPEAT_PHRASE_ACCELERATOR})`
                 : 'Anlamadım / tekrar eder misin (kısayol alınamadı)',
             click: () => showRepeatPhrase()
+        },
+        {
+            label: 'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, Ctrl+Shift+5 sonraki grup)',
+            type: 'checkbox',
+            checked: isOverlayGameKeysEnabled(),
+            click: (menuItem) => setOverlayGameKeysEnabled(menuItem.checked)
         },
         {
             label: `Yakalama PTT — seçili ses kaynağı (${GLOBAL_PTT_ACCELERATOR})`,

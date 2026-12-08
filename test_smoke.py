@@ -303,7 +303,36 @@ def test_answer_cache():
         result['ok'] = True
         ok = client.post('/api/generate_ai_response', json=failed_body).get_json()
         check(ok.get('success') is True and not ok.get('cached'), 'basarisiz sonuc onbellege yazildi')
+
+        F = buyedektir._is_formulaic_message
+        for text_in, expected in (('Hellooo!!', True), ('adios', True), ('ありがとう。', True),
+                                  ('Evet', False), ('Sounds good', False), ('Tamam', False),
+                                  ('No problem', False)):
+            check(F(text_in) is expected, f'kalip siniflandirmasi yanlis: {text_in!r}')
+
+        # Konusma ilerledikten sonra: yalniz selam/tesekkur/veda isabet eder;
+        # onaylar, sorular ve rephrase_of eski kurala gore onbellegi atlar.
+        for i in range(3):
+            buyedektir.transcriber.conversation_turns.append(
+                {'role': 'other', 'text': f'turn {i}', 'turkish': None})
+        for formula in ('Thanks', 'ありがとう'):
+            before = len(calls)
+            client.post('/api/generate_ai_response', json=dict(body, text=formula))
+            hit = client.post('/api/generate_ai_response', json=dict(body, text=formula)).get_json()
+            check(len(calls) == before + 2 and hit.get('cached') is True,
+                  f'cok turlu baglamda kalip {formula!r} isabet etmedi: {len(calls) - before}')
+        for short in ('Sounds good', 'Evet', 'Where are you from?'):
+            before = len(calls)
+            for _ in range(2):
+                client.post('/api/generate_ai_response', json=dict(body, text=short))
+            check(len(calls) == before + 4, f'baglama bagli kisa mesaj onbellege alindi: {short!r}')
+        before = len(calls)
+        for _ in range(2):
+            client.post('/api/generate_ai_response',
+                        json=dict(body, text='Thanks', rephrase_of='Thanks a lot'))
+        check(len(calls) == before + 4, 'rephrase_of onbellegi kullandi')
     finally:
+        buyedektir.transcriber.conversation_turns.clear()
         responder.answer_question = saved_fn
         responder.api_key = saved_key
         buyedektir._answer_cache_clear()
@@ -325,7 +354,12 @@ class _FakeStreamResponse:
         return False
 
     def iter_lines(self):
-        yield from self._lines
+        for line in self._lines:
+            if isinstance(line, BaseException):
+                raise line
+            if callable(line):
+                line = line()  # gecikmeli parca (sure siniri testleri)
+            yield line
 
     def json(self):
         return self._body
@@ -377,6 +411,31 @@ def test_user_profile_note():
         client.post('/api/clear')
         check(client.get('/api/user_profile').get_json().get('note') == 'Adim Deniz, Izmirliyim.',
               '/api/clear kimlik notunu sildi')
+
+        # Gizlilik: not hata/uyari loglarina (exc_info dahil) dusmemeli.
+        log_buffer = io.StringIO()
+        handler = logging.StreamHandler(log_buffer)
+        handler.setLevel(logging.DEBUG)
+        handler.setFormatter(logging.Formatter('%(message)s'))
+        watched = [logging.getLogger('buyedektir'), logging.getLogger('werkzeug'), logging.getLogger()]
+        for lg in watched:
+            lg.addHandler(handler)
+        original_post = buyedektir._http_session.post
+
+        def failing_post(*a, **k):
+            raise buyedektir.requests.ConnectionError('ag yok')
+        buyedektir._http_session.post = failing_post
+        responder.answer_question = saved_fn
+        try:
+            client.post('/api/user_profile', json={'note': 'Adim Deniz, Izmirliyim.'})
+            client.post('/api/generate_ai_response', json=dict(body, request_id='log-1'))
+        finally:
+            buyedektir._http_session.post = original_post
+            for lg in watched:
+                lg.removeHandler(handler)
+        logged = log_buffer.getvalue()
+        check(logged and 'Adim Deniz' not in logged and 'Izmirliyim' not in logged,
+              'kimlik notu loga dustu')
     finally:
         client.post('/api/user_profile', json={'note': ''})
         responder.answer_question = saved_fn
@@ -426,12 +485,85 @@ def test_answer_streaming():
         check(any(len(e['options']) == 1 for e in events),
               f'ilk secenek tamamlaninca erken olay gitmedi: {[len(e["options"]) for e in events]}')
 
+        first_samples = buyedektir.transcriber._latency_samples['ai_first']
+        first_count = len(first_samples)
+        sio.get_received()
+        client.post('/api/generate_ai_response', json=dict(body, request_id='s-first'))
+        check(len(first_samples) == first_count + 1,
+              f'ai_first istek basina tek kayit degil: {len(first_samples) - first_count}')
+        latency = client.get('/api/stats').get_json()['latency']
+        check(set(latency.get('ai_first') or {}) == set(latency['translation']),
+              'latency.ai_first bicimi farkli')
+
         posts.clear()
         mode['stream_ok'] = False
         r2 = client.post('/api/generate_ai_response', json=dict(body, request_id='s-2')).get_json()
         check(r2.get('success') is True and len(r2.get('options', [])) == 4, f'akissiz geri donus bozuk: {r2}')
-        check(posts.count(True) == 2 and posts.count(False) == 2, f'geri donus sirasi yanlis: {posts}')
+        # Paralel ikinci cagri reddi zaten gormus olabilir: 1 ya da 2 akis denemesi.
+        check(1 <= posts.count(True) <= 2 and posts.count(False) == 2, f'geri donus sirasi yanlis: {posts}')
+        posts.clear()
+        client.post('/api/generate_ai_response', json=dict(body, request_id='s-3'))
+        check(posts == [False, False], f'akis reddi hatirlanmadi, bosa tur atildi: {posts}')
+        mode['stream_ok'] = True
+        buyedektir._endpoint_caps.clear()
+
+        # Dogrudan akis senaryolari (tek cagri).
+        full = payload_text('kisa olumlu')
+        lines = _sse_lines(full)
+        scenarios = {}
+
+        def run(stream_response, snapshot=None):
+            posts.clear()
+            buyedektir._endpoint_caps.clear()
+            buyedektir._http_session.post = lambda url, json=None, **kw: (
+                (posts.append(True) or stream_response) if kw.get('stream')
+                else fake_post(url, json=json, **kw))
+            out = responder.answer_question('kisa olumlu', json_mode=True,
+                                            on_stream_text=lambda _t: None,
+                                            response_snapshot=snapshot)
+            buyedektir._http_session.post = fake_post
+            return (out or {}).get('response'), list(posts)
+
+        cut = lines[:6] + [buyedektir.requests.ConnectionError('koptu')]
+        scenarios['kopma_icerikli'] = run(_FakeStreamResponse(200, lines=cut))
+        check(scenarios['kopma_icerikli'][1] == [True] and full.startswith(scenarios['kopma_icerikli'][0] or '#'),
+              f"icerikli kopmada cift cagri/yanlis metin: {scenarios['kopma_icerikli']}")
+        scenarios['kopma_bos'] = run(_FakeStreamResponse(200, lines=[buyedektir.requests.ConnectionError('koptu')]))
+        check(scenarios['kopma_bos'] == (full, [True, False]),
+              f"icerik yokken akissiz yola dusulmedi: {scenarios['kopma_bos']}")
+        scenarios['http400'] = run(_FakeStreamResponse(400, body={'error': 'x'}))
+        check(scenarios['http400'] == (full, [True, False]), f"400 geri donusu bozuk: {scenarios['http400']}")
+        scenarios['json'] = run(_FakeStreamResponse(
+            200, body={'choices': [{'message': {'content': full}}]}, content_type='application/json'))
+        check(scenarios['json'] == (full, [True]), f"event-stream olmayan yanit kullanilmadi: {scenarios['json']}")
+        scenarios['donesiz'] = run(_FakeStreamResponse(200, lines=[ln for ln in lines if ln != b'data: [DONE]']))
+        check(scenarios['donesiz'] == (full, [True]), f"[DONE]'siz bitis bozuk: {scenarios['donesiz']}")
+
+        def slow_line(line):
+            return lambda: (time.sleep(0.25), line)[1]
+        started = time.monotonic()
+        snapshot = dict(responder.snapshot_response_request(), deadline=time.monotonic() + 1.3)
+        text_out, slow_posts = run(_FakeStreamResponse(200, lines=[slow_line(ln) for ln in lines]), snapshot)
+        elapsed = time.monotonic() - started
+        check(elapsed < 2.0 and slow_posts == [True] and text_out and len(text_out) < len(full),
+              f'akis sure sinirini asti: {elapsed:.2f}sn {slow_posts} {len(text_out or "")}')
+
+        # Rota zaman asimi: akistan gelmis tamamlanmis secenek nihai liste sayilir.
+        option_end = full.index('}') + 1
+        head = [b'data: ' + json.dumps({'choices': [{'delta': {'content': full[:option_end]}}]}).encode()]
+        stall = [lambda: (time.sleep(2.5), b'data: [DONE]')[1]]
+        buyedektir._http_session.post = lambda url, json=None, **kw: _FakeStreamResponse(200, lines=head + stall)
+        saved_deadline = buyedektir._AI_ANSWER_DEADLINE_S
+        buyedektir._AI_ANSWER_DEADLINE_S = 1.5
+        try:
+            r4 = client.post('/api/generate_ai_response', json=dict(body, request_id='s-4')).get_json()
+        finally:
+            buyedektir._AI_ANSWER_DEADLINE_S = saved_deadline
+        check(r4.get('success') is True and r4.get('timed_out') is True and r4.get('options'),
+              f'zaman asiminda akistan gelen secenek gosterilmedi: {r4}')
+        time.sleep(1.2)  # takilan sahte akis thread'i bitsin
     finally:
+        buyedektir._endpoint_caps.clear()
         buyedektir._http_session.post = original_post
         responder.api_key, responder.response_provider = saved
         buyedektir._answer_cache_clear()
@@ -617,13 +749,24 @@ def test_say_this_contract():
         return {'provider': 'openai_official', 'openai': {'api_key': 'test-key'},
                 'source_lang': source_lang, 'target_lang': target_lang}
 
-    responder.answer_question = lambda prompt, **kw: {'response': json.dumps(
-        {'translation': 'Arigatou', 'romanized': 'arigatoo'})}
+    calls = []
+
+    def fake_answer(prompt, **kw):
+        calls.append(kw)
+        return {'response': json.dumps({'translation': 'Arigatou', 'romanized': 'arigatoo'})}
+
+    saved_translate = t.translator.translate
+    saved_resp_snapshot = responder.snapshot_response_request
+    responder.answer_question = fake_answer
+    responder.snapshot_response_request = lambda: {
+        'provider': 'openai_official', 'api_key': 'test-key', 'url': '', 'model': 'm',
+        'cheap_mode': False}
     t.translator.snapshot_request = fake_snapshot
     t.conversation_turns.clear()
     try:
         for body in ({'text': '', 'target_lang': 'ja'}, {'text': 'a' * 501},
-                     {'text': 'Merhaba', 'target_lang': 'xx'}, ['liste']):
+                     {'text': 'Merhaba', 'target_lang': 'xx'}, ['liste'],
+                     {'text': 'Merhaba', 'target_lang': 'ja', 'stress_marks': 'evet'}):
             r = client.post('/api/say_this', json=body)
             check(r.status_code == 400 and r.get_json()['success'] is False,
                   f'say_this gecersiz istegi kabul etti: {body!r}')
@@ -635,8 +778,44 @@ def test_say_this_contract():
               f'say_this yanit sekli bozuk: {data}')
         check(not t.conversation_turns,
               f"say_this taslagi hafizaya tur ekledi: {list(t.conversation_turns)}")
+        check(data.get('romanization_status') == 'done', f'romanization_status yok: {data}')
+        deadline = (calls[-1].get('response_snapshot') or {}).get('deadline') if calls else None
+        check(deadline is not None and 0 < deadline - time.monotonic() <= 25.5,
+              f'say_this AI cagrisina deadline gecmedi: {calls[-1:]}')
+
+        # DeepL + Japonca: ceviri okunussuz gelir; ikinci AI cagrisi okunus uretir.
+        t.translator.snapshot_request = lambda source_lang=None, target_lang=None: {
+            'provider': 'deepl', 'deepl_api_key': 'k', 'openai': None,
+            'source_lang': source_lang, 'target_lang': target_lang}
+        t.translator.translate = lambda *a, **kw: 'ありがとう'
+        calls.clear()
+        responder.answer_question = lambda prompt, **kw: (
+            calls.append(kw) or {'response': json.dumps({'romanized': 'arigatoo'})})
+        data = client.post('/api/say_this', json={
+            'text': 'Teşekkürler', 'target_lang': 'ja', 'stress_marks': True}).get_json()
+        check(data.get('success') and data.get('romanization_status') == 'done'
+              and data.get('romanized') and len(calls) == 1
+              and calls[0].get('response_snapshot', {}).get('deadline'),
+              f'DeepL okunus ikinci cagrisi calismadi: {data} {calls}')
+        responder.answer_question = lambda prompt, **kw: None
+        data = client.post('/api/say_this', json={'text': 'Teşekkürler', 'target_lang': 'ja'}).get_json()
+        check(data.get('success') is True and data.get('romanization_status') == 'missing'
+              and data.get('romanized') == '', f'okunussuz sonuc missing donmedi: {data}')
+
+        # Ayni metin icin es zamanli istek 409; yuva birakilinca yeniden kabul.
+        with buyedektir.app.app_context():
+            slot, _err = buyedektir._begin_ai_request('say', 'Teşekkürler')
+        try:
+            r = client.post('/api/say_this', json={'text': 'Teşekkürler', 'target_lang': 'ja'})
+            check(r.status_code == 409, f'es zamanli say_this 409 almadi: {r.status_code}')
+        finally:
+            buyedektir._finish_ai_request(slot)
+        r = client.post('/api/say_this', json={'text': 'Teşekkürler', 'target_lang': 'ja'})
+        check(r.status_code == 200, f'say_this yuvasi birakilmadi: {r.status_code}')
     finally:
         responder.answer_question = saved_fn
+        responder.snapshot_response_request = saved_resp_snapshot
+        t.translator.translate = saved_translate
         t.translator.snapshot_request = saved_snapshot
         t.conversation_turns.clear()
         t.conversation_turns.extend(saved_turns)

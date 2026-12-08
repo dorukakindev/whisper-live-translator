@@ -430,6 +430,68 @@ def _answer_cache_put(key, payload):
             _answer_cache.popitem(last=False)
 
 
+def _formulaic_key(text):
+    """Kalip karsilastirma anahtari: kucuk harf, aksan/noktalama/bosluk yok,
+    uzatilmis harfler tekil ('Hellooo!!' == 'hello', 'adiós' == 'adios')."""
+    folded = unicodedata.normalize('NFKD', str(text or '').casefold())
+    folded = ''.join(ch for ch in folded if not unicodedata.combining(ch))
+    folded = re.sub(r'[\W_]+', '', folded)
+    return re.sub(r'(.)\1+', r'\1', folded)
+
+
+# Yalniz baglamdan GERCEKTEN bagimsiz kaliplar: selamlasma, tesekkur, veda.
+# Evet/hayir/tamam/'sounds good' gibi onaylar BILEREK yok: cevaplari hangi
+# soruya verildigine baglidir; baska bir soruya verilmis 'Evet'in onerileri
+# geri gelmemeli. Listede olmayan kisa mesajlar eski kuralda kalir.
+_FORMULAIC_MESSAGES = frozenset(_formulaic_key(p) for p in (
+    'hello', 'hi', 'hey', 'hi there', 'good morning', 'good afternoon', 'good evening',
+    'good night', 'thanks', 'thank you', 'thank you so much', 'thank you very much',
+    'thanks a lot', 'bye', 'goodbye', 'bye bye', 'see you', 'see you later',
+    'merhaba', 'selam', 'teşekkürler', 'teşekkür ederim', 'sağ ol', 'görüşürüz', 'hoşça kal',
+    'hola', 'buenos días', 'buenas noches', 'gracias', 'muchas gracias', 'adiós', 'hasta luego',
+    'hallo', 'guten morgen', 'guten tag', 'danke', 'danke schön', 'vielen dank', 'tschüss',
+    'auf wiedersehen', 'bonjour', 'bonsoir', 'salut', 'merci', 'merci beaucoup', 'au revoir',
+    'ciao', 'buongiorno', 'grazie', 'grazie mille', 'arrivederci',
+    'olá', 'oi', 'bom dia', 'obrigado', 'obrigada', 'muito obrigado', 'tchau', 'adeus',
+    'привет', 'здравствуйте', 'доброе утро', 'добрый день', 'спасибо', 'большое спасибо',
+    'пока', 'до свидания',
+    'こんにちは', 'おはよう', 'おはようございます', 'こんばんは', 'ありがとう',
+    'ありがとうございます', 'さようなら', 'またね',
+    '你好', '您好', '早上好', '谢谢', '谢谢你', '再见',
+    '안녕', '안녕하세요', '감사합니다', '고마워요', '고맙습니다', '안녕히 계세요',
+    'مرحبا', 'السلام عليكم', 'صباح الخير', 'شكرا', 'شكرا جزيلا', 'مع السلامة',
+    'hej', 'tak', 'tack', 'hej då', 'γεια σου', 'ευχαριστώ', 'αντίο',
+    'გამარჯობა', 'მადლობა', 'ahoj', 'ďakujem', 'salam', 'təşəkkür edirəm',
+    'moi', 'hei', 'kiitos', 'näkemiin',
+))
+
+
+def _is_formulaic_message(normalized_text):
+    """Baglamdan bagimsiz selam/tesekkur/veda kalibi mi? (bkz. _FORMULAIC_MESSAGES)"""
+    key = _formulaic_key(normalized_text)
+    return bool(key) and key in _FORMULAIC_MESSAGES
+
+
+# (uc adresi, model) -> {'no_stream'|'no_reasoning': bitis zamani}. Akisi ya da
+# reasoning_effort'u reddeden uca her istekte bosa tur atmamak icin ~10 dk
+# boyunca dogrudan calisan yol kullanilir.
+_ENDPOINT_CAP_TTL_S = 600.0
+_endpoint_caps = {}
+_endpoint_caps_lock = threading.Lock()
+
+
+def _endpoint_cap(url, model, name):
+    with _endpoint_caps_lock:
+        expires = _endpoint_caps.get((url, model), {}).get(name)
+        return expires is not None and time.monotonic() < expires
+
+
+def _endpoint_cap_set(url, model, name):
+    with _endpoint_caps_lock:
+        _endpoint_caps.setdefault((url, model), {})[name] = (
+            time.monotonic() + _ENDPOINT_CAP_TTL_S)
+
+
 _USER_PROFILE_MAX = 300
 _user_profile_note = ''
 _user_profile_lock = threading.Lock()
@@ -1158,6 +1220,7 @@ STRESS_MARK_LANGS = frozenset({'ru', 'es', 'it', 'pt', 'de', 'ar'})
 STRESS_MARK_RULE = """  ═══ VURGU İŞARETİ (ru/es/it/pt/de/ar) ═══
     * Bu dillerde okunuşta her çok heceli kelimenin VURGULU hecesini BÜYÜK harfle yaz,
       diğer harfler küçük kalsın: haraŞO, spaSİbo, komo esTAS, graTSİe, obriGAdu, DANke, şukRAN.
+    * Büyük ı = I, büyük i = İ: bıstra→BIstra, spasibo→spaSİbo.
     * Tek heceli kelimelerde büyük harf kullanma (da, net, si, ja). Cümle başını büyük
       harfle BAŞLATMA; büyük harf YALNIZ vurgu demektir.
     * Diğer dillerde (ja, zh, ko vb.) büyük harf kullanma."""
@@ -1681,16 +1744,24 @@ def _join_japanese_particles(text):
             joined.append(token)
     return ' '.join(joined)
 
-_STRESS_OPEN, _STRESS_CLOSE = '', ''
+# Ozel kullanim alani (PUA) isaretleri; kaynakta KACIS dizisiyle yazilir ki
+# gorunmez ham karakterler bir duzenlemede sessizce silinmesin.
+_STRESS_OPEN, _STRESS_CLOSE = '\ue000', '\ue001'
 _TR_UPPER_MAP = str.maketrans({'i': 'İ', 'ı': 'I'})
 
 
-def _mark_stress_runs(text):
+def _mark_stress_runs(text, lang=''):
     """Vurgu icin yazilmis BUYUK harf gruplarini isaretle ve kucult.
 
     Yalniz karisik harfli kelimede ve yalniz ilk harf buyuk DEGILSE vurgu
     sayilir: cumle basi buyuk harfi ('Hola') veya tamami buyuk kelime ('DA')
-    vurgu degildir, eskisi gibi kucuk harfe iner."""
+    vurgu degildir, eskisi gibi kucuk harfe iner. Rusca vurgu grubunda ASCII
+    'I' ы sesidir ('BIStra' -> bıstra); и icin model 'İ' yazar."""
+    def lower_stressed(ch):
+        if lang == 'ru' and ch == 'I':
+            return 'ı'
+        return _turkish_lower(ch)
+
     def word(match):
         w = match.group(0)
         letters = [ch for ch in w if ch.isalpha()]
@@ -1704,30 +1775,63 @@ def _mark_stress_runs(text):
             if ch.isupper() != in_upper:
                 out.append(_STRESS_OPEN if ch.isupper() else _STRESS_CLOSE)
                 in_upper = ch.isupper()
-            out.append(_turkish_lower(ch) if ch.isupper() else ch)
+            out.append(lower_stressed(ch) if ch.isupper() else ch)
         if in_upper:
             out.append(_STRESS_CLOSE)
         return ''.join(out)
     return re.sub(r'[^\W\d_]+', word, str(text))
 
 
-def _apply_stress_runs(text):
-    """Isaretli gruplari Turkce buyuk harfe cevir (i->İ, ı->I), isaretleri sil."""
-    text = re.sub(
-        _STRESS_OPEN + '([^' + _STRESS_OPEN + _STRESS_CLOSE + ']*)' + _STRESS_CLOSE,
-        lambda m: m.group(1).translate(_TR_UPPER_MAP).upper(), text)
-    return text.replace(_STRESS_OPEN, '').replace(_STRESS_CLOSE, '')
+def _split_stress_marks(text):
+    """Isaretleri cikar: (isaretsiz metin, vurgulu karakter indeksleri)."""
+    plain, stressed, inside = [], set(), False
+    for ch in text:
+        if ch == _STRESS_OPEN:
+            inside = True
+        elif ch == _STRESS_CLOSE:
+            inside = False
+        else:
+            if inside:
+                stressed.add(len(plain))
+            plain.append(ch)
+    return ''.join(plain), stressed
 
 
 def _normalize_turkish_pronunciation(text, lang_code, *, phonetic=False, stress_marks=False):
     """Modelin okunuş çıktısını Türkçe okunabilir pratik forma yaklaştır.
 
     stress_marks: acikken STRESS_MARK_LANGS dillerinde modelin BUYUK harfle
-    yazdigi vurgulu hece korunur; kapaliyken davranis birebir eskisidir."""
-    if not stress_marks or _normalize_lang_code(lang_code) not in STRESS_MARK_LANGS or not text:
+    yazdigi vurgulu hece korunur; kapaliyken davranis birebir eskisidir.
+    Harfler HER ZAMAN isaretsiz normalizasyonun sonucudur: isaretler kelime
+    icinde kelime-siniri/bosluk kurallarini (el ş -> eşş, kabl -> kabıl) bozabildigi icin vurgu
+    yalniz hizalanabilen harflere tasinir; hizalanamayan kisim kucuk kalir."""
+    lang = _normalize_lang_code(lang_code)
+    if not stress_marks or lang not in STRESS_MARK_LANGS or not text:
         return _normalize_pronunciation_core(text, lang_code, phonetic=phonetic)
-    marked = _mark_stress_runs(text)
-    return _apply_stress_runs(_normalize_pronunciation_core(marked, lang_code, phonetic=phonetic))
+    marked_input = _mark_stress_runs(text, lang)
+    lowered_input, input_stress = _split_stress_marks(marked_input)
+    # Referans: vurgu kucultulmus girdinin NORMAL (vurgusuz) sonucu.
+    reference = _normalize_pronunciation_core(lowered_input, lang_code, phonetic=phonetic)
+    if not input_stress or not reference:
+        return reference
+    marked_out, out_stress = _split_stress_marks(
+        _normalize_pronunciation_core(marked_input, lang_code, phonetic=phonetic))
+    if marked_out == reference:
+        upper_at = out_stress
+    else:
+        # Guvenlik agi: isaretli sonuc farkli harf uretti; vurguyu yalniz
+        # referansla birebir eslesen bloklara tasi.
+        from difflib import SequenceMatcher
+        upper_at = set()
+        matcher = SequenceMatcher(None, marked_out, reference, autojunk=False)
+        for a, b_start, size in matcher.get_matching_blocks():
+            for k in range(size):
+                if a + k in out_stress:
+                    upper_at.add(b_start + k)
+    return ''.join(
+        ch.translate(_TR_UPPER_MAP).upper() if i in upper_at and ch.isalpha() else ch
+        for i, ch in enumerate(reference))
+
 
 
 def _normalize_pronunciation_core(text, lang_code, *, phonetic=False):
@@ -2643,7 +2747,11 @@ class OpenAIResponder:
 
             deadline = snap.get('deadline')
             result = None
-            if on_stream_text is not None and provider != 'anthropic':
+            if (provider != 'anthropic' and 'reasoning_effort' in payload
+                    and _endpoint_cap(request_url, model_name, 'no_reasoning')):
+                payload.pop('reasoning_effort', None)
+            if (on_stream_text is not None and provider != 'anthropic'
+                    and not _endpoint_cap(request_url, model_name, 'no_stream')):
                 result = self._stream_chat_completion(
                     request_url, self._build_headers(request_key, provider),
                     payload, deadline, on_stream_text)
@@ -2674,6 +2782,7 @@ class OpenAIResponder:
                             and 'reasoning_effort' in payload
                             and 'reasoning' in (response.text or '').lower()):
                         payload.pop('reasoning_effort', None)
+                        _endpoint_cap_set(request_url, model_name, 'no_reasoning')
                         logger.warning("Model reasoning_effort desteklemiyor, parametresiz yeniden deneniyor")
                         continue
                     if (response.status_code in (429, 500, 502, 503, 504) and not transient_retried
@@ -2739,25 +2848,43 @@ class OpenAIResponder:
     def _stream_chat_completion(self, url, headers, payload, deadline, on_text):
         """OpenAI uyumlu ucta SSE akisi. Basarida akissiz yanitla ayni bicimde
         {'choices': [...], 'usage': {...}} doner; akis desteklenmez, hata
-        verir ya da bos kalirsa None (cagiran akissiz yola duser)."""
+        verir ya da HIC icerik gelmezse None (cagiran akissiz yola duser).
+        Icerik geldikten sonra kopma veya sure siniri: o ana kadarki metin doner
+        (kesik JSON'u _salvage_answer_options kurtarir); ayni istek akissiz
+        olarak yeniden yapilmaz (cift ucret, gosterilmis secenekler kaybolurdu)."""
         timeout = _provider_timeout(deadline)
         if timeout is None:
             return None
         stream_payload = dict(payload, stream=True, stream_options={'include_usage': True})
+        model = payload.get('model')
         parts = []
         usage = {}
         try:
             with _http_session.post(url, headers=headers, json=stream_payload,
                                     timeout=timeout, stream=True) as response:
                 if response.status_code != 200:
-                    logger.info(f"Akis kullanilamadi (HTTP {response.status_code}); akissiz deneniyor")
+                    status = response.status_code
+                    if (status == 400 and 'reasoning_effort' in payload
+                            and 'reasoning' in (response.text or '').lower()):
+                        # Akissiz yol da ayni parametreyle reddedilmesin.
+                        payload.pop('reasoning_effort', None)
+                        _endpoint_cap_set(url, model, 'no_reasoning')
+                    elif 400 <= status < 500 and status not in (401, 408, 429):
+                        # Kalici istemci hatasi: uc akisi/stream_options'u desteklemiyor.
+                        _endpoint_cap_set(url, model, 'no_stream')
+                    logger.info(f"Akis kullanilamadi (HTTP {status}); akissiz deneniyor")
                     return None
                 content_type = str(response.headers.get('Content-Type') or '').lower()
                 if 'text/event-stream' not in content_type:
                     # Uc stream'i yok sayip tek JSON dondurduyse onu kullan.
+                    _endpoint_cap_set(url, model, 'no_stream')
                     result = response.json()
                     return result if isinstance(result, dict) else None
                 for line in response.iter_lines():
+                    if deadline is not None and time.monotonic() >= deadline:
+                        # Kesintisiz ama yavas akis butceyi asmasin; elde olanla don.
+                        logger.warning("Akis sure sinirinda kesildi; kismi metinle devam")
+                        break
                     if not line or not line.startswith(b'data:'):
                         continue
                     data = line[5:].strip()
@@ -2778,8 +2905,10 @@ class OpenAIResponder:
                             except Exception as cb_err:
                                 logger.warning(f"Akis geri cagrisi hatasi: {cb_err}")
         except Exception as exc:
-            logger.warning(f"Akis yarida kaldi ({type(exc).__name__}); akissiz deneniyor")
-            return None
+            if not parts:
+                logger.warning(f"Akis basarisiz ({type(exc).__name__}); akissiz deneniyor")
+                return None
+            logger.warning(f"Akis yarida kaldi ({type(exc).__name__}); kismi metinle devam")
         if not parts:
             return None
         return {'choices': [{'message': {'content': ''.join(parts)}}], 'usage': usage}
@@ -3744,6 +3873,8 @@ class WhisperWebTranscriber:
             'translation': deque(maxlen=120),
             # Cevap onerisi (answer) toplam suresi; onbellek isabetleri haric.
             'ai': deque(maxlen=120),
+            # Ilk 'ai_options_partial' yayinina kadar gecen sure.
+            'ai_first': deque(maxlen=120),
         }
 
         # Terim sozlugu localStorage'dan her backend baslangicinda geri gonderilir.
@@ -7064,11 +7195,14 @@ def _schedule_mic_slot_guard(recording_id):
     timer.start()
 
 
-def _translate_turkish_for_speech(full_text, target_lang, translation_request=None):
+def _translate_turkish_for_speech(full_text, target_lang, translation_request=None,
+                                  stress_marks=False, response_snapshot=None):
     """Turkce metni hedef dile cevir ve Turkce okunusunu uret.
 
     Alt-PTT mikrofon yolu ile klavye "Soylemek istedigim su" yolu ortak
-    kullanir. translation/romanized ve durum alanlarini dondurur."""
+    kullanir. translation/romanized ve durum alanlarini dondurur.
+    response_snapshot: 'deadline' tasiyabilir (AI cagrisinin sure siniri);
+    mikrofon yolu vermez, davranisi degismez."""
     # Translate and Romanize
     translation = ""
     romanized = ""
@@ -7114,7 +7248,7 @@ def _translate_turkish_for_speech(full_text, target_lang, translation_request=No
             f"{SIMPLE_ARABIC_STYLE_RULES if target_lang == 'ar' else ''}\n\n"
             f"{SIMPLE_CHINESE_STYLE_RULES if target_lang == 'zh' else ''}\n\n"
             f"{TURKISH_PRONUNCIATION_RULES}\n\n"
-            f"{_build_pronunciation_guide(target_lang)}\n\n"
+            f"{_build_pronunciation_guide(target_lang, stress_marks)}\n\n"
             f"CIKTI SADECE TEK SATIR GECERLI JSON OLSUN, başka açıklama yazma. Format:\n"
             f"{{\"translation\":\"{target_lang_name} dilindeki çeviri\",\"romanized\":\"Türkçe harflerle okunuş\"}}\n\n"
             f"{translation_request.get('glossary_note', '')}\n\n"
@@ -7124,14 +7258,16 @@ def _translate_turkish_for_speech(full_text, target_lang, translation_request=No
         logger.info("Translating and romanizing mic text with OpenAI...")
         ai_result = transcriber.openai_responder.answer_question(
             prompt, json_mode=True, model_type="translation", reasoning="minimal",
-            translation_snapshot=openai_request,
+            translation_snapshot=openai_request, response_snapshot=response_snapshot,
         )
         if ai_result:
             raw = ai_result.get('response', '').strip()
             try:
                 parsed = json.loads(_clean_json_object(raw))
                 translation = parsed.get('translation', '').strip()
-                romanized = _normalize_turkish_pronunciation(parsed.get('romanized', '').strip(), target_lang, phonetic=True)
+                romanized = _normalize_turkish_pronunciation(
+                    parsed.get('romanized', '').strip(), target_lang, phonetic=True,
+                    stress_marks=stress_marks)
                 romanized = _apply_exact_pronunciation_override(
                     translation, romanized, target_lang,
                     transcriber.get_glossary_snapshot()
@@ -7170,6 +7306,8 @@ def _translate_turkish_for_speech(full_text, target_lang, translation_request=No
     # icerir; ja/zh/ko/ar'da ise boyle bir harf haritasi YOK (kanji/kana,
     # hanzi, Hangul, Arap harfleri oldugu gibi kalir) — o dillerde bos birak.
     if not romanized and translation and target_lang not in ('tr', 'ja', 'zh', 'ko', 'ar'):
+        # Vurgu isareti burada uygulanmaz: girdi modelin buyuk-harf vurgulu
+        # okunusu degil, yabanci yazimdir (cumle basi buyuk harf vurgu sanilir).
         romanized = _normalize_turkish_pronunciation(translation, target_lang)
     if target_lang == 'tr':
         romanization_status = 'not_needed'
@@ -7182,6 +7320,41 @@ def _translate_turkish_for_speech(full_text, target_lang, translation_request=No
         'translation_status': translation_status,
         'romanization_status': romanization_status,
     }
+
+
+def _romanize_translation_only(translation, target_lang, response_snapshot,
+                               translation_snapshot=None, stress_marks=False):
+    """Hazir ceviri icin YALNIZ Turkce okunus uret (kisa ikinci AI cagrisi).
+    DeepL ya da bozuk JSON yolunda ja/zh/ko/ar okunussuz kaldiginda kullanilir.
+    Basarisizsa '' doner; cagiran 'missing' durumunu korur."""
+    prompt = (
+        "Aşağıda EN ALTTA 'METİN' olarak verilen yabancı dildeki cümlenin, bir "
+        "Türk'ün sesli okuyacağı Türkçe harflerle okunuşunu yaz. Çeviri YAPMA.\n\n"
+        f"{TURKISH_PRONUNCIATION_RULES}\n\n"
+        f"{_build_pronunciation_guide(target_lang, stress_marks)}\n\n"
+        "CIKTI SADECE TEK SATIR GECERLI JSON OLSUN. Format:\n"
+        "{\"romanized\":\"Türkçe harflerle okunuş\"}\n\n"
+        f"METİN: {translation}"
+    )
+    ai_result = transcriber.openai_responder.answer_question(
+        prompt, json_mode=True,
+        model_type='translation' if translation_snapshot else 'response',
+        reasoning='minimal', max_tokens=400,
+        translation_snapshot=translation_snapshot,
+        response_snapshot=response_snapshot,
+    )
+    if not ai_result:
+        return ''
+    try:
+        parsed = json.loads(_clean_json_object(str(ai_result.get('response') or '')))
+        romanized = _normalize_turkish_pronunciation(
+            str(parsed.get('romanized') or '').strip(), target_lang,
+            phonetic=True, stress_marks=stress_marks)
+    except Exception as exc:
+        logger.warning(f"Okunus ikinci cagrisi cozumlenemedi ({type(exc).__name__})")
+        return ''
+    return _apply_exact_pronunciation_override(
+        translation, romanized, target_lang, transcriber.get_glossary_snapshot()) or ''
 
 
 def process_mic_audio(
@@ -7823,7 +7996,27 @@ def say_this():
     target_lang = _resolve_spoken_target_lang((raw_lang or 'auto').strip().lower() or 'auto')
     if target_lang not in transcriber._LANG_INITIAL_PROMPTS:
         return jsonify({'success': False, 'error': 'Somut bir hedef dil seçin.'}), 400
+    stress_marks, stress_error = _bool_field(data, 'stress_marks', False)
+    if stress_error:
+        return stress_error
 
+    # Ayni metin icin es zamanli ikinci istek 409; yuva her yolda birakilir.
+    slot, busy_error = _begin_ai_request('say', text)
+    if busy_error:
+        return busy_error
+    try:
+        return _say_this_unlocked(text, target_lang, stress_marks)
+    finally:
+        _finish_ai_request(slot)
+
+
+# say_this uctan uca butcesi (ceviri + gerekirse okunus ikinci cagrisi).
+_SAY_THIS_DEADLINE_S = 25.0
+# Okunus ikinci cagrisi yalniz bu kadar sure kaldiysa denenir.
+_SAY_THIS_MIN_ROMANIZE_S = 3.0
+
+
+def _say_this_unlocked(text, target_lang, stress_marks):
     translation_request = transcriber.translator.snapshot_request(
         source_lang='TR', target_lang=target_lang.upper())
     if target_lang != 'tr':
@@ -7837,8 +8030,13 @@ def say_this():
                             'error': 'Çeviri servisi yapılandırılmamış (API anahtarı yok).'}), 503
     translation_request['glossary_note'] = transcriber.get_glossary_prompt(
         target_lang, include_pronunciation=True)
+    deadline = time.monotonic() + _SAY_THIS_DEADLINE_S
+    response_snapshot = dict(
+        transcriber.openai_responder.snapshot_response_request(), deadline=deadline)
     try:
-        speech = _translate_turkish_for_speech(text, target_lang, translation_request)
+        speech = _translate_turkish_for_speech(
+            text, target_lang, translation_request,
+            stress_marks=stress_marks, response_snapshot=response_snapshot)
     except Exception as exc:
         _record_health_error('say_this_failed')
         logger.error(f"say_this cevirisi basarisiz ({type(exc).__name__})")
@@ -7846,11 +8044,31 @@ def say_this():
     translation = speech['translation']
     if speech['translation_status'] == 'failed' or not translation:
         return jsonify({'success': False, 'error': 'Çeviri alınamadı; tekrar deneyin.'}), 502
+    romanized = speech['romanized'] or ''
+    romanization_status = speech['romanization_status']
+    if romanization_status == 'missing':
+        # DeepL/bozuk JSON yolunda ja/zh/ko/ar okunussuz kalir: AI anahtari
+        # varsa yalniz okunus icin kisa ikinci cagri (ceviri anahtari oncelikli).
+        translation_ai = translation_request.get('openai') or {}
+        if not translation_ai.get('api_key'):
+            translation_ai = None
+        if ((translation_ai or response_snapshot.get('api_key'))
+                and deadline - time.monotonic() >= _SAY_THIS_MIN_ROMANIZE_S):
+            try:
+                romanized = _romanize_translation_only(
+                    translation, target_lang, response_snapshot,
+                    translation_snapshot=translation_ai, stress_marks=stress_marks)
+            except Exception as exc:
+                logger.warning(f"say_this okunus cagrisi basarisiz ({type(exc).__name__})")
+                romanized = ''
+            if romanized.strip():
+                romanization_status = 'done'
     # Sonuc mikrofon yolu gibi yalniz bir TASLAKTIR: konusma hafizasina ancak
     # kullanici 'Söyledim' (/api/mark_said) dediginde girer.
     return jsonify({
         'success': True, 'translation': translation,
-        'romanized': speech['romanized'] or '',
+        'romanized': romanized,
+        'romanization_status': romanization_status,
         'target_lang': target_lang, 'turkish': text,
     })
 
@@ -8250,7 +8468,7 @@ def generate_ai_response():
                         f"ayni anlami tekrar onerme, konusmayi ILERI tasi.\n\n"
                     )
             # Kimlik notu degisken kuyruga girer (statik on-ek onbellegi bozulmaz);
-            # context_block uzerinden cevap onbellek anahtarina da katilir.
+            # Cevap onbellek anahtarina ayrica katilir (kalip mesajda baglam cikar).
             profile_note = _get_user_profile_note()
             if profile_note:
                 context_block += (
@@ -8336,6 +8554,11 @@ def generate_ai_response():
                 transcriber.openai_responder.snapshot_response_request(),
                 deadline=time.monotonic() + _AI_ANSWER_DEADLINE_S)
             timed_out = False
+            # Her cagrinin akistan gelen son metni: zaman asiminda elde olani
+            # gostermek icin (bkz. FuturesTimeoutError dali).
+            stream_texts = [''] * len(style_splits)
+            first_emit = {'done': False}
+            first_emit_lock = threading.Lock()
 
             def _emit_partial_options(raw_text):
                 """Tamamlanan secenekleri 'ai_options_partial' ile hemen ilet."""
@@ -8354,14 +8577,23 @@ def generate_ai_response():
                             'options': partial_entries,
                             'detected_lang': partial_detected,
                         })
+                        # Arayuz rozeti (latency.ai_first): ilk secenegin ekrana
+                        # cikma suresi; onbellek isabeti bu yoldan gecmez.
+                        with first_emit_lock:
+                            is_first = not first_emit['done']
+                            first_emit['done'] = True
+                        if is_first:
+                            transcriber._record_latency(
+                                'ai_first', (time.perf_counter() - request_started) * 1000.0)
                 except Exception as emit_err:
                     logger.warning("Kismi oneri socket olayi gonderilemedi: %s", emit_err)
 
-            def _make_stream_callback():
+            def _make_stream_callback(call_index):
                 # Akan JSON'da yeni bir secenek objesi kapandikca erken yayinla.
                 state = {'seen': 0, 'scanned': 0}
 
                 def _on_text(partial_raw):
+                    stream_texts[call_index] = partial_raw
                     new_part = partial_raw[state['scanned']:]
                     state['scanned'] = len(partial_raw)
                     if '}' not in new_part:
@@ -8381,13 +8613,20 @@ def generate_ai_response():
             normalized_text = re.sub(
                 r'\s+', ' ', unicodedata.normalize('NFC', text).strip().casefold())
             # rephrase_of varken onbellek ne okunur ne yazilir (cache_key None kalir).
+            # Kalip mesajlar (yalniz selam/tesekkur/veda; bkz.
+            # _is_formulaic_message) cevabi gecmise bagli olmadigi icin baglamsiz
+            # anahtarla her turda isabet eder; kimlik notu ve stress_marks yine
+            # anahtardadir. Diger kisa mesajlar (sorular, evet/tamam gibi onaylar)
+            # eski kuralda: yalniz bos/tek turlu baglamda, baglam anahtara katilarak.
+            formulaic = _is_formulaic_message(normalized_text)
             if (not rephrase_of and len(normalized_text) <= _ANSWER_CACHE_MAX_TEXT
-                    and len(recent_turns) <= 1):
+                    and (formulaic or len(recent_turns) <= 1)):
                 cache_key = json.dumps([
                     normalized_text, target_lang, style_lang, tone, response_length,
                     response_snapshot.get('provider'), response_snapshot.get('model'),
                     bool(stress_marks),
-                    context_block, glossary_note,
+                    '' if formulaic else context_block, glossary_note,
+                    profile_note,
                 ], ensure_ascii=False)
                 cached = _answer_cache_get(cache_key)
                 if cached:
@@ -8407,7 +8646,7 @@ def generate_ai_response():
                     json_mode=True,
                     max_tokens=1800 if response_length == 'detailed' else token_cap,
                     response_snapshot=response_snapshot,
-                    on_stream_text=_make_stream_callback() if request_id else None,
+                    on_stream_text=_make_stream_callback(call_index) if request_id else None,
                 )
                 future_order[fut] = call_index
 
@@ -8448,6 +8687,11 @@ def generate_ai_response():
                     f"Paralel cevap cagrisi 30sn'de bitmedi; "
                     f"{done_count}/{len(future_order)} sonucla devam ediliyor"
                 )
+                # Bitmeyen cagrinin akistan gelmis kismi metni nihai listeye
+                # katilsin (kesik JSON'daki tamamlanmis secenekler kurtarilir).
+                for idx, partial_text in enumerate(list(stream_texts)):
+                    if not raws[idx] and partial_text:
+                        raws[idx] = partial_text
 
             if not any(raws):
                 if timed_out:
@@ -8513,6 +8757,8 @@ def generate_ai_response():
                 # basarili istekler; onbellek isabeti yukarida erken doner.
                 transcriber._record_latency(
                     'ai', (time.perf_counter() - request_started) * 1000.0)
+                if timed_out:
+                    payload['timed_out'] = True
                 return jsonify(payload)
 
             # Ham/model-bozuk ciktiyi Turkce anlam gibi gostermek kullaniciyi

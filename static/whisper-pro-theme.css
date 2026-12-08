@@ -2165,3 +2165,6 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .reading-group-nav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; }
 .reading-group-nav[hidden] { display: none; }
 .reading-group-position { min-width: 4em; text-align: center; color: var(--wp-text-secondary); font-variant-numeric: tabular-nums; }
+
+/* "Söylemek istediğim şu": okunuş üretilemedi uyarısı. */
+.say-this-romanization-warning { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--warning, #f5a524); background: var(--wp-subtle); color: var(--wp-text); font-size: 13px; font-weight: 600; }

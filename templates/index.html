@@ -5492,21 +5492,30 @@
         function renderLatencyBadge(latency) {
             const badge = document.getElementById('latencyBadge');
             if (!badge) return;
-            if (!isCapturing || !latency) { badge.hidden = true; return; }
+            // Kayit durduysa ya da baglanti koptuysa (gec donen yoklama dahil)
+            // bayat deger ekranda kalmasin: rozet gizlenir.
+            if (!isCapturing || !_socketConnected || !latency) { badge.hidden = true; return; }
             const fmt = value => {
                 const number = Number(value);
                 if (value == null || value === '' || !Number.isFinite(number)) return '—';
                 return number >= 1000 ? `${(number / 1000).toFixed(1)} sn` : `${Math.round(number)} ms`;
             };
             const pair = stage => `${fmt(stage && stage.p50_ms)}/${fmt(stage && stage.p95_ms)}`;
-            // Backend AI gecikmesini 'ai' (ya da 'answer') anahtariyla verebilir; yoksa '—'.
+            // AI icin once ilk secenek suresi (ai_first) gosterilir; toplam sure
+            // ('ai', eski surumlerde 'answer') ipucunda kalir. ai_first yoksa toplam.
             const ai = latency.ai || latency.answer || null;
-            badge.textContent = `ASR ${pair(latency.asr)} · AI ${pair(ai)}`;
-            badge.title = 'Gecikme p50/p95: transkripsiyon ve AI cevabı';
+            const aiFirst = latency.ai_first || null;
+            badge.textContent = aiFirst
+                ? `ASR ${pair(latency.asr)} · AI ilk ${pair(aiFirst)}`
+                : `ASR ${pair(latency.asr)} · AI ${pair(ai)}`;
+            badge.title = `Gecikme p50/p95 · Transkripsiyon ${pair(latency.asr)}`
+                + (aiFirst ? ` · AI ilk seçenek ${pair(aiFirst)}` : '')
+                + ` · AI toplam ${pair(ai)}`;
             badge.hidden = false;
         }
         async function pollLatencyBadge() {
-            if (_latencyPollBusy || !isCapturing || !_socketConnected) return;
+            if (!isCapturing || !_socketConnected) { renderLatencyBadge(null); return; }
+            if (_latencyPollBusy) return;
             _latencyPollBusy = true;
             try {
                 const response = await fetch('/api/stats', typeof AbortSignal !== 'undefined' && AbortSignal.timeout

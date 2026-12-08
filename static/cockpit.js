@@ -217,7 +217,9 @@ async function sayThis() {
     try {
         const response = await fetch('/api/say_this', {
             method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
-            body:JSON.stringify({text, target_lang:lang})
+            body:JSON.stringify({text, target_lang:lang,
+                // Vurgu ayari; backend yalniz bool kabul eder.
+                stress_marks: document.getElementById('stressMarksToggle')?.checked === true})
         });
         // JSON olmayan hata sayfasi kullaniciya ham ayristirma hatasi gostermesin.
         const data = await response.json().catch(() => ({}));
@@ -232,7 +234,24 @@ async function sayThis() {
         renderReplyCockpit(id, [{translation:data.translation, turkish:text,
             romanized:data.romanized || ''}], data.target_lang || lang, label, false);
         input.value = '';
-        setCockpitValue('sayThisStatus', 'Hazır. Okunuşu sesli oku; 1 ile okuma modunu aç.');
+        // Okunus uretilemediyse (AI saglayicisi/anahtari yok) kartta acik uyari.
+        const romanizationFailed = ['missing', 'failed'].includes(data.romanization_status);
+        if (romanizationFailed) {
+            const card = document.querySelector('#replyCockpitOptions .reply-option-card');
+            if (card && !card.querySelector('.say-this-romanization-warning')) {
+                const warning = document.createElement('div');
+                warning.className = 'say-this-romanization-warning';
+                warning.setAttribute('role', 'status');
+                warning.dataset.state = 'warn';
+                warning.textContent = 'Okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli)';
+                const topline = card.querySelector('.reply-option-topline');
+                if (topline) topline.after(warning);
+                else card.prepend(warning);
+            }
+        }
+        setCockpitValue('sayThisStatus', romanizationFailed
+            ? 'Çeviri hazır, okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli).'
+            : 'Hazır. Okunuşu sesli oku; 1 ile okuma modunu aç.', romanizationFailed ? 'warn' : '');
     } catch (error) {
         const message = error.name === 'AbortError' ? 'İstek zaman aşımına uğradı. Tekrar dene.' : error.message;
         setCockpitValue('sayThisStatus', message, 'error');

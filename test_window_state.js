@@ -59,6 +59,8 @@ function harness(saved, displays = [primary], withTray = false) {
         GLOBAL_PTT_ACCELERATOR: 'test', globalPttEnabled: false,
         repeatPhraseShortcut: true, REPEAT_PHRASE_ACCELERATOR: 'test', pendingOverlayCommand: null,
         showRepeatPhrase() {},
+        registerOverlayGameKeys() {}, unregisterOverlayGameKeys() {}, takePendingOverlayCommand: () => null,
+        isOverlayGameKeysEnabled: () => false, setOverlayGameKeysEnabled() {},
         store: {get: () => saved, set: (key, value) => writes.push([key, JSON.parse(JSON.stringify(value))])},
         screen: {getPrimaryDisplay: () => primary, getAllDisplays: () => displays},
         BrowserWindow: FakeWindow,

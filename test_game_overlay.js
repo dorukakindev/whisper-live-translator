@@ -31,6 +31,8 @@ const ctx = vm.createContext({
     restrictWindowNavigation() {},
     restoreWindowBounds: require('./main_helpers').restoreWindowBounds,
     syncOverlayTrayState() {},
+    // Overlay oyun tuslari ve bekleyen komut main.js'te ayri test edilmez.
+    registerOverlayGameKeys() {}, unregisterOverlayGameKeys() {}, takePendingOverlayCommand: () => null,
 });
 vm.runInContext(source.slice(source.indexOf('function setOverlayLocked('), source.indexOf("ipcMain.handle('overlay-control'")), ctx);
 vm.runInContext(source.slice(source.indexOf('function createOverlayWindow()'), source.indexOf('function toggleOverlayWindow()')), ctx);

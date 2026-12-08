@@ -101,6 +101,8 @@
         .okunus-box.zoomed .okunus-text { font-size: calc(var(--hud-font) + 6px); line-height: 1.3; }
         /* Grup grup okuma: yalniz etkin '/' grubu buyuk; kucuk pencerede de sigar. */
         .group-current { font-size: calc(var(--hud-font) + 8px); font-weight: 600; line-height: 1.25; color: var(--primary); overflow-wrap: anywhere; }
+        .card-warning { color: var(--wp-warning); }
+        .said-note { margin-top: 4px; font-size: 10px; color: var(--text-muted); overflow-wrap: anywhere; }
         .group-meta { margin-top: 2px; font-size: 10px; font-weight: 400; color: var(--text-muted); }
         #cockpitCard { flex-shrink: 0; max-height: 60%; overflow-y: auto; margin: 4px 16px 0; padding: 10px 12px; background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 10px; }
         #cockpitCard[hidden] { display: none; }
@@ -109,6 +111,10 @@
         #sayForm { flex-shrink: 0; display: flex; gap: 6px; padding: 0 20px 6px; }
         #sayForm input { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; font-size: 11px; color: var(--text-main); background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 7px; }
         body.game-locked #sayForm, body.game-locked .cockpit-head button, body.game-locked #cockpitCard .option-actions { display: none; }
+        /* Kilitte global tus (Ctrl+Shift+1-4) ile buyutulen secenek gorunur: yalniz okunus;
+           buyutme kapaninca option-zoom kalkar ve kilit gorunumu eskisine doner. */
+        body.game-locked.option-zoom #answerArea { display: block; }
+        body.game-locked .option-actions, body.game-locked .okunus-box .reply-text { display: none; }
         ::-webkit-scrollbar { width: 5px; }
         ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; }
         @media (max-width: 360px) {
@@ -150,7 +156,7 @@
             <label>Zemin <input id="hudOpacity" type="range" min="40" max="100" value="94" data-on-input="saveHudAppearance()"></label>
             <label><input id="hudOriginal" type="checkbox" checked data-on-change="saveHudAppearance()"> Orijinal metin</label>
         </div>
-        <p>Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Kenarlıksız pencere modu önerilir.</p>
+        <p>Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, Ctrl+Shift+5 sonraki grup. Kenarlıksız pencere modu önerilir.</p>
     </details>
     <footer class="hud-footer"><span id="hudMode" role="status">Kutuyu yerleştir, sonra kilitle</span><button id="lockBtn" type="button" data-on-click="toggleGameLock()">Oyuna kilitle</button></footer>
 
@@ -236,7 +242,7 @@
 
         // Ana penceredeki markAsSaid ile ayni sozlesme: text = soylenen
         // (hedef dil), turkish = Turkce anlam/girdi.
-        function markSaid(text, turkish, btn, romanized, lang) {
+        function markSaid(text, turkish, btn, romanized, lang, onSaid) {
             const reply = String(text || '').trim();
             if (!reply || !btn) return;
             if (btn.dataset.saidState === 'pending' || btn.dataset.saidState === 'done') return;
@@ -267,6 +273,7 @@
                         btn.dataset.saidState = 'done';
                         btn.textContent = '✓ Söylendi';
                         setHudStatus('Kaydedildi: AI bunu söylediğini biliyor');
+                        if (onSaid) onSaid();
                         return;
                     }
                     setHudStatus(data.error || 'Kaydedilemedi');
@@ -321,6 +328,7 @@
                 ${card.t ? `<div class="okunus-label">${escapeHtml(card.t)}</div>` : ''}
                 ${card.tr ? `<div class="reply-text">${escapeHtml(card.tr)}</div>` : ''}
                 ${card.message ? `<div class="reply-text">${escapeHtml(card.message)}</div>` : ''}
+                ${card.warning ? `<div class="reply-text card-warning">${escapeHtml(card.warning)}</div>` : ''}
                 ${actions}`;
             el.hidden = false;
         }
@@ -388,7 +396,12 @@
         }
         if (window.electronAPI?.onOverlayCommand) {
             window.electronAPI.onOverlayCommand(command => {
-                if (command && command.type === 'repeat-phrase') showRepeatPhrase();
+                if (!command) return;
+                // Gec teslim edilen (or. yavas yukleme) komut sesli calmasin.
+                if (Number.isFinite(command.sentAt) && Date.now() - command.sentAt > 5000) return;
+                if (command.type === 'repeat-phrase') showRepeatPhrase();
+                else if (command.type === 'zoom-option') zoomOption(Number(command.index), true);
+                else if (command.type === 'next-group') stepGroup(1);
             });
         }
         if (window.electronAPI?.overlayControl) {
@@ -774,6 +787,20 @@
             });
         }
 
+        // 'Söyledim' sonrasi secenek listesi tek satira kuculur: siradaki
+        // cumlenin onizlemesi/cevirisi net gorunsun. Kart degistiyse dokunma.
+        function collapseSaidOptions() {
+            const area = document.getElementById('answerArea');
+            const saidBox = area && area.querySelector('button[data-action="said"][data-said-state="done"]')?.closest('.okunus-box');
+            if (!saidBox) return;
+            const said = currentOptions[Number(saidBox.dataset.index)];
+            currentOptions = [];
+            zoomedIndex = null;
+            groupIndex = 0;
+            document.body.classList.remove('option-zoom');
+            area.innerHTML = `<div class="said-note">✓ ${escapeHtml(said?.translation || '')}</div>`;
+        }
+
         // Dinamik dugmeler: inline olay yerine tek delegasyon (CSP).
         document.addEventListener('click', event => {
             const btn = event.target.closest('button[data-action]');
@@ -781,13 +808,42 @@
             const action = btn.dataset.action;
             const opt = currentOptions[Number(btn.dataset.index)];
             if (action === 'speak' && opt) speakOverlay(opt.translation, currentAnswerLang);
-            else if (action === 'said' && opt) markSaid(opt.translation, opt.turkish, btn, opt.romanized, currentAnswerLang);
+            else if (action === 'said' && opt) markSaid(opt.translation, opt.turkish, btn, opt.romanized, currentAnswerLang, collapseSaidOptions);
             else if (action === 'rephrase' && opt) requestAnswer(opt.translation || '');
             else if (action === 'card-speak' && cockpitCardData) speakOverlay(cockpitCardData.t, cockpitCardData.lang);
-            else if (action === 'card-said' && cockpitCardData) markSaid(cockpitCardData.t, cockpitCardData.tr, btn, cockpitCardData.o, cockpitCardData.lang);
+            else if (action === 'card-said' && cockpitCardData) {
+                const card = cockpitCardData;
+                // Yalniz onaylanan kart hala ekrandaysa kapat.
+                markSaid(card.t, card.tr, btn, card.o, card.lang, () => { if (cockpitCardData === card) hideCockpitCard(); });
+            }
             else if (action === 'card-rephrase' && cockpitCardData) requestAnswer(cockpitCardData.t || '');
             else if (action === 'card-close') hideCockpitCard();
         });
+
+        // Secenegi buyut. toggle: ayni secenege tekrar basis buyutmeyi kapatir
+        // (global oyun tuslarinda Esc olmadigi icin).
+        function zoomOption(index, toggle) {
+            if (!currentOptions[index]) return false;
+            if (toggle && zoomedIndex === index) {
+                zoomedIndex = null;
+                groupIndex = 0;
+                applyZoom();
+                return true;
+            }
+            if (zoomedIndex !== index) groupIndex = 0;
+            zoomedIndex = index;
+            applyZoom();
+            document.querySelector('#answerArea .okunus-box.zoomed')?.scrollIntoView({ block: 'nearest' });
+            return true;
+        }
+
+        function stepGroup(delta) {
+            const count = okunusGroups(activeGroupedOkunus()).length;
+            if (count < 2) return false;
+            groupIndex = Math.min(Math.max(groupIndex + delta, 0), count - 1);
+            refreshGroupedOkunus();
+            return true;
+        }
 
         // 1-4: secenegi buyut; Esc: once buyutmeyi, sonra karti kapat.
         document.addEventListener('keydown', event => {
@@ -798,21 +854,10 @@
             }
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             if (/^[1-4]$/.test(event.key)) {
-                const index = Number(event.key) - 1;
-                if (!currentOptions[index]) return;
-                event.preventDefault();
-                if (zoomedIndex !== index) groupIndex = 0;
-                zoomedIndex = index;
-                applyZoom();
-                document.querySelector('#answerArea .okunus-box.zoomed')?.scrollIntoView({ block: 'nearest' });
+                if (zoomOption(Number(event.key) - 1, false)) event.preventDefault();
             } else if (event.key === ' ' || event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
                 // Grup grup okuma: Boşluk/→ sonraki, ← onceki grup.
-                const count = okunusGroups(activeGroupedOkunus()).length;
-                if (count < 2) return;
-                event.preventDefault();
-                const next = groupIndex + (event.key === 'ArrowLeft' ? -1 : 1);
-                groupIndex = Math.min(Math.max(next, 0), count - 1);
-                refreshGroupedOkunus();
+                if (stepGroup(event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault();
             } else if (event.key === 'Escape') {
                 if (zoomedIndex !== null) { zoomedIndex = null; groupIndex = 0; applyZoom(); }
                 else hideCockpitCard();
@@ -830,6 +875,9 @@
             if (!text || sayBtn.disabled) return;
             const target = resolveLang(getTargetLang());
             if (!target) { setHudStatus('Önce ana pencerede cevap dilini seç'); return; }
+            // Vurgu tercihi ana pencerenin sakladigi anahtardan; okunamazsa kapali.
+            let stressMarks = false;
+            try { stressMarks = whisperStorage.getItem('stressMarks') === 'true'; } catch (_) { stressMarks = false; }
             sayBtn.disabled = true;
             setHudStatus('Çevriliyor…');
             const controller = new AbortController();
@@ -838,7 +886,7 @@
                 method: 'POST',
                 signal: controller.signal,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text, target_lang: target })
+                body: JSON.stringify({ text, target_lang: target, stress_marks: stressMarks })
             })
                 .then(r => r.json())
                 .then(data => {
@@ -850,8 +898,11 @@
                         tr: text,
                         lang: String(data.target_lang || target).toLowerCase(),
                         rephrase: true,
+                        warning: ['missing', 'failed'].includes(data.romanization_status)
+                            ? 'Okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli)' : '',
                     });
-                    input.value = '';
+                    // Beklerken yazilan yeni metni silme: yalniz gonderilen duruyorsa temizle.
+                    if (input.value.trim() === text) input.value = '';
                     setHudStatus('Okunuşu sesli oku, sonra ✓ Söyledim');
                 })
                 .catch(err => setHudStatus(err && err.name === 'AbortError'

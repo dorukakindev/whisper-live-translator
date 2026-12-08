@@ -125,6 +125,36 @@ class TestOkunusFixtures(unittest.TestCase):
             b._normalize_turkish_pronunciation('Hola / DA', 'es', phonetic=True,
                                                stress_marks=True), 'hola / da')
 
+    def test_stress_on_off_same_letters(self):
+        # (dil, vurgusuz model ciktisi, ayni okunusun vurgulu yazimi)
+        cases = [
+            ('ru', 'haraşo, spasibo', 'haraŞO, spaSİbo'),
+            ('ru', 'bıstra', 'BIstra'),                   # Rusca vurgulu ı (B8)
+            ('ar', 'el shams / kabl', 'el SHAms / KAbl'),  # el+gunes harfi, tam kelime (B6)
+            ('ar', 'şukran', 'şukRAN'),
+            ('es', 'komo estas', 'KOmo esTAS'),
+            ('de', 'zeer gut, danke', 'zeer gut, DANke'),
+            ('it', 'grazie mille', 'GRAzie MIlle'),
+            ('pt', 'obrigado', 'obriGAdo'),
+        ]
+        N = b._normalize_turkish_pronunciation
+        for lang, plain, stressed in cases:
+            with self.subTest(lang=lang, text=stressed):
+                off = N(plain, lang, phonetic=True)
+                on = N(stressed, lang, phonetic=True, stress_marks=True)
+                self.assertEqual(b._turkish_lower(on.replace('I', 'ı')), off)
+                self.assertNotEqual(on, off)              # vurgu en az bir harfte kaldi
+        self.assertEqual(N('BIstra', 'ru', phonetic=True, stress_marks=True), 'BIstra')
+        self.assertEqual(N('el SHAms', 'ar', phonetic=True, stress_marks=True)[:3], 'eşŞ')
+
+    def test_stress_marker_constants(self):
+        # B7: isaretler gorunmez PUA karakteri; kaynakta kacisla yazili olmali.
+        self.assertEqual((b._STRESS_OPEN, b._STRESS_CLOSE), (chr(0xE000), chr(0xE001)))
+        with open(b.__file__, encoding='utf-8') as f:
+            source = f.read()
+        self.assertNotIn(chr(0xE000), source)
+        self.assertNotIn(chr(0xE001), source)
+
     def test_invalid_stress_flag_rejected(self):
         r = _client().post('/api/generate_ai_response', json={
             'text': 'hi', 'mode': 'answer', 'target_lang': 'es',
