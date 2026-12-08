@@ -245,6 +245,36 @@ async function sayThis() {
     }
 }
 
+// Kimlik notu: localStorage kalici kaynaktir; backend'e acilista, her
+// degisiklikte (debounce) ve backend kimligi degisince gonderilir.
+const USER_PROFILE_KEY = 'userProfileNote';
+let _userProfileTimer = null;
+let _userProfileSeq = 0;
+
+function saveUserProfileNote(value) {
+    whisperStorage.setItem(USER_PROFILE_KEY, String(value || '').slice(0, 300));
+    clearTimeout(_userProfileTimer);
+    _userProfileTimer = setTimeout(syncUserProfileNote, 800);
+}
+
+async function syncUserProfileNote() {
+    clearTimeout(_userProfileTimer);
+    _userProfileTimer = null;
+    const seq = ++_userProfileSeq;
+    const note = String(whisperStorage.getItem(USER_PROFILE_KEY) || '').slice(0, 300);
+    try {
+        const response = await fetch('/api/user_profile', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({note})
+        });
+        const data = await response.json().catch(() => ({}));
+        if (seq !== _userProfileSeq) return;
+        if (!response.ok || !data.success) throw new Error(data.error || 'Not kaydedilemedi.');
+        setCockpitValue('userProfileStatus', note ? 'Not kaydedildi.' : '');
+    } catch (error) {
+        if (seq === _userProfileSeq) setCockpitValue('userProfileStatus', 'Not sunucuya gönderilemedi; bu cihazda saklandı.', 'error');
+    }
+}
+
 function toggleOwnReplyMic() {
     if (altPttHeld) finishAltPtt();
     else startOwnReplyMic();
@@ -521,7 +551,8 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
             </div><div class="reply-option-actions">
                 <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} data-on-click="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
                 <button type="button" data-reply-action="copy"${disabledAttr} data-on-click="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
-                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this)">Söyledim</button>
+                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this,'${escapeJsString(romanized)}','${escapeJsString(lang)}')">Söyledim</button>
+                <button type="button" data-reply-action="rephrase" title="Karşı taraf anlamadı: aynı şeyi daha basit söyle"${nativeText.trim() ? '' : ' disabled'} data-on-click="rephraseAnswer('${escapeJsString(String(id))}','${escapeJsString(nativeText)}',this)">🔁 Anlamadı</button>
                 <button type="button" data-reply-action="listen" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',1)">Dinle 1×</button>
                 <button type="button" data-reply-action="listen-slow" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',0.7)">Yavaş 0,7×</button>
                 <button type="button" data-reply-action="save" data-on-click="saveFavorite('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}','${escapeJsString(opt.romanized || '')}','${escapeJsString(lang)}')">Kalıplara kaydet</button>

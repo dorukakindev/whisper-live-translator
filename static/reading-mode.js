@@ -34,10 +34,16 @@ function openReadingMode(okunus, translation, meaning, lang) {
                 <div>
                     <button type="button" aria-label="Okunuş yazısını küçült" data-on-click="changeReadingFont(-0.1)">A−</button>
                     <button type="button" aria-label="Okunuş yazısını büyüt" data-on-click="changeReadingFont(0.1)">A+</button>
+                    <button type="button" class="reading-view-toggle" aria-pressed="false" data-on-click="toggleReadingView()">Tek grup</button>
                     <button type="button" class="reading-close-btn" aria-label="Okuma modunu kapat" data-on-click="closeReadingMode()">Kapat</button>
                 </div>
             </div>
             <div class="reading-okunus" tabindex="0" style="--reading-scale: ${_readingFontScale.toFixed(1)}">${lines.map(l => `<span class="reading-group">${escapeHtml(l)}</span>`).join('<br>')}</div>
+            <div class="reading-group-nav" hidden>
+                <button type="button" aria-label="Önceki okunuş grubu" data-on-click="readingStep(-1)">← Önceki</button>
+                <span class="reading-group-position" aria-live="polite"></span>
+                <button type="button" aria-label="Sonraki okunuş grubu" data-on-click="readingStep(1)">Sonraki →</button>
+            </div>
             ${translation ? `<div class="reading-translation">${escapeHtml(translation)}</div>` : ''}
             ${meaning ? `<div class="reading-meaning">${escapeHtml(meaning)}</div>` : ''}
             ${translation ? `<div class="reading-audio-actions">
@@ -45,9 +51,11 @@ function openReadingMode(okunus, translation, meaning, lang) {
                 <button type="button" class="reading-speak-btn" data-on-click="readingSpeak(0.7)">Yavaş 0,7×</button>
                 <button type="button" class="reading-speak-btn" data-on-click="readingSpeak(0)">Sesi durdur</button>
             </div>` : ''}
-            <div class="reading-hint">1–4 ile seçenek değiştir · Esc ile kapat</div>
+            <div class="reading-hint">1–4 ile seçenek değiştir · Tek grupta Boşluk/→ sonraki, ← önceki · Esc ile kapat</div>
         </div>
     `;
+    _readingGroupIndex = 0;
+    applyReadingView();
     ov.classList.add('visible');
     document.body.classList.add('reading-mode-open');
     ov.querySelector('.reading-close-btn')?.focus();
@@ -94,6 +102,10 @@ function readingSpeak(rate) {
     const show = index => {
         if (token !== _readingHighlightToken) return;
         groups.forEach((el, i) => el.classList.toggle('speaking', i === index));
+        if (readingSingleView() && index !== _readingGroupIndex) {
+            _readingGroupIndex = index;
+            applyReadingView();
+        }
     };
     const groupAt = fraction => {
         let acc = 0;
@@ -130,6 +142,44 @@ function readingSpeak(rate) {
     utter.addEventListener('error', finish);
 }
 
+// --- Tek grup gorunumu: okunusun ' / ' gruplarindan yalniz biri buyuk
+// gosterilir; Bosluk/→ sonraki, ← onceki gruba gecer. Tam gorunum ve
+// karaoke vurgusu korunur; tercih localStorage'da saklanir. ---
+let _readingGroupIndex = 0;
+
+function readingSingleView() {
+    return whisperStorage.getItem('readingSingleGroup') === 'true';
+}
+
+function applyReadingView() {
+    const ov = document.getElementById('readingOverlay');
+    if (!ov) return;
+    const single = readingSingleView();
+    const groups = Array.from(ov.querySelectorAll('.reading-group'));
+    _readingGroupIndex = Math.min(Math.max(0, _readingGroupIndex), Math.max(0, groups.length - 1));
+    ov.querySelector('.reading-okunus')?.classList.toggle('single-group', single);
+    groups.forEach((el, i) => el.classList.toggle('current', i === _readingGroupIndex));
+    const toggle = ov.querySelector('.reading-view-toggle');
+    if (toggle) {
+        toggle.setAttribute('aria-pressed', String(single));
+        toggle.textContent = single ? 'Tam görünüm' : 'Tek grup';
+    }
+    const nav = ov.querySelector('.reading-group-nav');
+    if (nav) nav.hidden = !single || groups.length < 2;
+    const position = ov.querySelector('.reading-group-position');
+    if (position) position.textContent = groups.length ? `${_readingGroupIndex + 1} / ${groups.length}` : '';
+}
+
+function toggleReadingView() {
+    whisperStorage.setItem('readingSingleGroup', readingSingleView() ? 'false' : 'true');
+    applyReadingView();
+}
+
+function readingStep(delta) {
+    _readingGroupIndex += Number(delta) || 0;
+    applyReadingView();
+}
+
 function closeReadingMode() {
     const ov = document.getElementById('readingOverlay');
     if (!ov || !ov.classList.contains('visible')) return;
@@ -155,6 +205,13 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         e.preventDefault();
         closeReadingMode();
+        return;
+    }
+    // Tek grup gorunumunde Bosluk/→ sonraki, ← onceki grup (dugme etkinlestirmesi yerine).
+    if (readingSingleView() && !e.ctrlKey && !e.altKey && !e.metaKey
+            && (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        e.preventDefault();
+        readingStep(e.key === 'ArrowLeft' ? -1 : 1);
         return;
     }
     if (e.key !== 'Tab') return;

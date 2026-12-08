@@ -131,6 +131,73 @@ class TestOkunusFixtures(unittest.TestCase):
             'stress_marks': 'true'})
         self.assertEqual(r.status_code, 400)
 
+    def test_rephrase_of_validation(self):
+        for bad in (123, '', '   ', 'a' * 501):
+            with self.subTest(bad=repr(bad)[:20]):
+                r = _client().post('/api/generate_ai_response', json={
+                    'text': 'Как дела?', 'mode': 'answer', 'target_lang': 'ru',
+                    'rephrase_of': bad})
+                self.assertEqual(r.status_code, 400)
+
+    def test_rephrase_skips_cache_and_enters_tail(self):
+        lang, message, raw = FIXTURES[0][:3]
+        b._answer_cache_clear()
+        try:
+            # Normal cevap onbellege yazilir...
+            r, prompts = self._run(lang, message, raw, None)
+            self.assertTrue(r.get('success'))
+            self.assertEqual(len(prompts), 2)
+            self.assertTrue(all('evet/hayir sorusuysa' in p for p in prompts))
+            self.assertFalse(any('SOYLENEN' in p for p in prompts))
+            # ...ama rephrase onbellegi ne okur ne yazar, her seferinde saglayiciya gider.
+            cache_calls = []
+            for _ in range(2):
+                prompts = []
+
+                def fake(text, **_kw):
+                    prompts.append(text)
+                    return {'response': raw}
+                with patch.object(b.transcriber.openai_responder, 'answer_question', fake), \
+                        patch.object(b.socketio, 'emit', lambda *a, **k: None), \
+                        patch.object(b, '_answer_cache_get',
+                                     lambda *a: cache_calls.append('get')), \
+                        patch.object(b, '_answer_cache_put',
+                                     lambda *a: cache_calls.append('put')):
+                    r = _client().post('/api/generate_ai_response', json={
+                        'text': message, 'mode': 'answer', 'target_lang': lang,
+                        'rephrase_of': 'Всё хорошо, спасибо большое'}).get_json()
+                self.assertTrue(r.get('success'), r)
+                self.assertFalse(r.get('cached'))
+                self.assertEqual(len(prompts), 2)
+                for p in prompts:
+                    tail = p.split('OZEL GOREV', 1)[1]
+                    self.assertIn('SOYLENEN: Всё хорошо, спасибо большое', tail)
+                    self.assertIn(f'IPUCU: {message}', tail)
+                    self.assertNotIn('MESAJ: ', p)
+            self.assertEqual(cache_calls, [])
+        finally:
+            b._answer_cache_clear()
+
+    def test_rephrase_language_comes_from_rephrase_not_turkish_text(self):
+        # 'Soylemek istedigim su' karti: text Turkce niyet, rephrase_of yabanci cumle.
+        prompts = []
+
+        def fake(text, **_kw):
+            prompts.append(text)
+            return {'response': FIXTURES[0][2]}
+        with patch.object(b.transcriber.openai_responder, 'answer_question', fake), \
+                patch.object(b.socketio, 'emit', lambda *a, **k: None):
+            r = _client().post('/api/generate_ai_response', json={
+                'text': 'Teşekkürler', 'mode': 'answer', 'target_lang': 'auto',
+                'rephrase_of': 'Большое спасибо за помощь'}).get_json()
+        self.assertTrue(r.get('success'), r)
+        self.assertEqual(len(prompts), 2)
+        for p in prompts:
+            self.assertIn('RUSÇA (ru)', p)          # dil rephrase_of'tan tespit edildi
+            self.assertNotIn('JAPONCA', p)          # genis auto rehberi degil
+            self.assertIn('IPUCU: Teşekkürler', p)
+        self.assertEqual([o['language'] for o in r['options']], ['ru', 'ru'])
+
     def test_translate_modes_honor_stress(self):
         raw = json.dumps({'translation': 'Хорошо', 'turkish': 'İyi',
                           'romanized': 'haraŞO'})

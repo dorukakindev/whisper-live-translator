@@ -81,12 +81,18 @@ assert(overlay.includes('src="/static/runtime-safety.js"'));
 const win = {};
 Object.defineProperty(win, 'localStorage', {get() {throw Error('denied');}});
 let sent = false;
-const overlayCtx = vm.createContext({window: win, document: {readyState: 'complete', getElementById: () => null}, console: {warn() {}},
+const overlayCtx = vm.createContext({window: win, document: {readyState: 'complete', getElementById: () => null,
+        body: {classList: {remove() {}, toggle() {}}}}, console: {warn() {}},
     AbortController, setTimeout, clearTimeout,
     lastTranscriptId: 1, lastTranscriptText: 'Hello', lastTranscriptRevision: 0, backendInstanceId: 'test',
+    // Overlay kokpit durumu: requestAnswer akis kimligi ve secenek listesini sifirlar.
+    lastTranscriptLang: '', answerRequestSeq: 0, pendingAnswerRequestId: null, currentOptions: [],
+    zoomedIndex: null, groupIndex: 0, currentAnswerLang: '', setHudStatus() {},
     fetch: (url, options) => {assert.strictEqual(JSON.parse(options.body).target_lang, 'auto'); sent = true; return Promise.resolve({json: async () => ({success: true, options: []})});}});
 vm.runInContext(fs.readFileSync('static/runtime-safety.js', 'utf8'), overlayCtx);
 overlayCtx.whisperStorage = win.whisperStorage;
+// Hedef dil yardimcilari gercek overlay kodundan gelir (depolama kapaliyken 'auto').
+vm.runInContext(extract(overlay, '        function getTargetLang()', '        // Sade TTS'), overlayCtx);
 vm.runInContext(extract(overlay, '        const RESPONSE_LENGTHS', '        async function hydrateLatestTranscript()').replace('{{ app_token|tojson }}', '"synthetic"'), overlayCtx);
 overlayCtx.requestAnswer(); assert(sent);
 console.log('13 maddelik rapor frontend testleri gecti');

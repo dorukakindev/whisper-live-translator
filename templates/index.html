@@ -2078,6 +2078,21 @@
                         Açıkken okunuşta vurgulu hece BÜYÜK harfle yazılır (ör. araBA). Yalnız yeni cevap önerilerinde geçerlidir.
                     </div>
                     <script nonce="{{ csp_nonce }}">try { document.getElementById('stressMarksToggle').checked = whisperStorage.getItem('stressMarks') === 'true'; } catch (e) {}</script>
+
+                    <div style="margin-top: 12px;">
+                        <label for="userProfileNote" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
+                            Kendin hakkında kısa not (ad, nereli, ne iş, konuşmanın amacı)
+                        </label>
+                        <textarea id="userProfileNote" maxlength="300" rows="3" style="width: 100%; resize: vertical;"
+                            placeholder="Ör. Adım Deniz, İzmirliyim, yazılımcıyım; otel rezervasyonu için konuşuyorum."
+                            aria-describedby="userProfileWarning userProfileStatus"
+                            data-on-input="saveUserProfileNote(this.value)"></textarea>
+                        <div id="userProfileWarning" style="font-size: 11px; color: var(--warning); margin-top: 4px;">
+                            Bu not cevap önerisi için AI sağlayıcısına gönderilir.
+                        </div>
+                        <div id="userProfileStatus" role="status" style="font-size: 11px; color: var(--text-muted); margin-top: 2px;"></div>
+                    </div>
+                    <script nonce="{{ csp_nonce }}">try { document.getElementById('userProfileNote').value = (whisperStorage.getItem('userProfileNote') || '').slice(0, 300); } catch (e) {}</script>
                     </div>
                 </div>
 
@@ -2514,7 +2529,8 @@
                         <div class="composer-actions"><button type="submit" id="ownReplyTranslate">Çevir ve okunuşu göster</button><button type="button" id="ownReplyMic" aria-pressed="false" data-on-click="toggleOwnReplyMic()">Mikrofonla söyle</button></div>
                         <p id="ownReplyStatus" role="status">Türkçe yaz veya Alt tuşunu basılı tutarak konuş.</p>
                     </form></details>
-                    <details id="quickPhrasesPanel" class="main-quick-phrases"><summary>Hızlı kalıplar <span id="quickPhrasesLang"></span><span class="quick-hint">Tekrar eder misin? · Daha yavaş lütfen</span></summary><div id="quickPhrasesList"></div></details>
+                    <details id="quickPhrasesPanel" class="main-quick-phrases" data-on-toggle="loadSaidPhrasesWhenOpen(this)"><summary>Hızlı kalıplar <span id="quickPhrasesLang"></span><span class="quick-hint">Tekrar eder misin? · Daha yavaş lütfen</span></summary><div id="quickPhrasesList"></div>
+                        <section class="said-phrases" aria-labelledby="saidPhrasesTitle"><h3 id="saidPhrasesTitle">Benim cümlelerim</h3><div id="saidPhrasesList" aria-live="polite"></div></section></details>
                 </div>
                 <div class="reply-cockpit-options" id="replyCockpitOptions">
                     <div class="reply-cockpit-empty"><span class="reply-empty-symbol" aria-hidden="true">Aa</span><strong>Cevabın burada hazırlanacak</strong><span>Gelen konuşmada Cevap öner düğmesine bas.<br>Yabancı dil bilmeden, okunuşu takip ederek yanıt ver.</span></div>
@@ -2801,6 +2817,7 @@
             loadTranslationSettings();
             loadSpeakerSettings();
             loadAIConfig();
+            if (typeof syncUserProfileNote === 'function') syncUserProfileNote();
             await hydrateTranscriptions();
             // Yukaridaki localStorage geri yuklemeleri bu instance icin baslatildi.
             _configSyncedInstanceId = initialInstanceId || _backendInstanceId;
@@ -4190,6 +4207,8 @@
 
         function restoreRuntimeSettings() {
             loadAIConfig();
+            // Yeni backend sureci kimlik notunu bilmez: localStorage'dan yeniden bas.
+            if (typeof syncUserProfileNote === 'function') syncUserProfileNote();
             loadTranslationSettings();
             saveGlossary(false);
             const partialCb = document.getElementById('partialEnabled');
@@ -5015,9 +5034,48 @@
             if (!restoring && autoAnswerCheckbox2 && autoAnswerCheckbox2.checked && aiEnabledCheckbox && aiEnabledCheckbox.checked) {
                 const answerBtn = item.querySelector('.ai-answer-btn');
                 if (answerBtn) {
-                    getAIResponseById(data.id, 'answer', answerBtn);
+                    scheduleAutoAnswer(data.id, data.text, answerBtn);
                 }
             }
+        }
+
+        // Otomatik cevap akilli tetikleme:
+        // - Cok kisa metin ("evet", "tamam": 2 kelimeden az ve soru isareti yok)
+        //   cevap gerektirmez; istek atilmaz (bosluksuz CJK yazida 4+ karakter yeter).
+        // - Karsi taraf hala konusuyorsa (canli onizleme aktif) ~400 ms aralikla
+        //   beklenir. Onizleme bitince yalniz bu satir hala en yeni final satirsa
+        //   tetiklenir; araya yeni satir girdiyse cumlenin devami odur ve onu o
+        //   satirin kendi tetiklemesi karsilar (yarim cumleye cevap uretilmez).
+        // - Ayni satir icin ikinci otomatik istek atilmaz.
+        const _autoAnswerRequested = new Set();
+        const AUTO_ANSWER_WAIT_MS = 400;
+        const AUTO_ANSWER_MAX_WAIT_MS = 8000;
+        function shouldAutoAnswer(text) {
+            const value = String(text || '').trim();
+            if (!value) return false;
+            if (/[?？؟]/.test(value)) return true;
+            if (value.split(/\s+/).filter(Boolean).length >= 2) return true;
+            return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/.test(value) && value.length >= 4;
+        }
+        function scheduleAutoAnswer(id, text, button) {
+            const idKey = String(id);
+            if (!shouldAutoAnswer(text) || _autoAnswerRequested.has(idKey)) return;
+            const startedAt = Date.now();
+            const attempt = () => {
+                if (_autoAnswerRequested.has(idKey) || (window._activeAnswerRequests || {})[idKey]) return;
+                if (button.isConnected === false || !Object.hasOwn(transcriptionTexts, idKey)) return;
+                if (document.getElementById('partialPreview')) {
+                    if (Date.now() - startedAt < AUTO_ANSWER_MAX_WAIT_MS) setTimeout(attempt, AUTO_ANSWER_WAIT_MS);
+                    return;
+                }
+                const newest = document.querySelector('#transcriptionList .transcription-item[data-transcription-id] .ai-answer-btn');
+                if (newest && newest !== button) return;
+                _autoAnswerRequested.add(idKey);
+                if (_autoAnswerRequested.size > 500) _autoAnswerRequested.delete(_autoAnswerRequested.values().next().value);
+                getAIResponseById(id, 'answer', button);
+            };
+            if (document.getElementById('partialPreview')) setTimeout(attempt, AUTO_ANSWER_WAIT_MS);
+            else attempt();
         }
 
         // Hızlı sıfırla (onay kutusu olmadan)
@@ -6433,7 +6491,7 @@
         // 'me' turu olarak konusma hafizasina eklenir (bkz. buyedektir.py
         // conversation_turns) — gelecek AI cevap onerileri artik bunu bilir,
         // ayni oneriyi tekrar tekrar cikarmaz.
-        function markAsSaid(reply, meaning, btnEl) {
+        function markAsSaid(reply, meaning, btnEl, romanized = '', lang = '') {
             const text = String(reply || '').trim();
             if (!text) return;
             // Tiklama aninda kilitle: yavas agda cift tiklama ikinci tur
@@ -6450,6 +6508,9 @@
                 btnEl.disabled = true;
             }
             const body = { text, turkish: meaning || '' };
+            // Benim cümlelerim kartlari icin okunus ve dil de saklanir (varsa).
+            if (String(romanized || '').trim()) body.romanized = String(romanized).trim();
+            if (String(lang || '').trim()) body.lang = String(lang).trim();
             if (btnEl) body.confirmation_id = btnEl.dataset.confirmationId;
             if (_backendInstanceId) body.instance_id = _backendInstanceId;
             if (Number.isInteger(_conversationGeneration)) body.conversation_generation = _conversationGeneration;
@@ -6747,6 +6808,25 @@
             getAIResponse(id, text, 'answer', btn);
         }
 
+        // "🔁 Anlamadı": karsi taraf secenegi anlamadiysa ayni cevap yolu
+        // (getAIResponse -> akis + renderAiResult) rephrase_of ile cagrilir.
+        // Transkript satiri olmayan hedeflerde (Söylemek istediğim şu kartı)
+        // metin dock'taki kaynak metindir ve transcript_id gonderilmez.
+        function rephraseAnswer(id, foreignText, btn) {
+            const rephraseOf = String(foreignText || '').trim().slice(0, 500);
+            if (!rephraseOf) return;
+            const idKey = String(id);
+            const fromTranscript = Object.hasOwn(transcriptionTexts, idKey);
+            const text = fromTranscript ? transcriptionTexts[idKey]
+                : (typeof _replyTargetId !== 'undefined' && _replyTargetId === idKey ? _replyTargetText : '');
+            if (!text) {
+                showAlert('❌ Metin bulunamadı', 'error');
+                return;
+            }
+            getAIResponse(fromTranscript ? id : idKey, text, 'answer', btn,
+                fromTranscript ? {rephrase_of: rephraseOf} : {rephrase_of: rephraseOf, transcript_id: undefined});
+        }
+
         function getAIResponseById(id, mode, button) {
             // Global array'den metni al
             const text = transcriptionTexts[id];
@@ -6761,7 +6841,7 @@
             getAIResponse(id, text, mode, button);
         }
 
-        async function getAIResponse(id, text, mode, button) {
+        async function getAIResponse(id, text, mode, button, extraBody = null) {
             const transcriptRevision = (window._transcriptRevisions || {})[id] || 0;
             window._activeAnswerRequests = window._activeAnswerRequests || {};
             if (mode !== 'translate' && window._activeAnswerRequests[id]) {
@@ -6837,7 +6917,9 @@
                         request_id: requestId,
                         transcript_id: id,
                         // Vurgulu heceyi BUYUK harfle isaretle (yalniz cevap modu)
-                        ...(mode === 'translate' ? {} : {stress_marks: document.getElementById('stressMarksToggle')?.checked === true})
+                        ...(mode === 'translate' ? {} : {stress_marks: document.getElementById('stressMarksToggle')?.checked === true}),
+                        // Ek alanlar (ör. rephrase_of); undefined deger JSON'dan duser.
+                        ...(mode === 'translate' || !extraBody ? {} : extraBody)
                     })
                 });
 
@@ -6932,8 +7014,9 @@
                         button.textContent = originalText;
                     }
                     if (mode !== 'translate') {
-                        const regen = document.getElementById(`ai-result-${id}`)
-                            ?.querySelector('.suggestion-toggle button[disabled]');
+                        const resultHost = document.getElementById(`ai-result-${id}`);
+                        const regen = resultHost && typeof resultHost.querySelector === 'function'
+                            ? resultHost.querySelector('.suggestion-toggle button[disabled]') : null;
                         if (regen) regen.disabled = false;
                     }
                 }
@@ -6980,6 +7063,13 @@
                     // AI istegi surerken eski transkript DOM limitinden budanmis
                     // olabilir. Gecikmis sonuc tum JS akislarini kirma.
                     if (!resultDiv) {
+                        // Satiri olmayan hedef (Söylemek istediğim şu kartı) ya da
+                        // budanmis satir: cevap yalniz dock'a cizilir (hedef degilse
+                        // renderReplyCockpit kendisi yok sayar).
+                        if (mode !== 'translate' && Array.isArray(data.options) && data.options.length
+                                && typeof renderReplyCockpit === 'function') {
+                            renderReplyCockpit(id, data.options, effectiveLang, langIcon, partial);
+                        }
                         return;
                     }
                     resultDiv.style.display = 'block';
@@ -7076,7 +7166,8 @@
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği sesli dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}', 1)">Dinle 1×</button>
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği yavaş dinle" data-on-click="speakText('${escapeJsString(reply)}', '${escapeJsString(optionLang)}', 0.7)">Yavaş 0,7×</button>
                                     <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" aria-label="${idx + 1}. seçeneği kalıplara kaydet" data-on-click="saveFavorite('${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}')">Kaydet</button>
-                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" title="Gelecek önerilerde tekrarlama" data-on-click="markAsSaid('${escapeJsString(reply)}', '${escapeJsString(meaning)}', this)">Söyledim</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" title="Gelecek önerilerde tekrarlama" data-on-click="markAsSaid('${escapeJsString(reply)}', '${escapeJsString(meaning)}', this, '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}')">Söyledim</button>
+                                    <button type="button" class="copy-btn" style="margin:0; flex-shrink:0;" title="Karşı taraf anlamadı: aynı şeyi daha basit söyle" data-on-click="rephraseAnswer('${escapeJsString(String(id))}', '${escapeJsString(reply)}', this)">🔁 Anlamadı</button>
                                 </div>
                                 ${meaning ? `<div class="response-text" style="opacity:0.8; font-size:0.9em; margin-top:2px;">${escapeHtml(meaning)}</div>` : ""}
                                 ${hasOkunus ? `

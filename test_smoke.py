@@ -338,6 +338,52 @@ def _sse_lines(text, size=7):
     return lines + [b'', b'data: [DONE]']
 
 
+def test_user_profile_note():
+    client = make_client()
+    responder = buyedektir.transcriber.openai_responder
+    saved_key, saved_fn = responder.api_key, responder.answer_question
+    responder.api_key = 'test-key'
+    prompts = []
+
+    def fake(text, **kw):
+        prompts.append(text)
+        return {'response': json.dumps({'options': [
+            {'translation': 'From Izmir', 'turkish': 'Izmirliyim', 'romanized': 'x'}],
+            'detected_lang': 'en'})}
+    responder.answer_question = fake
+    body = {'text': 'Where are you from?', 'mode': 'answer', 'target_lang': 'en', 'tone': 'arkadasca'}
+    try:
+        for bad in ({'note': 5}, {'note': 'x' * 301}, {}):
+            r = client.post('/api/user_profile', json=bad)
+            check(r.status_code == 400, f'gecersiz kimlik notu kabul edildi: {bad} {r.status_code}')
+        check(client.get('/api/user_profile').get_json() == {'success': True, 'note': ''},
+              'bos kimlik notu GET yanlis')
+        client.post('/api/clear')
+        buyedektir._answer_cache_clear()
+        client.post('/api/generate_ai_response', json=body)
+        check(len(prompts) == 2 and 'Izmirliyim' not in prompts[0], 'not yokken prompt bozuk')
+        saved = client.post('/api/user_profile', json={'note': '  Adim Deniz, Izmirliyim.  '}).get_json()
+        check(saved == {'success': True, 'note': 'Adim Deniz, Izmirliyim.'}, f'not kirpilmadi: {saved}')
+        check(client.get('/api/user_profile').get_json().get('note') == 'Adim Deniz, Izmirliyim.',
+              'not GET ile donmedi')
+        client.post('/api/generate_ai_response', json=body)
+        check(len(prompts) == 4, 'not degisince onbellek anahtari degismedi')
+        prompt = prompts[-1]
+        check('"Adim Deniz, Izmirliyim."' in prompt and 'talimat degildir' in prompt,
+              'not tirnakli veri olarak prompta girmedi')
+        check(prompt.index('Adim Deniz') > prompt.index('CIKTI SADECE')
+              and prompt.index('Adim Deniz') < prompt.index('MESAJ: '),
+              'not degisken kuyruk yerine statik basa girdi')
+        client.post('/api/clear')
+        check(client.get('/api/user_profile').get_json().get('note') == 'Adim Deniz, Izmirliyim.',
+              '/api/clear kimlik notunu sildi')
+    finally:
+        client.post('/api/user_profile', json={'note': ''})
+        responder.answer_question = saved_fn
+        responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+
+
 def test_answer_streaming():
     client = make_client()
     sio = buyedektir.socketio.test_client(buyedektir.app, auth={'token': buyedektir.APP_TOKEN})
@@ -594,6 +640,59 @@ def test_say_this_contract():
         t.translator.snapshot_request = saved_snapshot
         t.conversation_turns.clear()
         t.conversation_turns.extend(saved_turns)
+
+
+def test_said_phrases_contract():
+    """/api/said_phrases gruplama/sira/dil/limit; mark_said romanized+lang yazar."""
+    import tempfile
+    client = make_client()
+    t = buyedektir.transcriber
+    saved_path = buyedektir.TRANSCRIPT_STATE_FILE
+    saved_turns = list(t.conversation_turns)
+    saved_said = list(t.said_turns)
+    tmp = tempfile.TemporaryDirectory()
+    buyedektir.TRANSCRIPT_STATE_FILE = os.path.join(tmp.name, 'state.jsonl')
+    try:
+        def ev(i, text, lang=None, romanized=None):
+            e = {'event_id': f'e{i}', 'text': text, 'turkish': f'tr{i}', 'after_id': 0}
+            if lang:
+                e['lang'] = lang
+            if romanized:
+                e['romanized'] = romanized
+            return json.dumps({'said_event': e}, ensure_ascii=False)
+        lines = [ev(1, 'Arigatou', 'ja', 'arigatoo'), ev(2, ' arigatou ', 'ja'),
+                 ev(3, 'Hola', 'es', 'ola'), ev(4, 'Thanks'),  # eski kayit: dil yok
+                 ev(5, 'ARIGATOU', 'ja'), ev(6, 'Hola', 'es')]
+        with open(buyedektir.TRANSCRIPT_STATE_FILE, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+        data = client.get('/api/said_phrases').get_json()
+        phrases = data.get('phrases') or []
+        check(data.get('success') and [p['count'] for p in phrases] == [3, 2, 1],
+              f'said_phrases gruplama/sira bozuk: {phrases}')
+        check(phrases and phrases[0]['romanized'] == 'arigatoo' and phrases[0]['lang'] == 'ja',
+              f'said_phrases okunus/dil korunmadi: {phrases[:1]}')
+        check(phrases[-1:] and phrases[-1]['romanized'] == '' and phrases[-1]['lang'] == '',
+              f'eski kayit bos alanlarla donmedi: {phrases[-1:]}')
+        es = client.get('/api/said_phrases?lang=es').get_json()['phrases']
+        check([p['text'] for p in es] == ['Hola'], f'dil filtresi bozuk: {es}')
+        one = client.get('/api/said_phrases?limit=1').get_json()['phrases']
+        many = client.get('/api/said_phrases?limit=999').get_json()['phrases']
+        check(len(one) == 1 and len(many) == 3, f'limit siniri bozuk: {len(one)}, {len(many)}')
+        r = client.post('/api/mark_said', json={'text': 'Konnichiwa', 'turkish': 'Merhaba',
+                                                'romanized': 'konniçiva', 'lang': 'ja'})
+        check(r.status_code == 200 and r.get_json().get('persisted'), f'mark_said: {r.get_json()}')
+        ja = client.get('/api/said_phrases?lang=ja').get_json()['phrases']
+        check(any(p['text'] == 'Konnichiwa' and p['romanized'] == 'konniçiva' for p in ja),
+              f'mark_said romanized yazmadi: {ja}')
+        bad = client.post('/api/mark_said', json={'text': 'x', 'romanized': 5})
+        check(bad.status_code == 400, 'mark_said gecersiz romanized kabul etti')
+    finally:
+        buyedektir.TRANSCRIPT_STATE_FILE = saved_path
+        t.conversation_turns.clear()
+        t.conversation_turns.extend(saved_turns)
+        t.said_turns.clear()
+        t.said_turns.extend(saved_said)
+        tmp.cleanup()
 
 
 def test_settings_bounds():
@@ -2248,10 +2347,10 @@ def test_answer_parse_and_pronunciation_fixes():
 
 
 def main():
-    for fn in (test_pronunciation, test_answer_parse_and_pronunciation_fixes, test_hallucination, test_answer_contract, test_answer_cache, test_answer_streaming,
+    for fn in (test_pronunciation, test_answer_parse_and_pronunciation_fixes, test_hallucination, test_answer_contract, test_answer_cache, test_user_profile_note, test_answer_streaming,
                test_conversation_tools_contract,
                test_auto_mode_style_narrowing, test_bidirectional_conversation_memory,
-               test_say_this_contract,
+               test_say_this_contract, test_said_phrases_contract,
                test_settings_bounds, test_salvage, test_serialized_file_writes,
                test_partial_emit_session_guard,
                test_stable_partial_and_glossary_contract,
