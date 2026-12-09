@@ -171,6 +171,49 @@
         'Cümle sonu işaretiyle biten kısa cümlelerde 1,2 sn sessizliği beklemez. Canlı önizleme açıkken çalışır.': 'Does not wait for the 1.2 s silence after short sentences that end with sentence punctuation. Works while live preview is on.',
         'Canlı önizleme kapalı olduğu için erken kesim çalışmıyor.': 'Early cut is inactive because live preview is off.',
         'Erken kesim ayarı kaydedilemedi': 'Could not save the early cut setting',
+        "Mikrofon oturumu Türkçe sürüyor; seçim sonraki Başlat'ta uygulanacak.": "Microphone session continues in Turkish; the choice will apply on the next Start.",
+        "Sunucu yeniden başladı.": "Server restarted.",
+        "Satır geçmişten kaldırıldı; cevap için yeniden seç.": "The line was removed from history; select again for an answer.",
+        "⏳ Diğer pencerede hazırlanıyor…": "⏳ Being prepared in the other window…",
+        "Bu satırın cevabı diğer pencerede (ya da önceki istekte) hazırlanıyor; gelince burada da görünecek.": "This line's answer is being prepared in the other window (or an earlier request); it will appear here too when ready.",
+        "Diğer pencereden cevap gelmedi; tekrar dene.": "No answer came from the other window; try again.",
+        "AI şu anda meşgul; birkaç saniye sonra tekrar dene.": "AI is busy right now; try again in a few seconds.",
+        "AI meşgul; birkaç saniye sonra tekrar dene.": "AI is busy; try again in a few seconds.",
+        "önbellekten": "from cache",
+        "eksik liste — 🔄 ile yenile": "incomplete list — refresh with 🔄",
+        "zaman aşımı": "timed out",
+        "Sağlık": "Health",
+        "Durum yükleniyor…": "Loading status…",
+        "Cevaplar hazır; yenilemek için tekrar bas": "Answers ready; press again to refresh",
+        "Cevaplar hazır · yenilemek için tekrar bas": "Answers ready · press again to refresh",
+        "Eksik liste: bazı seçenekler üretilemedi": "Incomplete list: some options could not be generated",
+        "Ana pencerenin cevapları · yenilemek için tekrar bas": "Main window's answers · press again to refresh",
+        "Ana pencerenin cevabı bekleniyor…": "Waiting for the main window's answer…",
+        "AI meşgul; birazdan yeniden denenecek…": "AI is busy; retrying shortly…",
+        "Süzülen metin geri alınamadı: dinleme durmuş": "Filtered text could not be restored: listening has stopped",
+        "Cevap dili Türkçe; çeviriye gerek yok.": "Answer language is Turkish; no translation needed.",
+        "Kayıt: Alt basılı — bırakınca biter. Türkçe konuş.": "Recording: Alt held — ends when released. Speak Turkish.",
+        "Kayıt: Düğmeyle — tekrar basınca biter. Türkçe konuş.": "Recording: by button — ends when pressed again. Speak Turkish.",
+        "Taslak hazır. Okunuş yaklaşık; karşı tarafa söyleyince “Söyledim” ile onayla.": "Draft ready. The pronunciation is approximate; after saying it, confirm with “I said it”.",
+        "Bağlantı yeniden kuruluyor; hazırlanan cevap gelince gösterilecek.": "Reconnecting; the answer being prepared will be shown when it arrives.",
+        "Söyledim ✓": "I said it ✓",
+        "kayıt artık yok": "record no longer exists",
+        "geçersiz istek": "invalid request",
+        "yakalama durmuş": "capture has stopped",
+        "Çalışıyor": "Working",
+        "Kota doldu": "Quota exceeded",
+        "Anahtar geçersiz": "Key invalid",
+        "Hız sınırında": "Rate limited",
+        "· AI çevirisine geçildi": "· switched to AI translation",
+        "· AI yedeği yok": "· no AI fallback",
+        "AI akışı": "AI streaming",
+        "Halüsinasyon filtresi": "Hallucination filter",
+        "Henüz metin süzülmedi": "No text filtered yet",
+        "(açık)": "(on)",
+        "(kapalı)": "(off)",
+        "AI çağrıları": "AI calls",
+        "Son hata": "Last error",
+        "Durum bilgisi alınamadı.": "Could not get status information.",
         'Karşı taraf konuşurken metni anlık göster (yavaş donanımda kapatın)': 'Show text while the other party is speaking (disable on slow hardware)',
         'Temizle': 'Clear', 'Toplam Kayıt': 'Total records', 'Süre': 'Duration',
         'ASR p95': 'ASR p95', 'Çeviri p95': 'Translation p95', 'KARŞI TARAF': 'OTHER PARTY',
@@ -858,6 +901,48 @@
         'Bu numarada sık cümle yok': 'No frequent sentence on this number'
     });
 
+    // Electron ana sureci (tepsi menusu, hata kutulari) DOM'a girmez. Arayuz
+    // dili degisince renderer bu tabloyu ana surece yollar; main.js metni
+    // anahtarla arar, '{0}' yerine degiskeni koyar, bulamazsa Turkce kalir.
+    const MAIN_PROCESS_EN = Object.freeze({
+        'Mini Overlay Göster/Gizle': 'Show/Hide Mini Overlay',
+        'Oyun Çevirisi Göster/Gizle (Ctrl+Shift+O)': 'Show/Hide Game Translation (Ctrl+Shift+O)',
+        'Overlay kısayolu alınamadı (Ctrl+Shift+O)': 'Overlay shortcut unavailable (Ctrl+Shift+O)',
+        'Overlay oyun kilidi (Ctrl+Shift+L)': 'Overlay game lock (Ctrl+Shift+L)',
+        'Anlamadım / tekrar eder misin ({0})': 'I don’t understand / could you repeat ({0})',
+        'Anlamadım / tekrar eder misin (kısayol alınamadı)': 'I don’t understand / could you repeat (shortcut unavailable)',
+        'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle)': 'Overlay game keys (Ctrl+Shift+1–4 enlarge, 5 next group, 0 request reply, 6 I said it, 7–9 frequent sentence)',
+        'Alınamayan oyun tuşları: {0}': 'Unavailable game keys: {0}',
+        'Oyun tuşları alındı': 'Game keys registered',
+        'Yakalama PTT — seçili ses kaynağı ({0})': 'Capture PTT — selected audio source ({0})',
+        'Whisper Pro — Yakalama PTT AKTİF': 'Whisper Pro — Capture PTT ACTIVE',
+        'Arayüz Çöktü': 'Interface Crashed',
+        'Arayüz süreci beklenmedik şekilde sonlandı (Sebep: {0}). Uygulama kapatılacak.': 'The interface process ended unexpectedly (reason: {0}). The app will close.',
+        'Sunucu Hazır Değil': 'Server Not Ready',
+        'Overlay açmadan önce ana pencerenin yüklenmesini bekleyin.': 'Wait for the main window to load before opening the overlay.',
+        'Kısayol Kaydedilemedi': 'Shortcut Could Not Be Registered',
+        'Ctrl+Shift+0–9 başka bir uygulama tarafından kullanılıyor olabilir.': 'Ctrl+Shift+0–9 may be in use by another application.',
+        '{0} kısayolu başka bir uygulama tarafından kullanılıyor olabilir.': 'The {0} shortcut may be in use by another application.',
+        'Yakalama PTT': 'Capture PTT',
+        'Port Kullanımda': 'Port In Use',
+        'Port {0} başka bir uygulama tarafından kullanılıyor. Whisper Pro güvenlik nedeniyle o uygulamaya bağlanmadı.': 'Port {0} is used by another application. For security, Whisper Pro did not connect to it.',
+        'Python Bağımlılıkları Bulunamadı': 'Python Dependencies Not Found',
+        'Whisper Pro için gerekli Python ortamı bulunamadı. Proje içindeki .venv klasörünü koruyun veya WHISPER_PYTHON ile doğru python.exe yolunu belirtin.': 'The Python environment required by Whisper Pro was not found. Keep the project’s .venv folder or set the correct python.exe path with WHISPER_PYTHON.'
+    });
+
+    function mainProcessTable(language = currentLanguage) {
+        return { language, strings: language === 'en' ? MAIN_PROCESS_EN : {} };
+    }
+
+    // Preload koprusu varsa (window.electronAPI.setUiLanguage) ana surece bildir;
+    // tarayicida ya da kopru yokken sessizce gecer.
+    function notifyMainProcess() {
+        try {
+            const bridge = window.electronAPI;
+            if (bridge && typeof bridge.setUiLanguage === 'function') bridge.setUiLanguage(mainProcessTable());
+        } catch (_) { /* ana surec bildirimi arayuzu bozmamali */ }
+    }
+
     const ATTRIBUTE_NAMES = ['placeholder', 'title', 'aria-label'];
     const CONTENT_CLASSES = new Set([
         'transcription-original', 'transcription-translation', 'speaker-turn-text', 'translation-text', 'reply-option-native',
@@ -865,8 +950,23 @@
         'reading-translation', 'reading-meaning', 'quick-phrase-choice',
         'okunus-text', 'reply-text', 'response-text',
         // "Benim cümlelerim" kartlari kullanicinin kaydettigi cumleleri tasir.
-        'said-phrase-text', 'said-phrase-meaning'
+        'said-phrase-text', 'said-phrase-meaning',
+        // Canli onizleme, oturum ozeti, cevap secimi ve overlay icerikleri
+        'partial-stable', 'partial-draft', 'partial-preview', 'session-said-text',
+        'session-said-meaning', 'reply-choice', 'transcript-text', 'okunus-label',
+        'cockpit-okunus', 'group-current', 'speaker-badge', 'ai-chat-result'
     ]);
+    // Icerik kapsayicisi: atasi bu seciciye uyan metin/oznitelik cevrilmez.
+    const CONTENT_SELECTOR = [...CONTENT_CLASSES].map(name => `.${name}`)
+        .concat(['#phraseStrip button', '[data-i18n-ignore]']).join(', ');
+    // Icerik icindeki arayuz parcalari: en yakin eslesme bunlardan biriyse
+    // (dugme, etiket, numara) cevrilir. UI_FORCE ayni elemanda icerik
+    // sinifiyla birlikte olsa bile kazanir.
+    const UI_FORCE_CLASSES = ['speaker-unknown-label', 'card-warning'];
+    const UI_FORCE_SELECTOR = UI_FORCE_CLASSES.map(name => `.${name}`).join(', ');
+    const UI_SELECTOR = 'button, label, .translation-label, .response-label, .reply-detail-label, '
+        + '.group-meta, .opt-num, .reply-choice-number, [data-i18n-ui]';
+    const GUARD_SELECTOR = `${UI_FORCE_SELECTOR}, ${CONTENT_SELECTOR}, ${UI_SELECTOR}`;
     const translatedNodes = new Set();
     const translatedAttributes = new Map();
     let currentLanguage = DEFAULT_LANGUAGE;
@@ -1024,6 +1124,14 @@
             [/^Kalan kota: (.+) \/ (.+) karakter \(%(\d+)\)$/u, 'Remaining quota: $1 / $2 characters ($3%)'],
             [/^Erken kesim ayarı kaydedilemedi: (.+)$/u, (match, detail) => `Could not save the early cut setting: ${inner(detail)}`],
             [/^Erken kesim: (\d+)$/u, 'Early cuts: $1'],
+            [/^Zaman aşımı: (\d+) seçenek \(liste eksik olabilir\)$/u, 'Timed out: $1 options (list may be incomplete)'],
+            [/^1–(\d+) karakter arasında Türkçe bir cümle yaz\.$/u, 'Write a Turkish sentence of 1–$1 characters.'],
+            [/^Süzülen metin şimdi geri alınamıyor: (.+)$/u, (match, detail) => `Filtered text cannot be restored now: ${inner(detail)}`],
+            [/^(.+) kotası doldu; AI çevirisine geçildi\.$/u, (match, name) => `${inner(name)} quota exceeded; switched to AI translation.`],
+            [/^(.+) anahtarı geçersiz; AI çevirisine geçildi\. Anahtarı Ayarlar → Çeviri Servisi.nden kontrol et\.$/u, (match, name) => `${inner(name)} key is invalid; switched to AI translation. Check the key under Settings → Translation Service.`],
+            [/^\(≈(\d+) sn\)$/u, '(≈$1 s)'],
+            [/^(\d+) süzüldü \((.+)\)$/u, (match, n, detail) => `${n} filtered (${inner(detail)})`],
+            [/^(\d+) ücretli · (\d+) ücretsiz$/u, '$1 paid · $2 free'],
             [/^Giriş dilini (.+) olarak kilitle \(daha hızlı ve isabetli\)$/u,
                 (match, label) => `Lock the input language to ${inner(label)} (faster and more accurate)`],
             // --- Okunuş düzeltme, oturum özeti, seçenek sayısı ---
@@ -1090,14 +1198,28 @@
         return next.some((line, index) => line !== lines[index]) ? next.join('\n') : null;
     }
 
+    // Eleman kullanici/urun icerigi tasiyan bir kapsayicinin icinde mi?
+    // Yalniz dogrudan ebeveyne bakmak yetmiyordu: '<div class="transcription-
+    // translation"><div>Tamam</div>' gibi sarili icerik 'Okay' oluyordu.
+    // forAttribute: TEXTAREA'nin placeholder'i arayuz metnidir, yalniz
+    // icindeki metin dugumu icerik sayilir.
+    function contentElement(element, forAttribute = false) {
+        if (!element) return false;
+        if (!forAttribute && ['SCRIPT', 'STYLE', 'TEXTAREA'].includes(element.tagName)) return true;
+        if (element.hasAttribute?.('data-i18n-ignore')) return true;
+        const classes = element.classList;
+        if (classes && UI_FORCE_CLASSES.some(name => classes.contains(name))) return false;
+        if (classes && [...CONTENT_CLASSES].some(name => classes.contains(name))) return true;
+        const marker = typeof element.closest === 'function' ? element.closest(GUARD_SELECTOR) : null;
+        if (!marker) return false;
+        // matches yoksa (eksik DOM) temkinli davran: icerik say.
+        if (typeof marker.matches !== 'function') return true;
+        if (marker.matches(UI_FORCE_SELECTOR)) return false;
+        return marker.matches(CONTENT_SELECTOR);
+    }
+
     function contentNode(node) {
-        const parent = node?.parentElement;
-        return Boolean(parent && (
-            parent.hasAttribute('data-i18n-ignore') ||
-            [...CONTENT_CLASSES].some(name => parent.classList.contains(name)) ||
-            (parent.closest('.speaker-badge, .ai-chat-result') && !parent.classList.contains('speaker-unknown-label')) ||
-            ['SCRIPT', 'STYLE', 'TEXTAREA'].includes(parent.tagName)
-        ));
+        return contentElement(node?.parentElement);
     }
 
     function translateTextNode(node) {
@@ -1118,6 +1240,10 @@
 
     function translateAttribute(element, name) {
         if (!element?.hasAttribute?.(name) || element.hasAttribute('data-i18n-ignore')) return;
+        // Icerik kapsayicisindaki title/aria-label kullanicinin cumlesini tasir
+        // (sik cumle seridi gibi). Dugmeler arayuz sayilir; kalipli etiketin
+        // ('… kalıbını kaldır') yalniz sabit kismi desenle cevrilir.
+        if (contentElement(element, true)) return;
         const current = element.getAttribute(name);
         const record = translatedAttributes.get(element)?.[name];
         if (record?.translated === current) return;
@@ -1203,6 +1329,7 @@
         if (next === 'en') localizeTree(document.body || document.documentElement);
         document.documentElement.dataset.uiReady = 'true';
         document.dispatchEvent(new CustomEvent('whisper:language-changed', {detail: {language: next}}));
+        notifyMainProcess();
     }
 
     window.uiText = value => translateString(String(value == null ? '' : value));
@@ -1212,7 +1339,9 @@
         setLanguage,
         refresh: () => currentLanguage === 'en' && localizeTree(document.body || document.documentElement),
         // Uzun oturum sizinti teshisi: budanan dugumler set/map'te kalmamali.
-        debugStats: () => ({ translatedNodes: translatedNodes.size, translatedAttributes: translatedAttributes.size })
+        debugStats: () => ({ translatedNodes: translatedNodes.size, translatedAttributes: translatedAttributes.size }),
+        // Electron ana sureci icin anahtar/ceviri tablosu ('{0}' = degisken).
+        mainProcessTable
     });
 
     try { currentLanguage = normalizeLanguage(storage().getItem(STORAGE_KEY)); }

@@ -15,7 +15,7 @@ from unittest.mock import patch
 SOURCE = Path(__file__).resolve().parents[1] / 'buyedektir.py'
 TREE = ast.parse(SOURCE.read_text(encoding='utf-8'))
 CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == 'WhisperWebTranscriber')
-NAMES = {'get_capture_profile', 'get_settings_snapshot', '_enqueue_audio_unlocked', '_drain_audio_queue', 'get_pressure_snapshot', '_partial_under_pressure', '_capture_audio', '_find_quiet_split_index', '_transcribe_audio'}
+NAMES = {'get_capture_profile', 'get_settings_snapshot', '_enqueue_audio_unlocked', '_drain_audio_queue', 'get_pressure_snapshot', '_partial_under_pressure', '_capture_audio', '_find_quiet_split_index', '_transcribe_audio', '_flush_deferred_segments'}
 NS = dict(INSTANCE_ID='discord-test-instance', np=np, deque=deque, queue=queue, time=time, logger=logging.getLogger(__name__), socketio=types.SimpleNamespace(emit=lambda *a: None))
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(name='Subject', bases=[], keywords=[], body=[n for n in CLASS.body if isinstance(n, ast.FunctionDef) and n.name in NAMES], decorator_list=[])], type_ignores=[])), str(SOURCE), 'exec'), NS)
 # Canli yol ve restore ayni modul duzeyi tur eslemesini kullanir.
@@ -204,7 +204,7 @@ class DiscordCaptureReplayTests(unittest.TestCase):
         t._resolve_capture_device = lambda *args: (0, dict(maxInputChannels=1, defaultSampleRate=16000, name='synthetic'))
         t._close_active_audio_stream = lambda *args: True
         metadata = []
-        def enqueue(audio, *args):
+        def enqueue(audio, *args, **_kw):
             sent.append((reads[0], audio.copy()))
             metadata.append(args[2])
         t._enqueue_audio = enqueue

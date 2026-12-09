@@ -2219,3 +2219,5 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .lang-lock-suggestion .copy-btn { margin: 0; }
 .deepl-usage { margin-top: 8px; font-size: 11px; color: var(--wp-text-secondary); }
 .deepl-usage[data-state="low"] { color: var(--wp-warning, #d97706); }
+/* Cevap yaniti bayraklari (önbellekten / eksik liste / zaman aşımı) */
+.answer-flags { margin-left: 6px; font-size: 11px; font-weight: 400; opacity: 0.75; }

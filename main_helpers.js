@@ -170,7 +170,102 @@ function createStoreWithRecovery(makeStore, configFilePath, warn) {
     }
 }
 
+// Backend'in yazdigi kisisel dosyalar. rotated: donen yedekler (.1-.3) ana
+// dosyayla tek grup olarak tasinir. defaultedFlag: yol Electron varsayilanindan
+// verildiyse backend'e ayrica bildirilir (eski konum tasimasi icin).
+const BACKEND_DATA_FILES = [
+    { name: 'WHISPER_TRANSCRIPT_FILE', file: 'transcriptions.txt', rotated: true },
+    { name: 'WHISPER_TRANSCRIPT_STATE_FILE', file: 'transcriptions.state.jsonl', rotated: true },
+    { name: 'WHISPER_SPEAKER_PROFILE_FILE', file: 'speaker_profiles.json' },
+    { name: 'WHISPER_SAID_PHRASES_FILE', file: 'said_phrases.json',
+      defaultedFlag: 'WHISPER_SAID_PHRASES_DEFAULTED' },
+    { name: 'WHISPER_LOG_FILE', file: 'buyedektir.log', rotated: true },
+];
+const ROTATED_SUFFIXES = ['', '.1', '.2', '.3'];
+
+// Paketli uygulamada backend calisma klasoru paket (dist) klasorudur; dokum,
+// durum, konusmaci profili, kalip deposu, log ve GB'lik modeller oraya
+// dusunce 'npm run build' (overwrite) siler, dist paylasilinca da gider.
+// Saf fonksiyon: yalniz paketli modda ortam yollarini dondurur; gelistirme
+// modunda bos nesne (proje koku korunur). Kullanici ortamda/.env'de yol
+// verdiyse o degiskene dokunulmaz.
+function backendDataEnv({ isPackaged, dataDir, modelsDir, env = {}, readEnv = () => '' }) {
+    if (!isPackaged) return {};
+    const userSet = name => Boolean(env[name] || readEnv(name));
+    const overrides = {};
+    if (dataDir) {
+        for (const entry of BACKEND_DATA_FILES) {
+            if (userSet(entry.name)) continue;
+            overrides[entry.name] = path.join(dataDir, entry.file);
+            if (entry.defaultedFlag) overrides[entry.defaultedFlag] = '1';
+        }
+    }
+    if (modelsDir && !userSet('WHISPER_MODELS_DIR')) overrides.WHISPER_MODELS_DIR = modelsDir;
+    return overrides;
+}
+
+// Modeller GB'larca: roaming userData'ya konmaz. Once paketin ustundeki
+// proje klasorlerinde var olan whisper_models aranir (gelistirmede inen
+// modeller yeniden inmesin); yoksa LOCALAPPDATA altinda yerel klasor.
+// Paketin kendi klasoru (appDir) aranmaz: orasi build ile silinir.
+function resolveModelsDir({ appDir, localAppData, fs = require('fs'), maxDepth = 6 }) {
+    let dir = appDir ? path.dirname(path.resolve(appDir)) : '';
+    for (let depth = 0; dir && depth < maxDepth; depth += 1) {
+        const candidate = path.join(dir, 'whisper_models');
+        try {
+            if (fs.statSync(candidate).isDirectory()) return candidate;
+        } catch (_) { /* yok */ }
+        const parent = path.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+    }
+    return localAppData ? path.join(localAppData, 'Whisper-Pro', 'whisper_models') : '';
+}
+
+function moveFile(fs, source, target) {
+    try {
+        fs.renameSync(source, target);
+    } catch (error) {
+        // Farkli surucu (EXDEV): kopyala, sonra kaynagi sil.
+        if (!error || error.code !== 'EXDEV') throw error;
+        fs.copyFileSync(source, target, fs.constants ? fs.constants.COPYFILE_EXCL : 0);
+        fs.unlinkSync(source);
+    }
+}
+
+// Ilk paketli acilista (backend baslamadan once) paket klasorunde kalmis eski
+// kisisel dosyalari yonlendirilen hedefe bir kez tasi. Hedef grubunun herhangi
+// bir dosyasi varsa o gruba dokunulmaz. Icerik okunmaz; yalniz dosya adi
+// bildirilir. fs enjekte edilir (test). Tasinan dosya adlarini dondurur.
+function migrateLegacyDataFiles({ isPackaged, appDir, overrides = {}, fs = require('fs'), warn }) {
+    const moved = [];
+    if (!isPackaged || !appDir) return moved;
+    for (const entry of BACKEND_DATA_FILES) {
+        const target = overrides[entry.name];
+        if (!target) continue;  // kullanici yolu verdi ya da yonlendirme yok
+        const source = path.join(appDir, entry.file);
+        if (path.resolve(source).toLowerCase() === path.resolve(target).toLowerCase()) continue;
+        const suffixes = entry.rotated ? ROTATED_SUFFIXES : [''];
+        try {
+            if (suffixes.some(suffix => fs.existsSync(target + suffix))) continue;
+            const present = suffixes.filter(suffix => fs.existsSync(source + suffix));
+            if (!present.length) continue;
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            for (const suffix of present) {
+                moveFile(fs, source + suffix, target + suffix);
+                moved.push(entry.file + suffix);
+            }
+        } catch (error) {
+            if (warn) warn(`Eski veri dosyasi tasinamadi (${entry.file}): ${error && error.code}`);
+        }
+    }
+    return moved;
+}
+
 module.exports = {
+    backendDataEnv,
+    resolveModelsDir,
+    migrateLegacyDataFiles,
     restoreWindowBounds,
     isOwnedWhisperBackend,
     isExpectedBackendResponse,

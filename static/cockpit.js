@@ -146,6 +146,11 @@ async function translateOwnReply() {
         document.getElementById('otherPartyLang').focus();
         return;
     }
+    // Turkce -> Turkce ceviri sunucuda her zaman hatayla doner; istek atilmaz.
+    if (lang === 'tr') {
+        setCockpitValue('ownReplyStatus', 'Cevap dili Türkçe; çeviriye gerek yok.');
+        return;
+    }
     input.removeAttribute('aria-invalid');
     _ownReplyBusy = true;
     const button = document.getElementById('ownReplyTranslate');
@@ -161,7 +166,8 @@ async function translateOwnReply() {
     try {
         const response = await fetch('/api/generate_ai_response', {
             method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
-            body:JSON.stringify({text, mode:'translate_dual', target_lang:lang, request_id:id})
+            body:JSON.stringify({text, mode:'translate_dual', target_lang:lang, request_id:id,
+                stress_marks: document.getElementById('stressMarksToggle')?.checked === true})
         });
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || 'Çeviri alınamadı. Tekrar dene.');
@@ -191,13 +197,15 @@ async function translateOwnReply() {
 // "Söylemek istediğim şu": tek satır Türkçe cümle /api/say_this ile çevrilir;
 // sonuç cevap kokpitine tek seçenek olarak çizilir (büyük okunuş, okuma modu, TTS).
 let _sayThisBusy = false;
+const SAY_THIS_MAX_CHARS = 500;
 async function sayThis() {
     if (_sayThisBusy) return;
     const input = document.getElementById('sayThisText');
     const text = input.value.trim();
     const lang = document.getElementById('aiTargetLang').value;
-    if (!text || text.length > 2000) {
-        setCockpitValue('sayThisStatus', '1–2000 karakter arasında Türkçe bir cümle yaz.');
+    // Sunucu /api/say_this 1-500 karakter kabul eder.
+    if (!text || text.length > SAY_THIS_MAX_CHARS) {
+        setCockpitValue('sayThisStatus', `1–${SAY_THIS_MAX_CHARS} karakter arasında Türkçe bir cümle yaz.`);
         input.setAttribute('aria-invalid', 'true');
         input.focus();
         return;
@@ -308,8 +316,12 @@ async function syncUserProfileNote() {
 }
 
 function toggleOwnReplyMic() {
+    // Bayat birakma korumasi kaydi az once bitirdiyse (ayni pointerdown /
+    // Enter / Space'in click'i) yeni kayit acma: bitir -> ac dongusu olmasin.
+    if (!altPttHeld && typeof altPttAutoFinishedAt !== 'undefined'
+            && Date.now() - altPttAutoFinishedAt < 700) return;
     if (altPttHeld) finishAltPtt();
-    else startOwnReplyMic();
+    else startOwnReplyMic('button');
 }
 
 function updateOwnMicButton() {
@@ -317,7 +329,11 @@ function updateOwnMicButton() {
     if (!button) return;
     button.textContent = altPttHeld ? 'Bitir ve çevir' : 'Mikrofonla söyle';
     button.setAttribute('aria-pressed', String(altPttHeld));
-    setCockpitValue('ownReplyStatus', altPttHeld ? 'Türkçe konuş. Bitir ve çevir düğmesine bas.' : 'Ses işleniyor; sonuç konuşma akışında da görünür.');
+    // Kayit kaynagi gostergesi: nasil bitecegi acikca yazilir.
+    const keyHold = typeof altPttSource !== 'undefined' && altPttSource === 'alt';
+    setCockpitValue('ownReplyStatus', !altPttHeld ? 'Ses işleniyor; sonuç konuşma akışında da görünür.'
+        : keyHold ? 'Kayıt: Alt basılı — bırakınca biter. Türkçe konuş.'
+            : 'Kayıt: Düğmeyle — tekrar basınca biter. Türkçe konuş.');
 }
 
 function showOwnMicResult(data, restore = false) {
@@ -343,9 +359,14 @@ function showOwnMicResult(data, restore = false) {
         || (data.romanization_status !== 'not_needed'
             && String(data.target_lang || '').toLowerCase() !== 'tr'
             && !String(data.romanized || '').trim());
+    // Kural tabanli okunus (en/fr/pt) yaklasiktir; kullanici bilsin.
+    const romanizationApproximate = !romanizationMissing && data.romanization_status === 'approximate';
     setCockpitValue('ownReplyStatus', romanizationMissing
         ? 'Çeviri hazır ama Türkçe okunuş alınamadı. Yabancı metni okuma; tekrar dene veya yazarak çevir.'
-        : 'Taslak hazır. Karşı tarafa söyleyince “Söyledim” ile onayla.', romanizationMissing ? 'warn' : '');
+        : romanizationApproximate
+            ? 'Taslak hazır. Okunuş yaklaşık; karşı tarafa söyleyince “Söyledim” ile onayla.'
+            : 'Taslak hazır. Karşı tarafa söyleyince “Söyledim” ile onayla.',
+        romanizationMissing || romanizationApproximate ? 'warn' : '');
     if (_ownMicGeneration !== _replyGeneration) {
         // Soket kopmasi reply panelini 'yeniden kuruluyor' diye sifirlar ve
         // nesli arttirir; kaydin sahipligi hala bu sayfada oldugundan hydrate
@@ -512,6 +533,56 @@ function selectReplyTarget(id, text, reset = false) {
     setCockpitValue('replyCockpitProgress', 'Hazırlanıyor');
 }
 
+// Kisa soket kopmasi: secili hedef ve ucustaki istekler korunur; HTTP
+// yaniti gelince cizilir. Yalniz durum satiri bilgilendirilir.
+function markReplyCockpitReconnecting() {
+    if (_replyTargetId === null) return;
+    setCockpitValue('replyCockpitProgress', Object.keys(window._activeAnswerRequests || {}).length
+        ? 'Bağlantı yeniden kuruluyor; hazırlanan cevap gelince gösterilecek.'
+        : 'Bağlantı yeniden kuruluyor.');
+}
+
+// --- Secenek durumu: "Söyledim" ve elle duzeltilmis okunus, kart yeniden
+// cizildiginde (kismi -> nihai yanit) kaybolmasin. Anahtar: kapsam (transkript
+// kimligi) + yabanci cumle. ---
+const _optionState = new Map();
+const OPTION_STATE_MAX = 300;
+// Konusma nesli anahtarda: Temizle (conversation_generation degisimi)
+// eski "Söyledim" durumlarini kendiliginden gecersiz kilar.
+function optionStateKey(scope, text) {
+    const generation = typeof _conversationGeneration === 'undefined' ? '' : String(_conversationGeneration ?? '');
+    return `${generation}|${String(scope ?? '')}|${String(text || '').trim()}`;
+}
+function getOptionState(scope, text) { return _optionState.get(optionStateKey(scope, text)) || null; }
+function updateOptionState(scope, text, patch) {
+    const key = optionStateKey(scope, text);
+    const next = {...(_optionState.get(key) || {}), ...patch};
+    _optionState.delete(key);
+    _optionState.set(key, next);
+    while (_optionState.size > OPTION_STATE_MAX) _optionState.delete(_optionState.keys().next().value);
+    return next;
+}
+// Elle duzeltilen okunus: cumle + dil anahtariyla (yeniden cizimde uygulanir).
+const _editedPronunciations = new Map();
+function editedPronunciationKey(nativeText, lang) {
+    return `${String(nativeText || '').trim()}|${String(lang || '').trim().toLowerCase()}`;
+}
+function getEditedPronunciation(nativeText, lang) {
+    return _editedPronunciations.get(editedPronunciationKey(nativeText, lang)) || '';
+}
+function setEditedPronunciation(nativeText, lang, value) {
+    const key = editedPronunciationKey(nativeText, lang);
+    _editedPronunciations.delete(key);
+    _editedPronunciations.set(key, String(value || ''));
+    while (_editedPronunciations.size > OPTION_STATE_MAX) _editedPronunciations.delete(_editedPronunciations.keys().next().value);
+}
+function optionScopeFor(el) {
+    const row = el?.closest?.('[data-transcription-id]');
+    if (row) return String(row.dataset.transcriptionId);
+    if (el?.closest?.('#replyCockpitOptions')) return _replyTargetId === null ? '' : String(_replyTargetId);
+    return '';
+}
+
 function invalidateReplyCockpit(message = 'Bir transkript seçin.') {
     _replyGeneration++;
     _replyTargetId = null;
@@ -566,7 +637,10 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
         // yerli yazi ile DOLDURULMAZ (こんにちは 'Türkçe okunuş' olarak
         // gosterilemez). Eksik okunus acik bir durum olarak gosterilir.
         const isTurkishTarget = lang.toLowerCase() === 'tr';
-        const romanized = String(opt.romanized || '').trim();
+        const optState = typeof getOptionState === 'function' ? getOptionState(String(id), nativeText) : null;
+        const editedRomanized = typeof getEditedPronunciation === 'function' ? getEditedPronunciation(nativeText, lang) : '';
+        const romanized = String(editedRomanized || opt.romanized || '').trim();
+        const saidDone = Boolean(optState && optState.said === 'done');
         const pronunciation = romanized || (isTurkishTarget ? nativeText : '');
         const pronunciationMissing = !pronunciation;
         const key = answerStableKey(opt);
@@ -586,8 +660,8 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
                 <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} data-on-click="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
                 <button type="button" data-reply-action="copy"${disabledAttr} data-on-click="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
                 ${romanized ? `<button type="button" data-reply-action="edit-pronunciation" aria-label="Okunuşu düzelt" title="Okunuşu elle düzelt; düzeltme terim sözlüğüne eklenir" data-on-click="editPronunciation('${escapeJsString(nativeText)}','${escapeJsString(romanized)}','${escapeJsString(lang)}',this)">✎ düzelt</button>` : ''}
-                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this,'${escapeJsString(romanized)}','${escapeJsString(lang)}')">Söyledim</button>
-                <button type="button" data-reply-action="rephrase" title="Karşı taraf anlamadı: aynı şeyi daha basit söyle"${nativeText.trim() ? '' : ' disabled'} data-on-click="rephraseAnswer('${escapeJsString(String(id))}','${escapeJsString(nativeText)}',this)">🔁 Anlamadı</button>
+                <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir"${saidDone ? ' disabled data-said-state="done"' : ''} data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this,'${escapeJsString(romanized)}','${escapeJsString(lang)}')">${saidDone ? 'Söyledim ✓' : 'Söyledim'}</button>
+                <button type="button" data-reply-action="rephrase" title="Karşı taraf anlamadı: aynı şeyi daha basit söyle"${nativeText.trim() && !partial ? '' : ' disabled'} data-on-click="rephraseAnswer('${escapeJsString(String(id))}','${escapeJsString(nativeText)}',this)">🔁 Anlamadı</button>
                 <button type="button" data-reply-action="listen" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',1)">Dinle 1×</button>
                 <button type="button" data-reply-action="listen-slow" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',0.7)">Yavaş 0,7×</button>
                 <button type="button" data-reply-action="save" data-on-click="saveFavorite('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}','${escapeJsString(opt.romanized || '')}','${escapeJsString(lang)}')">Kalıplara kaydet</button>
@@ -660,9 +734,9 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'c' && e.key !== 'C') return;
     if (e.repeat || document.getElementById('readingOverlay')?.classList.contains('visible')) return;
-    const ae = document.activeElement;
-    const tag = (ae && ae.tagName ? ae.tagName : '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (ae && ae.isContentEditable)) return;
+    // 1-4 ile ayni korumalar: yazi alani, ayar paneli, acik baska pencere.
+    if (shortcutFocusIsEditable()) return;
+    if (!document.body.classList.contains('controls-collapsed') || shortcutOtherDialogOpen()) return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     // Secici SADECE gercek data-transcription-id'li ogelerin icindeki
     // .ai-answer-btn'i bulur; boylece 'partialPreview' (id yok, buton yok)
@@ -800,8 +874,12 @@ function applyEditedPronunciation(container, oldValue, newValue) {
             display.textContent = newValue;
         }
     }
-    if (oldValue && typeof escapeJsString === 'function') {
-        const oldArg = `'${escapeJsString(oldValue)}'`, newArg = `'${escapeJsString(newValue)}'`;
+    if (oldValue) {
+        // getAttribute HTML-cozulmus degeri verir (&amp; -> &): yalniz JS
+        // katmani kacirilir; escapeJsString'in HTML katmani burada eslesmezdi.
+        const jsArg = value => `'${String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+            .replace(/\r/g, '\\r').replace(/\n/g, '\\n')}'`;
+        const oldArg = jsArg(oldValue), newArg = jsArg(newValue);
         container.querySelectorAll('[data-on-click]').forEach(el => {
             const action = el.getAttribute('data-on-click');
             if (action.includes(oldArg)) el.setAttribute('data-on-click', action.split(oldArg).join(newArg));
@@ -877,6 +955,8 @@ function editPronunciation(nativeText, currentValue, lang, button) {
             await savePronunciationOverride(nativeText, value, lang);
             applyEditedPronunciation(container, shownValue, value);
             container.dataset.editedPronunciation = value;
+            // Nihai yanit karti yeniden cizerse duzeltme korunur.
+            setEditedPronunciation(nativeText, lang, value);
             shownValue = value;
             if (typeof showAlert === 'function') showAlert('Okunuş düzeltildi ve sözlüğe eklendi', 'success');
             close();

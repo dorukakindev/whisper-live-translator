@@ -87,7 +87,8 @@ class TestMicResultContract:
         res = _run_mic(mic_env, 'b01-ok')
         assert res['translation'] == 'hello there'
         assert res['translation_status'] == 'done'
-        assert res['romanization_status'] == 'done' and res['romanized']
+        # en icin kural tabanli okunus 'approximate' isaretlenir (say_this ile ayni).
+        assert res['romanization_status'] in ('done', 'approximate') and res['romanized']
 
     def test_mic_draft_not_added_as_said_turn(self, mic_env):
         before = list(mic_env.t.conversation_turns)

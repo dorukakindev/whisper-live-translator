@@ -9,7 +9,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { scanForLeaks } = require('./build');
+const { scanForLeaks, findPersonalDataInPackage } = require('./build');
 
 // Sentetik, rastgele gorunumlu govde (yer tutucu kelimesi/tekrari icermez).
 function randomBody(len) {
@@ -135,6 +135,27 @@ try {
         fs.writeFileSync(path.join(root, 'blob.xyz'),
             Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from(SYNTH_KEY)]));
         assert.deepStrictEqual(relLeaks(root, true), [], 'Ikili dosya metin sanildi');
+    });
+
+    // Eski paket klasorundeki kisisel veri, overwrite silmeden once yakalanir.
+    withTree({ 'main.js': '', 'transcriptions.txt': 'sentetik', 'buyedektir.log.1': 'x' }, (root) => {
+        assert.deepStrictEqual(findPersonalDataInPackage(root), ['buyedektir.log.1', 'transcriptions.txt']);
+    });
+    withTree({ 'main.js': '', 'static/app.js': '' }, (root) => {
+        assert.deepStrictEqual(findPersonalDataInPackage(root), []);
+    });
+    assert.deepStrictEqual(findPersonalDataInPackage(path.join(os.tmpdir(), 'yok-' + Date.now())), []);
+    // --- Donmus log ve profil gecici dosyasi: pakette yakalanir, kaynakta muaf ---
+    withTree({
+        'resources/app/buyedektir.log.1': 'x\n',
+        'resources/app/.speaker_profiles.json.ab12.tmp': '{}\n',
+    }, (root) => {
+        const leaks = relLeaks(root, false);
+        assert.ok(leaks.includes('resources/app/buyedektir.log.1'), 'Donmus log kacti');
+        assert.ok(leaks.includes('resources/app/.speaker_profiles.json.ab12.tmp'), 'Profil tmp kacti');
+    });
+    withTree({'buyedektir.log.1': 'x\n', '.speaker_profiles.json.ab12.tmp': '{}\n'}, (root) => {
+        assert.deepStrictEqual(relLeaks(root, true), [], 'Yerel ozel dosyalar kaynakta alarm verdi');
     });
 
     console.log('test_build_scanner: tum kontroller gecti');

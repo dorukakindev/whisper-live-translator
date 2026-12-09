@@ -139,4 +139,98 @@ assert.strictEqual(
     'tok-xyz', 'preload IPC tokenini electronAPI.appToken olarak acamadi');
 assert.deepStrictEqual(sentChannels, ['get-app-token'],
     'preload get-app-token kanalini sormali');
+// Paketli modda kisisel veri yollari userData altina, gelistirme modunda verilmez.
+{
+    const fs = require('fs');
+    const os = require('os');
+    const vm = require('vm');
+    const { backendDataEnv, migrateLegacyDataFiles, resolveModelsDir } = require('./main_helpers');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whisper-data-'));
+    const project = path.join(root, 'proj');
+    const pkg = path.join(project, 'dist', 'Whisper-Pro-win32-x64', 'resources', 'app');
+    const user = path.join(root, 'user');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.mkdirSync(user);
+    const write = (file, text) => fs.writeFileSync(file, text);
+
+    // Saf ortam: gelistirme modunda hic yol yok; paketli modda userData + bayrak.
+    assert.deepStrictEqual(backendDataEnv({ isPackaged: false, dataDir: user, modelsDir: 'M' }), {});
+    const env = backendDataEnv({ isPackaged: true, dataDir: user, modelsDir: 'M',
+        env: { WHISPER_SPEAKER_PROFILE_FILE: 'D:\\ozel\\p.json' },
+        readEnv: name => (name === 'WHISPER_LOG_FILE' ? 'x.log' : '') });
+    assert.deepStrictEqual(env, {
+        WHISPER_TRANSCRIPT_FILE: path.join(user, 'transcriptions.txt'),
+        WHISPER_TRANSCRIPT_STATE_FILE: path.join(user, 'transcriptions.state.jsonl'),
+        WHISPER_SAID_PHRASES_FILE: path.join(user, 'said_phrases.json'),
+        WHISPER_SAID_PHRASES_DEFAULTED: '1',
+        WHISPER_MODELS_DIR: 'M',
+    }, 'ortam/.env ile verilen yollar ezilmemeli');
+    assert.strictEqual('WHISPER_SAID_PHRASES_DEFAULTED' in backendDataEnv({ isPackaged: true,
+        dataDir: user, env: { WHISPER_SAID_PHRASES_FILE: 'k.json' } }), false);
+
+    // Modeller: proje kokundeki whisper_models bulunur, paket ici aranmaz; yoksa LOCALAPPDATA.
+    fs.mkdirSync(path.join(pkg, 'whisper_models'));
+    assert.strictEqual(resolveModelsDir({ appDir: pkg, localAppData: 'L' }), path.join('L', 'Whisper-Pro', 'whisper_models'));
+    fs.mkdirSync(path.join(project, 'whisper_models'));
+    assert.strictEqual(resolveModelsDir({ appDir: pkg, localAppData: 'L' }), path.join(project, 'whisper_models'));
+
+    // Tasima: sentetik eski dosyalar (gercek kisisel veri degil).
+    const overrides = backendDataEnv({ isPackaged: true, dataDir: user });
+    write(path.join(pkg, 'transcriptions.txt'), 'a');
+    write(path.join(pkg, 'transcriptions.txt.1'), 'b');
+    write(path.join(pkg, 'buyedektir.log'), 'c');
+    write(path.join(user, 'buyedektir.log'), 'yeni');
+    assert.deepStrictEqual(migrateLegacyDataFiles({ isPackaged: false, appDir: pkg, overrides }), [],
+        'gelistirme modunda tasima yok');
+    assert(fs.existsSync(path.join(pkg, 'transcriptions.txt')));
+    const moved = migrateLegacyDataFiles({ isPackaged: true, appDir: pkg, overrides });
+    assert.deepStrictEqual(moved, ['transcriptions.txt', 'transcriptions.txt.1'], 'hedef yoksa grup tasinmali');
+    assert.strictEqual(fs.readFileSync(path.join(user, 'transcriptions.txt.1'), 'utf8'), 'b');
+    assert(fs.existsSync(path.join(pkg, 'buyedektir.log')), 'hedef varsa eski dosyaya dokunulmamali');
+    assert.strictEqual(fs.readFileSync(path.join(user, 'buyedektir.log'), 'utf8'), 'yeni');
+
+    // EXDEV: rename farkli surucude basarisiz -> kopyala + sil.
+    write(path.join(pkg, 'speaker_profiles.json'), '{}');
+    const exdevFs = Object.assign({}, fs, {
+        renameSync() { const error = new Error('cross-device'); error.code = 'EXDEV'; throw error; },
+    });
+    assert.deepStrictEqual(migrateLegacyDataFiles({ isPackaged: true, appDir: pkg, overrides, fs: exdevFs }),
+        ['speaker_profiles.json']);
+    assert(!fs.existsSync(path.join(pkg, 'speaker_profiles.json')) && fs.existsSync(path.join(user, 'speaker_profiles.json')));
+
+    // startPythonServer sahte app ile (test_complete_frontend vm duzeni): env spawn'a gider.
+    const launcher = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+    const code = launcher.slice(launcher.indexOf('function startPythonServer()'),
+        launcher.indexOf('function checkServerReady('));
+    const spawnEnv = (isPackaged, processEnv = {}) => {
+        let captured = null;
+        const fake = { pid: 1, stdout: { on() {} }, stderr: { on() {} }, on() {} };
+        const ctx = vm.createContext({
+            isQuitting: false, serverReady: false, serverReadyRetries: 0, activeBackendNonce: null,
+            PORT: 5000, APP_TOKEN: 't', __dirname: pkg, path, process: { env: processEnv },
+            crypto: require('crypto'), console: { log() {}, warn() {}, error() {} },
+            killOrphanedPythonProcesses: () => true, getPythonCommand: () => 'python',
+            readDotEnvValue: () => '', backendDataEnv, resolveModelsDir, migrateLegacyDataFiles,
+            checkServerReady() {}, dialog: {},
+            app: { isPackaged, getPath: name => (name === 'userData' ? user : assert.fail(name)) },
+            spawn: (cmd, args, options) => { captured = options.env; return fake; },
+        });
+        vm.runInContext(code, ctx);
+        ctx.startPythonServer();
+        return captured;
+    };
+    const packagedEnv = spawnEnv(true, { HOST: '0.0.0.0', LOCALAPPDATA: 'L' });
+    assert.strictEqual(packagedEnv.WHISPER_TRANSCRIPT_FILE, path.join(user, 'transcriptions.txt'));
+    assert.strictEqual(packagedEnv.WHISPER_LOG_FILE, path.join(user, 'buyedektir.log'));
+    assert.strictEqual(packagedEnv.WHISPER_SAID_PHRASES_DEFAULTED, '1');
+    assert.strictEqual(packagedEnv.WHISPER_MODELS_DIR, path.join(project, 'whisper_models'));
+    assert.strictEqual(packagedEnv.HOST, '127.0.0.1', 'HOST yerelde zorlanmali');
+    const devEnv = spawnEnv(false, { HOST: '0.0.0.0' });
+    for (const name of ['WHISPER_TRANSCRIPT_FILE', 'WHISPER_TRANSCRIPT_STATE_FILE', 'WHISPER_SPEAKER_PROFILE_FILE',
+        'WHISPER_SAID_PHRASES_FILE', 'WHISPER_SAID_PHRASES_DEFAULTED', 'WHISPER_LOG_FILE', 'WHISPER_MODELS_DIR']) {
+        assert.strictEqual(name in devEnv, false, `gelistirme modunda ${name} verilmemeli`);
+    }
+    assert.strictEqual(devEnv.HOST, '127.0.0.1');
+    fs.rmSync(root, { recursive: true, force: true });
+}
 console.log('main_helpers testleri gecti');

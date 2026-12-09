@@ -1,6 +1,7 @@
 """Canlı ses testi, düzeltme ve bağlam için çevrimdışı regresyonlar."""
 
 import os
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,9 @@ from unittest.mock import patch
 from concurrent.futures import Future
 
 import numpy as np
+
+# tests/ altindan dogrudan calistirildiginda proje kokundeki modulleri bul.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _private_state = tempfile.TemporaryDirectory(prefix='whisper-live-enhancements-')
 os.environ['WHISPER_SKIP_DOTENV'] = '1'

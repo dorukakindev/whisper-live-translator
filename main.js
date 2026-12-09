@@ -10,6 +10,9 @@ const {
     restrictWindowNavigation,
     restoreWindowBounds,
     createStoreWithRecovery,
+    backendDataEnv,
+    resolveModelsDir,
+    migrateLegacyDataFiles,
 } = require('./main_helpers');
 
 // Donanım hızlandırmayı kapat (GPU/CUDA çakışmalarını önlemek için)
@@ -46,6 +49,35 @@ let store = createStoreWithRecovery(
     (msg) => console.warn(msg),
 );
 
+// Ana surec metinleri (tepsi, iletisim kutulari, ipucu): renderer arayuz
+// dilini degistirince 'ui-language' ile tablo yollar. Anahtar Turkce metnin
+// KENDISI, deger cevirisi; degisken yeri {0}, {1}... Tablo yoksa Turkce kalir.
+let uiStrings = Object.create(null);
+function formatUiText(table, key, args) {
+    const template = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : key;
+    return String(template).replace(/\{(\d+)\}/g, (match, i) => (i < args.length ? String(args[i]) : match));
+}
+function L(key, ...args) {
+    return formatUiText(uiStrings, key, args);
+}
+// Gecersiz tablo (yanlis dil, dizi, string olmayan/asiri uzun kayit) null:
+// yok sayilir. Nesne prototipsiz: '__proto__' anahtari prototipi degistiremez.
+function sanitizeUiLanguageTable(table) {
+    if (!table || typeof table !== 'object' || Array.isArray(table)) return null;
+    if (table.language !== 'en' && table.language !== 'tr') return null;
+    const raw = table.strings === undefined || table.strings === null ? {} : table.strings;
+    if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const entries = Object.entries(raw);
+    if (entries.length > 100) return null;
+    const strings = Object.create(null);
+    for (const [key, value] of entries) {
+        if (typeof value !== 'string' || key.length > 300 || value.length > 300) return null;
+        strings[key] = value;
+    }
+    // Turkce zaten anahtarin kendisi: tablo bos tutulur.
+    return { language: table.language, strings: table.language === 'tr' ? Object.create(null) : strings };
+}
+
 let mainWindow;
 let overlayWindow;
 let overlayLocked = false;
@@ -54,6 +86,15 @@ let overlayLockShortcut = false;
 function syncOverlayTrayState() {
     // Menu durumdan yeniden kurulur (bkz. rebuildTrayMenu).
     if (tray) rebuildTrayMenu();
+}
+
+// Modal olmayan uyari: oyun/tam ekran sirasinda iletisim kutusu odagi
+// calmasin. Tepsi yoksa yalniz konsola yazilir.
+function trayNotice(title, content) {
+    console.warn(`${title}: ${content}`);
+    if (tray && typeof tray.displayBalloon === 'function') {
+        try { tray.displayBalloon({ title, content, noSound: true }); } catch (_) { /* bildirim istege bagli */ }
+    }
 }
 
 function setOverlayLocked(locked) {
@@ -97,6 +138,32 @@ ipcMain.on('get-app-token', (event) => {
     event.returnValue = (ours && origin === `http://localhost:${PORT}`)
         ? APP_TOKEN : '';
 });
+// 'Verilerim nerede': yalniz bu sabit klasor acilir (renderer yol veremez).
+// Paketli modda kullanici verisi, gelistirme modunda proje koku.
+ipcMain.handle('open-data-folder', async (event) => {
+    let origin = '';
+    try {
+        origin = new URL((event.senderFrame && event.senderFrame.url) || '').origin;
+    } catch (e) { /* bos/bozuk url -> guvenilir degil */ }
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+            || event.senderFrame !== event.sender.mainFrame
+            || origin !== `http://localhost:${PORT}`) return {success: false};
+    const error = await shell.openPath(app.isPackaged ? app.getPath('userData') : __dirname);
+    return {success: !error};
+});
+ipcMain.on('ui-language', (event, table) => {
+    const sender = event.sender;
+    if (![mainWindow?.webContents, overlayWindow?.webContents].includes(sender)
+            || event.senderFrame !== sender.mainFrame) return;
+    const clean = sanitizeUiLanguageTable(table);
+    if (!clean) return;
+    uiStrings = clean.strings;
+    if (tray) {
+        rebuildTrayMenu();
+        tray.setToolTip(trayToolTip());
+    }
+});
+
 let pythonProcess;
 let tray;
 let trayContextMenu;
@@ -109,6 +176,8 @@ let backendStableTimer = null;
 let globalPttEnabled = false; // opt-in, varsayilan KAPALI (bkz. setGlobalPttEnabled)
 let globalPttActive = false;  // toggle durumu: PTT su an acik mi
 let overlayToggleShortcut = false; // Ctrl+Shift+O alindi mi (tepside gosterilir)
+let mainWindowShownOnce = false;   // ilk gosterim yapildi mi (bkz. reloadMainWindowAfterReady)
+let showMainWhenReady = false;     // hazirlik sirasinda ikinci kopya acildi: hazir olunca goster
 const APP_TOKEN = crypto.randomBytes(32).toString('hex');
 
 const isDev = (process.env.DEBUG || '').trim() === '*';
@@ -116,10 +185,16 @@ const isMac = process.platform === 'darwin';
 function readDotEnvValue(name) {
     // Backend python-dotenv ile ayni .env dosyasini okur. Electron PORT'u
     // yalniz process.env'den alirsa .env'deki farkli portta iki taraf ayrisir.
+    // python-dotenv (find_dotenv) gibi betigin klasorunden yukari dogru ilk
+    // .env'i kullan: paket (dist/.../resources/app) proje kokundeki .env'i bulur.
     try {
         const fs = require('fs');
-        const envPath = path.join(__dirname, '.env');
-        if (!fs.existsSync(envPath)) return '';
+        let envPath = '';
+        for (let dir = __dirname; ; dir = path.dirname(dir)) {
+            if (fs.existsSync(path.join(dir, '.env'))) { envPath = path.join(dir, '.env'); break; }
+            if (path.dirname(dir) === dir) break;
+        }
+        if (!envPath) return '';
         const line = fs.readFileSync(envPath, 'utf8')
             .split(/\r?\n/)
             .find((entry) => entry.trim().startsWith(`${name}=`));
@@ -239,7 +314,8 @@ function getPythonCommand() {
     };
 
     // Acikca verilen Python her seyden once gelir.
-    const explicitPython = process.env.WHISPER_PYTHON;
+    // Backend .env'i okudugu gibi WHISPER_PYTHON da .env'den verilebilir.
+    const explicitPython = process.env.WHISPER_PYTHON || readDotEnvValue('WHISPER_PYTHON');
     if (explicitPython && fs.existsSync(explicitPython) && isUsablePython(explicitPython)) {
         return explicitPython;
     }
@@ -291,6 +367,8 @@ function createWindow() {
             preload: path.join(__dirname, 'preload.js'),
             // Token preload'a 'get-app-token' senkron IPC'siyle tasinir; backend
             // HTML'e gommedigimiz icin `curl localhost:PORT/` ile calinamaz.
+            // Tepsideyken de zamanlayicilar (otomatik cevap) yavaslatilmasin.
+            backgroundThrottling: false,
         },
         icon: path.join(__dirname, 'assets', 'icon.ico'),
         show: false
@@ -305,6 +383,7 @@ function createWindow() {
     mainWindow.on('unmaximize', () => { windowIsMaximized = false; });
     // Buyutme gizli pencereyi de gosterir; ilk gosterime kadar beklet.
     mainWindow.once('show', () => {
+        mainWindowShownOnce = true;
         if (savedWindowState?.isMaximized === true) mainWindow.maximize();
     });
 
@@ -333,7 +412,7 @@ function createWindow() {
     // Arayüz çökme dinleyicileri
     mainWindow.webContents.on('render-process-gone', (event, details) => {
         console.error('Renderer process gone:', details);
-        dialog.showErrorBox('Arayüz Çöktü', `Arayüz süreci beklenmedik şekilde sonlandı (Sebep: ${details.reason}). Uygulama kapatılacak.`);
+        dialog.showErrorBox(L('Arayüz Çöktü'), L('Arayüz süreci beklenmedik şekilde sonlandı (Sebep: {0}). Uygulama kapatılacak.', details.reason));
         app.quit();
     });
 
@@ -375,7 +454,8 @@ function createWindow() {
 // ─────────────────────────────────────────────────────────────────────────
 function createOverlayWindow() {
     if (!serverReady) {
-        dialog.showErrorBox('Sunucu Hazır Değil', 'Overlay açmadan önce ana pencerenin yüklenmesini bekleyin.');
+        // Kisayol (Ctrl+Shift+O/F1) oyun icinden de basilir: modal kutu yerine tepsi bildirimi.
+        trayNotice(L('Sunucu Hazır Değil'), L('Overlay açmadan önce ana pencerenin yüklenmesini bekleyin.'));
         return;
     }
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -413,6 +493,8 @@ function createOverlayWindow() {
 
     restrictWindowNavigation(overlayWindow.webContents, `http://localhost:${PORT}`);
     overlayWindow.webContents.on('did-finish-load', () => {
+        // 'show' aninda sayfa yukleniyorsa oyun tusu durumu kaybolmustu.
+        notifyOverlayGameKeys();
         const command = takePendingOverlayCommand();
         if (!command || !overlayWindow || overlayWindow.isDestroyed()) return;
         overlayWindow.webContents.send('overlay-command', command);
@@ -593,6 +675,12 @@ function notifyOverlayGameKeys() {
 function unregisterOverlayGameKeys() {
     for (const accelerator of overlayGameKeysRegistered) globalShortcut.unregister(accelerator);
     overlayGameKeysRegistered = [];
+    // Overlay gizli/kapaliyken tepside eski 'alinamayan tus' uyarisi kalmasin;
+    // bir sonraki 'show' yeniden dener.
+    if (overlayGameKeysFailed.length) {
+        overlayGameKeysFailed = [];
+        syncOverlayGameKeysTray();
+    }
 }
 
 function setOverlayGameKeysEnabled(enabled) {
@@ -608,8 +696,8 @@ function setOverlayGameKeysEnabled(enabled) {
     registerOverlayGameKeys();
     const visible = overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible();
     if (visible && !overlayGameKeysRegistered.length) {
-        dialog.showErrorBox('Kısayol Kaydedilemedi',
-            'Ctrl+Shift+0–9 başka bir uygulama tarafından kullanılıyor olabilir.');
+        dialog.showErrorBox(L('Kısayol Kaydedilemedi'),
+            L('Ctrl+Shift+0–9 başka bir uygulama tarafından kullanılıyor olabilir.'));
     }
 }
 
@@ -637,7 +725,7 @@ function sendPttRequest(active) {
     const fail = (message) => {
         if (serial !== globalPttRequestSerial || isQuitting) return;
         globalPttActive = false;
-        if (tray) tray.setToolTip('Whisper Pro');
+        if (tray) tray.setToolTip(trayToolTip());
         // İlk isteğin backend'de uygulanıp yalnız yanıtının kaybolduğu durumda
         // PTT açık kalmasın; daha yeni sequence ile telafi stop'u gönder.
         try {
@@ -652,7 +740,9 @@ function sendPttRequest(active) {
                 active: false, source: 'global', sequence: stopSerial
             }));
         } catch (_) { /* Uygulama kapaniyorsa telafi de gonderilemeyebilir. */ }
-        dialog.showErrorBox('Yakalama PTT', message);
+        // Backend hazir degilken (baslangic/yeniden baslatma) modal kutu acilmaz.
+        if (serverReady) dialog.showErrorBox(L('Yakalama PTT'), message);
+        else trayNotice(L('Yakalama PTT'), message);
     };
     try {
         const request = net.request({
@@ -666,13 +756,13 @@ function sendPttRequest(active) {
             if (settled) return;
             settled = true;
             request.abort();
-            fail('Ses yakalama sunucusu 5 saniyede yanıt vermedi.');
+            fail(L('Ses yakalama sunucusu 5 saniyede yanıt vermedi.'));
         }, 5000);
         request.on('error', () => {
             if (settled) return;
             settled = true;
             clearTimeout(timeout);
-            fail('Ses yakalama sunucusuna ulaşılamadı.');
+            fail(L('Ses yakalama sunucusuna ulaşılamadı.'));
         });
         request.on('response', response => {
             const chunks = [];
@@ -684,7 +774,7 @@ function sendPttRequest(active) {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timeout);
-                fail('PTT yanıtı yarıda kesildi.');
+                fail(L('PTT yanıtı yarıda kesildi.'));
             });
             response.on('end', () => {
                 if (settled) return;
@@ -692,14 +782,14 @@ function sendPttRequest(active) {
                 clearTimeout(timeout);
                 try {
                     const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-                    if (!data.success) fail(data.error || 'PTT isteği uygulanamadı.');
-                } catch (_) { fail('PTT yanıtı okunamadı.'); }
+                    if (!data.success) fail(data.error || L('PTT isteği uygulanamadı.'));
+                } catch (_) { fail(L('PTT yanıtı okunamadı.')); }
             });
         });
         request.end(JSON.stringify({ active, source: 'global', sequence: serial }));
     } catch (err) {
         console.error('Global PTT istegi gonderilemedi:', err);
-        fail('PTT isteği gönderilemedi.');
+        fail(L('PTT isteği gönderilemedi.'));
     }
 }
 
@@ -707,7 +797,7 @@ function toggleGlobalPtt() {
     globalPttActive = !globalPttActive;
     sendPttRequest(globalPttActive);
     if (tray) {
-        tray.setToolTip(globalPttActive ? 'Whisper Pro — Yakalama PTT AKTİF' : 'Whisper Pro');
+        tray.setToolTip(trayToolTip());
     }
 }
 
@@ -716,8 +806,8 @@ function setGlobalPttEnabled(enabled) {
     if (enabled) {
         const ok = globalShortcut.register(GLOBAL_PTT_ACCELERATOR, toggleGlobalPtt);
         if (!ok) {
-            dialog.showErrorBox('Kısayol Kaydedilemedi',
-                `${GLOBAL_PTT_ACCELERATOR} kısayolu başka bir uygulama tarafından kullanılıyor olabilir.`);
+            dialog.showErrorBox(L('Kısayol Kaydedilemedi'),
+                L('{0} kısayolu başka bir uygulama tarafından kullanılıyor olabilir.', GLOBAL_PTT_ACCELERATOR));
             return;
         }
         globalPttEnabled = true;
@@ -742,9 +832,8 @@ function startPythonServer() {
     if (!killOrphanedPythonProcesses()) {
         isQuitting = true;
         dialog.showErrorBox(
-            'Port Kullanımda',
-            `Port ${PORT} başka bir uygulama tarafından kullanılıyor. ` +
-            'Whisper Pro güvenlik nedeniyle o uygulamaya bağlanmadı.'
+            L('Port Kullanımda'),
+            L('Port {0} başka bir uygulama tarafından kullanılıyor. Whisper Pro güvenlik nedeniyle o uygulamaya bağlanmadı.', PORT)
         );
         app.quit();
         return;
@@ -754,13 +843,30 @@ function startPythonServer() {
     if (!cmd) {
         isQuitting = true;
         dialog.showErrorBox(
-            'Python Bağımlılıkları Bulunamadı',
-            'Whisper Pro için gerekli Python ortamı bulunamadı. Proje içindeki .venv klasörünü koruyun veya WHISPER_PYTHON ile doğru python.exe yolunu belirtin.'
+            L('Python Bağımlılıkları Bulunamadı'),
+            L('Whisper Pro için gerekli Python ortamı bulunamadı. Proje içindeki .venv klasörünü koruyun veya WHISPER_PYTHON ile doğru python.exe yolunu belirtin.')
         );
         app.quit();
         return;
     }
     console.log(`Starting Python: ${cmd} buyedektir.py`);
+
+    // Paketli modda kisisel veriler (dokum, durum, konusmaci, kalip deposu,
+    // log) userData'ya, modeller yerel klasore gider; build/dist paylasimi
+    // onlari silmez/sizdirmaz. Gelistirme modunda bos: proje koku korunur.
+    // Eski paket ici dosyalar backend baslamadan once bir kez tasinir.
+    const dataEnv = backendDataEnv({
+        isPackaged: app.isPackaged,
+        dataDir: app.isPackaged ? app.getPath('userData') : '',
+        modelsDir: app.isPackaged
+            ? resolveModelsDir({appDir: __dirname, localAppData: process.env.LOCALAPPDATA}) : '',
+        env: process.env,
+        readEnv: readDotEnvValue,
+    });
+    migrateLegacyDataFiles({
+        isPackaged: app.isPackaged, appDir: __dirname, overrides: dataEnv,
+        warn: (msg) => console.warn(msg),
+    });
 
     pythonProcess = spawn(cmd, [path.join(__dirname, 'buyedektir.py'), '--whisper-electron-child'], {
         cwd: __dirname,
@@ -770,21 +876,18 @@ function startPythonServer() {
         // ayni olsun; .env/process.env oncelik farki sessiz startup asmasin.
         env: {
             ...process.env,
+            ...dataEnv,
             PORT: String(PORT),
+            // Backend yalniz yerelde dinler; ortam/.env HOST'u disari acamaz.
+            HOST: '127.0.0.1',
             WHISPER_APP_TOKEN: APP_TOKEN,
             WHISPER_BACKEND_NONCE: backendNonce,
-            // Kisisel 'Söyledim' cumleleri proje/dist klasorunde degil kullanici
-            // verisinde durur: 'npm run build' silmez, dist paylasilinca gitmez.
-            // Kullanici ortamda ya da .env'de yol verdiyse ona dokunulmaz.
-            WHISPER_SAID_PHRASES_FILE: process.env.WHISPER_SAID_PHRASES_FILE
-                || readDotEnvValue('WHISPER_SAID_PHRASES_FILE')
-                || path.join(app.getPath('userData'), 'said_phrases.json')
         }
     });
 
     if (!pythonProcess.pid) {
         isQuitting = true;  // async 'error' eventi cift dialog/quit yapmasin (asagi bak)
-        dialog.showErrorBox('Error', 'Failed to start Flask server. Make sure Python is installed.');
+        dialog.showErrorBox(L('Error'), L('Failed to start Flask server. Make sure Python is installed.'));
         app.quit();
         return;
     }
@@ -801,7 +904,7 @@ function startPythonServer() {
         if (isQuitting) return;  // !pid dali zaten ele aldiysa tekrar dialog/quit yapma
         console.error('Failed to start Python process:', err);
         isQuitting = true;
-        dialog.showErrorBox('Error', `Failed to start server: ${err.message}`);
+        dialog.showErrorBox(L('Error'), L('Failed to start server: {0}', err.message));
         app.quit();
     });
 
@@ -819,7 +922,7 @@ function startPythonServer() {
         // Backend cokunce onun PTT durumu da sifirlanir. Main-process bayragi acik
         // kalirsa yeniden baslatilan backend'e ilk kisayol ters komut gonderirdi.
         globalPttActive = false;
-        if (tray) tray.setToolTip('Whisper Pro');
+        if (tray) tray.setToolTip(trayToolTip());
         if (!isQuitting && mainWindow) {
             if (pythonRestartCount < 3) {
                 pythonRestartCount++;
@@ -827,9 +930,8 @@ function startPythonServer() {
                 // Artan gecikme (backoff): tight crash-restart dongusunu onler
                 setTimeout(startPythonServer, 1500 * pythonRestartCount);
             } else {
-                dialog.showErrorBox('Server Error',
-                    'Flask sunucusu tekrar tekrar cokuyor (3 deneme asildi). ' +
-                    'Python kurulumu/bagimliliklarini kontrol edin.');
+                dialog.showErrorBox(L('Server Error'),
+                    L('Flask sunucusu tekrar tekrar cokuyor (3 deneme asildi). Python kurulumu/bagimliliklarini kontrol edin.'));
                 isQuitting = true;
                 app.quit();
             }
@@ -838,6 +940,16 @@ function startPythonServer() {
 
     // Ilk acilista oldugu gibi crash sonrasi spawn'da da hazirligi izle.
     checkServerReady(backendNonce);
+}
+
+// Backend hazir: arayuz yeni backend'e yeniden yuklenir. Pencere yalniz ILK
+// acilista gosterilir; crash-restart sonrasi tepsideki/arkadaki pencere one
+// firlayip oyunu tam ekrandan dusurmesin.
+function reloadMainWindowAfterReady() {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.loadURL(`http://localhost:${PORT}`);
+    if (!mainWindowShownOnce || showMainWhenReady) mainWindow.show();
+    showMainWhenReady = false;
 }
 
 function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
@@ -855,7 +967,7 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
         if (settled) return;
         settled = true;
         request.abort();
-        retryOrFail('Flask hazirlik istegi zaman asimina ugradi (60 sn).');
+        retryOrFail(L('Flask hazirlik istegi zaman asimina ugradi (60 sn).'));
     }, Math.max(1, Math.min(5000, deadline - Date.now())));
 
     const retryOrFail = (message) => {
@@ -864,7 +976,7 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
         if (serverReadyRetries < maxRetries && Date.now() < deadline) {
             setTimeout(() => checkServerReady(expectedNonce, deadline), 500);
         } else {
-            dialog.showErrorBox('Connection Error', message);
+            dialog.showErrorBox(L('Connection Error'), message);
             app.quit();
         }
     };
@@ -878,7 +990,7 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
             if (settled) return;
             settled = true;
             clearTimeout(timeout);
-            retryOrFail('Flask hazirlik yaniti yarida kesildi.');
+            retryOrFail(L('Flask hazirlik yaniti yarida kesildi.'));
         });
         response.on('end', () => {
             if (settled) return;
@@ -904,15 +1016,12 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
                     if (pythonProcess === readyProcess && serverReady) pythonRestartCount = 0;
                     backendStableTimer = null;
                 }, 30000);
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.loadURL(`http://localhost:${PORT}`);
-                    mainWindow.show();
-                }
+                reloadMainWindowAfterReady();
             } else {
-                retryOrFail(
-                    `Port ${PORT} beklenen Whisper backend kimliğini vermiyor ` +
-                    `(statü ${response.statusCode}). Başka bir uygulama bu portu tutuyor olabilir.`
-                );
+                retryOrFail(L(
+                    'Port {0} beklenen Whisper backend kimliğini vermiyor (statü {1}). Başka bir uygulama bu portu tutuyor olabilir.',
+                    PORT, response.statusCode
+                ));
             }
         });
     });
@@ -922,7 +1031,7 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
         settled = true;
         clearTimeout(timeout);
         retryOrFail(
-            'Flask sunucusuna bağlanılamadı (60 sn). Python ve bağımlılıkları kontrol edin.'
+            L('Flask sunucusuna bağlanılamadı (60 sn). Python ve bağımlılıkları kontrol edin.')
         );
     });
 
@@ -986,9 +1095,9 @@ function createMenu() {
                         if (!mainWindow || mainWindow.isDestroyed()) return;
                         dialog.showMessageBox(mainWindow, {
                             type: 'info',
-                            title: 'About Whisper Pro',
+                            title: L('About Whisper Pro'),
                             message: 'Whisper Pro',
-                            detail: 'Speech-to-Text with AI\nVersion 1.0.0'
+                            detail: L('Speech-to-Text with AI\nVersion 1.0.0')
                         });
                     }
                 }
@@ -1020,7 +1129,7 @@ function createTray() {
         }
     });
 
-    tray.setToolTip('Whisper Pro');
+    tray.setToolTip(trayToolTip());
 }
 
 function openMainWindow() {
@@ -1033,24 +1142,25 @@ function openMainWindow() {
 // Tepsi menusu sablonu SAF: yalniz verilen durum ve eylemlerden uretilir.
 // Windows'ta MenuItem.label/visible yerinde degistirilince yansimayabilir;
 // bu yuzden durum her degistiginde menu bastan kurulur (rebuildTrayMenu).
-function trayMenuTemplate(state, actions) {
+// t: cevirici (L); verilmezse Turkce anahtar {0} doldurularak kullanilir.
+function trayMenuTemplate(state, actions, t = (key, ...args) => String(key).replace(/\{(\d+)\}/g, (m, i) => (i < args.length ? String(args[i]) : m))) {
     const failed = state.gameKeysEnabled ? state.gameKeysFailed : [];
     return [
-        { label: 'Open', click: actions.openMain },
-        { label: 'Settings', click: actions.openSettings },
+        { label: t('Open'), click: actions.openMain },
+        { label: t('Settings'), click: actions.openSettings },
         { type: 'separator' },
         {
             id: 'mini-overlay',
-            label: 'Mini Overlay Göster/Gizle',
+            label: t('Mini Overlay Göster/Gizle'),
             type: 'checkbox',
             checked: state.overlayOpen,
             click: actions.toggleOverlay
         },
         // Ctrl+Shift+O baska uygulamadaysa overlay yine ustteki satirdan acilir.
-        { id: 'overlay-shortcut-status', label: 'Overlay kısayolu alınamadı (Ctrl+Shift+O)', enabled: false, visible: !state.overlayShortcut },
+        { id: 'overlay-shortcut-status', label: t('Overlay kısayolu alınamadı (Ctrl+Shift+O)'), enabled: false, visible: !state.overlayShortcut },
         {
             id: 'overlay-lock',
-            label: 'Overlay oyun kilidi (Ctrl+Shift+L)',
+            label: t('Overlay oyun kilidi (Ctrl+Shift+L)'),
             type: 'checkbox',
             checked: state.overlayOpen && state.overlayLocked,
             // Kilit kisayolu yoksa kilitleme: kullanici cikissiz kalmasin.
@@ -1059,13 +1169,13 @@ function trayMenuTemplate(state, actions) {
         },
         {
             label: state.repeatPhraseShortcut
-                ? `Anlamadım / tekrar eder misin (${state.repeatAccelerator})`
-                : 'Anlamadım / tekrar eder misin (kısayol alınamadı)',
+                ? t('Anlamadım / tekrar eder misin ({0})', state.repeatAccelerator)
+                : t('Anlamadım / tekrar eder misin (kısayol alınamadı)'),
             click: actions.repeatPhrase
         },
         {
             id: 'overlay-game-keys',
-            label: 'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle)',
+            label: t('Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle)'),
             type: 'checkbox',
             checked: state.gameKeysEnabled,
             click: (menuItem) => actions.setGameKeys(menuItem.checked)
@@ -1073,20 +1183,20 @@ function trayMenuTemplate(state, actions) {
         {
             id: 'overlay-keys-status',
             label: failed.length
-                ? `Alınamayan oyun tuşları: ${failed.map(a => a.replace('CommandOrControl', 'Ctrl')).join(', ')}`
-                : 'Oyun tuşları alındı',
+                ? t('Alınamayan oyun tuşları: {0}', failed.map(a => a.replace('CommandOrControl', 'Ctrl')).join(', '))
+                : t('Oyun tuşları alındı'),
             enabled: false,
             visible: failed.length > 0
         },
         {
             id: 'global-ptt',
-            label: `Yakalama PTT — seçili ses kaynağı (${state.pttAccelerator})`,
+            label: t('Yakalama PTT — seçili ses kaynağı ({0})', state.pttAccelerator),
             type: 'checkbox',
             checked: state.globalPttEnabled,
             click: (menuItem) => actions.setGlobalPtt(menuItem.checked)
         },
         { type: 'separator' },
-        { label: 'Quit', click: actions.quit }
+        { label: t('Quit'), click: actions.quit }
     ];
 }
 
@@ -1131,8 +1241,12 @@ function rebuildTrayMenu() {
             isQuitting = true;
             app.quit();
         },
-    }));
+    }, L));
     tray.setContextMenu(trayContextMenu);
+}
+
+function trayToolTip() {
+    return globalPttActive ? L('Whisper Pro — Yakalama PTT AKTİF') : L('Whisper Pro');
 }
 
 // Tek instance: ayni anda yalnizca bir kopya calissin. Ikinci kez acilirsa
@@ -1142,6 +1256,11 @@ if (!singleInstanceLockHeld) {
     app.quit();
 } else {
     app.on('second-instance', () => {
+        // Backend hazir degilken bos pencere gosterilmez; hazir olunca acilir.
+        if (!serverReady) {
+            showMainWhenReady = true;
+            return;
+        }
         if (mainWindow && !mainWindow.isDestroyed()) {
             if (mainWindow.isMinimized()) mainWindow.restore();
             if (!mainWindow.isVisible()) mainWindow.show();

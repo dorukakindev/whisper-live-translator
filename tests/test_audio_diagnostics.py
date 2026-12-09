@@ -1,8 +1,13 @@
 """Ses düzeyi ve uyarlanır sessizlik için ağsız birim kontrolleri."""
 
+import os
+import sys
 import unittest
 
 import numpy as np
+
+# tests/ altindan dogrudan calistirildiginda proje kokundeki modulleri bul.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from audio_diagnostics import adaptive_silence_seconds, analyze_pcm16
 

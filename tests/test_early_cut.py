@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TREE = ast.parse((ROOT / 'buyedektir.py').read_text(encoding='utf-8'))
 KLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
              and n.name == 'WhisperWebTranscriber')
-METHODS = {'_capture_audio', '_early_cut_ready', '_partial_snapshot'}
+METHODS = {'_capture_audio', '_early_cut_ready', '_partial_snapshot', '_flush_deferred_segments'}
 NS = dict(np=np, deque=deque, time=time, re=re,
           # 16 kHz cihazda resample yapilmaz; yalniz reset() cagrilir.
           StreamResampler=lambda *a: SimpleNamespace(reset=lambda: None),
@@ -49,7 +49,7 @@ def run(chunks, early=True, partial=True, text='Merhaba nasılsın?',
         _close_active_audio_stream=lambda *a, **k: True,
         _resolve_capture_device=lambda p, d: (0, {'maxInputChannels': 1,
                                                   'defaultSampleRate': 16000, 'name': 'Test'}),
-        _enqueue_audio=lambda data, *args: sent.append(len(data) // CHUNK),
+        _enqueue_audio=lambda data, *args, **_kw: sent.append(len(data) // CHUNK),
         get_capture_profile=lambda: {'silence': 1.2, 'adaptive': False, 'max_utterance': 25},
         # Kismi onizleme alanlari
         _partial_inflight=False, _last_partial_time=0.0, _partial_interval_current=1.2,
@@ -60,7 +60,7 @@ def run(chunks, early=True, partial=True, text='Merhaba nasılsın?',
         EARLY_CUT_MAX_AGE_S=1.5, EARLY_CUT_MAX_UNCOVERED_S=0.3,
         _early_cut_count=0, _last_partial_result=None,
     )
-    for name in ('_early_cut_ready', '_partial_snapshot'):
+    for name in ('_early_cut_ready', '_partial_snapshot', '_flush_deferred_segments'):
         setattr(owner, name, NS[name].__get__(owner))
 
     def fake_partial(snap, session_id, seq, generation):
@@ -96,25 +96,92 @@ EARLY = 17       # 0.51 sn: EARLY_CUT_SILENCE_S'i gecen ilk chunk
 SPEECH = [200] * 50            # 1.5 sn konusma
 TAIL = [0] * 80                # 2.4 sn sessizlik
 STREAM = [0] * 10 + SPEECH + TAIL
+NORMAL = ([PRE + 50 + FULL], 0)
 
-# Kapaliyken birebir eski davranis: tam 1.2 sn sessizlik beklenir.
-assert run(STREAM, early=False) == ([PRE + 50 + FULL], 0)
-# Acik + kararli, noktalamali kismi metin -> ~0.5 sn'de kesilir.
-assert run(STREAM) == ([PRE + 50 + EARLY], 1), run(STREAM)
-# Japonca (bosluksuz) yeterli uzunlukta -> kesilir.
-assert run(STREAM, text='今日は暑いですね。')[1] == 1
-# Noktalama yok / uc nokta / tek kelime -> beklenir.
-for bad in ('Merhaba nasılsın', 'Şey ben...', 'Bence…', 'Tamam.'):
-    assert run(STREAM, text=bad) == ([PRE + 50 + FULL], 0), bad
-# Kismi transkripsiyon kapali -> erken kesim yok.
-assert run(STREAM, partial=False) == ([PRE + 50 + FULL], 0)
-# Kisa konusma (0.6 sn) -> kesilmez.
-short = [0] * 10 + [200] * 20 + TAIL
-assert run(short) == ([PRE + 20 + FULL], 0)
-# Bayat kismi metin (1.5 sn'den eski) veya baska cumleye ait -> kesilmez.
-assert run(STREAM, result_age=2.0) == ([PRE + 50 + FULL], 0)
-assert run(STREAM, wrong_seq=True) == ([PRE + 50 + FULL], 0)
-# Konusma 0.3 sn'lik duraklamadan sonra suruyorsa ASLA kesilmez: tek segment.
-resumed = [0] * 10 + SPEECH + [0] * 10 + [200] * 30 + TAIL
-assert run(resumed) == ([PRE + 50 + 10 + 30 + EARLY], 1), run(resumed)
-print('Erken kesim testleri gecti')
+
+def test_disabled_keeps_old_behavior():
+    # Kapaliyken birebir eski davranis: tam 1.2 sn sessizlik beklenir.
+    assert run(STREAM, early=False) == NORMAL
+
+
+def test_punctuated_stable_partial_cuts_early():
+    assert run(STREAM) == ([PRE + 50 + EARLY], 1)
+
+
+def test_spaceless_script_cuts_early():
+    # Japonca (bosluksuz) yeterli uzunlukta -> kesilir.
+    assert run(STREAM, text='今日は暑いですね。')[1] == 1
+
+
+def test_unfinished_or_single_word_text_waits():
+    # Noktalama yok / uc nokta / tek kelime -> beklenir.
+    for bad in ('Merhaba nasılsın', 'Şey ben...', 'Bence…', 'Tamam.'):
+        assert run(STREAM, text=bad) == NORMAL, bad
+
+
+def test_partial_disabled_waits():
+    assert run(STREAM, partial=False) == NORMAL
+
+
+def test_short_speech_waits():
+    # Kisa konusma (0.6 sn) -> kesilmez.
+    assert run([0] * 10 + [200] * 20 + TAIL) == ([PRE + 20 + FULL], 0)
+
+
+def test_stale_or_foreign_partial_waits():
+    # 1.5 sn'den eski ya da baska cumleye ait kismi metin -> kesilmez.
+    assert run(STREAM, result_age=2.0) == NORMAL
+    assert run(STREAM, wrong_seq=True) == NORMAL
+
+
+def test_resumed_speech_is_never_cut():
+    # 0.3 sn'lik duraklamadan sonra konusma suruyorsa tek segment kalir.
+    resumed = [0] * 10 + SPEECH + [0] * 10 + [200] * 30 + TAIL
+    assert run(resumed) == ([PRE + 50 + 10 + 30 + EARLY], 1)
+
+
+def test_toggle_route_contract():
+    """/api/early_cut_toggle: bool dogrulama, settings_updated, /api/stats alanlari."""
+    import os
+    import sys
+    from unittest.mock import patch
+    os.environ.setdefault('WHISPER_SKIP_API_VERIFY', '1')
+    sys.path.insert(0, str(ROOT))
+    import buyedektir as b
+
+    client = b.app.test_client()
+    headers = {'X-Whisper-Token': b.APP_TOKEN}
+    original = b.transcriber.early_cut_enabled
+    emitted = []
+    try:
+        with patch.object(b.socketio, 'emit',
+                          side_effect=lambda name, *a, **k: emitted.append((name, a))):
+            for bad in ({'enabled': 'evet'}, {'enabled': 1}, {}, None):
+                response = client.post('/api/early_cut_toggle', json=bad, headers=headers)
+                assert response.status_code == 400, bad
+                assert response.get_json()['success'] is False
+            assert emitted == [], 'gecersiz istek ayar yaymamali'
+            assert client.post('/api/early_cut_toggle',
+                               json={'enabled': True}).status_code == 403
+            for value in (True, False):
+                body = client.post('/api/early_cut_toggle', json={'enabled': value},
+                                   headers=headers).get_json()
+                assert body['success'] is True and body['enabled'] is value
+                assert body['partial_enabled'] == b.transcriber.partial_enabled
+                name, args = emitted[-1]
+                assert name == 'settings_updated'
+                assert args[0]['early_cut_enabled'] is value
+                stats = client.get('/api/stats', headers=headers).get_json()['performance']
+                assert stats['early_cut_enabled'] is value
+                assert isinstance(stats['early_cuts'], int)
+    finally:
+        b.transcriber.early_cut_enabled = original
+
+
+if __name__ == '__main__':
+    # test_smoke.py bu dosyayi dogrudan calistirir; pytest olmadan da kossun.
+    for _name, _fn in sorted(globals().items()):
+        if _name.startswith('test_') and callable(_fn):
+            _fn()
+    print('Erken kesim testleri gecti')
+

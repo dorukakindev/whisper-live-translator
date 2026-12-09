@@ -108,7 +108,7 @@ async function main() {
     probe.abort = () => { aborted++; probe.emit('error', Error('aborted')); };
     const timers = [];
     const readiness = vm.createContext({isQuitting: false, activeBackendNonce: 'test', APP_TOKEN: 'test-token', PORT: 5000,
-        serverReadyRetries: 0, Date: {now: () => now}, Buffer,
+        serverReadyRetries: 0, Date: {now: () => now}, Buffer, L: (k, ...a) => k.replace(/\{(\d+)\}/g, (m, i) => String(a[i])),
         require: () => ({net: {request: () => probe}}),
         setTimeout: (fn, ms) => {timers.push({fn, ms}); return timers.length;}, clearTimeout() {},
         dialog: {showErrorBox() {}}, app: {quit: () => quits++}});

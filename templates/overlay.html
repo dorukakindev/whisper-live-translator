@@ -217,16 +217,27 @@
         let saidPhrases = [];              // sik cumle seridi
         let saidPhrasesSeq = 0;
         const autoAnswerRequested = new Set();
+        const ownConfirmationIds = new Set(); // overlay'in kendi 'Söyledim' onaylari
         let gameKeysOn = false;            // main.js: Ctrl+Shift+1-4 alindi mi
 
         // Kilitte #answerArea gizli: secenek geldigini tek satirla duyur.
         // Buyutulmus secenek varken gizlenir; kart degisince bosalir.
+        let optionsNotice = '';            // isaret satirinda gecici uyari
+        let optionsNoticeTimer = null;
+        function flashOptionsHint(message) {
+            optionsNotice = String(message || '');
+            clearTimeout(optionsNoticeTimer);
+            optionsNoticeTimer = setTimeout(() => { optionsNotice = ''; updateOptionsHint(); }, 4000);
+            updateOptionsHint();
+        }
         function updateOptionsHint() {
             const el = document.getElementById('optionsHint');
             if (!el) return;
             const count = Math.min(currentOptions.length, 4);
             let text = '';
-            if (zoomedIndex === null) {
+            if (optionsNotice) {
+                text = optionsNotice;
+            } else if (zoomedIndex === null) {
                 if (count) {
                     text = `${count} seçenek hazır`
                         + (gameKeysOn ? ` · Ctrl+Shift+${count > 1 ? `1–${count}` : '1'}` : '');
@@ -241,9 +252,12 @@
         // Ana pencerenin (yabanci) cevaplari: hangi istegin kismi listesi
         // ciziliyor, hangi satira kesin liste geldi, satirda kendi sonucumuz var mi.
         let foreignRequestId = null;
+        let foreignSeenIds = [];           // bu satirin yabanci istekleri, gelis sirasiyla
+        const foreignDoneIds = new Set();  // kesin listesi gelmis yabanci istekler
         let foreignFinalFor = null;
         let ownFinalFor = null;
         let foreignRefreshArmed = false;   // ikinci basista yine de yeni istek
+        let ownRefreshArmedAt = 0;         // 0 tusu: kendi sonucu varken ilk basis zamani
         let conversationGeneration = null; // 'Söyledim' onayi bu nesle baglanir
         let partialHideTimer = null;
         let answerRequestSeq = 0;
@@ -267,6 +281,18 @@
             const value = String(preferred || '').toLowerCase();
             if (value && value !== 'auto') return value;
             return lastTranscriptLang;
+        }
+
+        // Secenek kendi dilini tasiyorsa o kullanilir (TTS ve 'Söyledim').
+        function optionLang(opt) {
+            const lang = String(opt?.language || '').toLowerCase();
+            return /^[a-z]{2,3}$/.test(lang) ? lang : currentAnswerLang;
+        }
+
+        // Vurgu tercihi ana pencerenin sakladigi anahtardan; okunamazsa kapali.
+        // Cevap ve say_this istekleri ayni degeri yollar (bellek anahtari ayni).
+        function getStressMarks() {
+            try { return whisperStorage.getItem('stressMarks') === 'true'; } catch (_) { return false; }
         }
 
         // Sade TTS: hedef dilde Windows sesi yoksa varsayilan (Turkce) sesle
@@ -304,6 +330,8 @@
             }
             btn.dataset.saidState = 'pending';
             btn.disabled = true;
+            ownConfirmationIds.add(btn.dataset.confirmationId);
+            if (ownConfirmationIds.size > 50) ownConfirmationIds.delete(ownConfirmationIds.values().next().value);
             const body = { text: reply, turkish: String(turkish || ''), confirmation_id: btn.dataset.confirmationId };
             if (backendInstanceId) body.instance_id = backendInstanceId;
             if (Number.isInteger(conversationGeneration)) body.conversation_generation = conversationGeneration;
@@ -399,10 +427,11 @@
             let parts = [pick('Anlamadım'), pick('Biraz yavaş konuşur musun?')].filter(Boolean);
             if (!parts.length) parts = [pick('Tekrar eder misin?')].filter(Boolean);
             if (!parts.length) {
-                showCockpitCard({ title: 'Anlamadım', message: 'Bu dil için hazır kalıp yok. Ana pencerede cevap dilini seç.' });
+                showCockpitCard({ key: 'repeat', title: 'Anlamadım', message: 'Bu dil için hazır kalıp yok. Ana pencerede cevap dilini seç.' });
                 return;
             }
             showCockpitCard({
+                key: 'repeat',
                 title: 'Anlamadım · yavaş söyler misin',
                 // Her kalip ayri '/' grubu: Boşluk/→ ile tek tek okunur.
                 o: parts.map(p => p.o).join(' / '),
@@ -448,21 +477,62 @@
                 applyGameLock(state);
             } catch (_) { document.getElementById('hudMode').textContent = 'Kilit değiştirilemedi; tekrar dene'; }
         }
+        // Ctrl+Shift+0: kendi kesin sonucu ekrandayken ucretli yenileme ancak
+        // 5 sn icinde ikinci basista gider (yabanci sonuctaki gibi).
+        function requestAnswerFromKey() {
+            if (pendingAnswerRequestId) return;
+            if (ownFinalFor !== null && ownFinalFor === String(lastTranscriptId)
+                    && Date.now() - ownRefreshArmedAt > 5000) {
+                ownRefreshArmedAt = Date.now();
+                setHudStatus('Cevaplar hazır; yenilemek için tekrar bas');
+                flashOptionsHint('Cevaplar hazır · yenilemek için tekrar bas');
+                return;
+            }
+            ownRefreshArmedAt = 0;
+            requestAnswer();
+        }
+
+        // Kilitte tiklama/Esc yok: ayni kisayola ikinci basis acik karti kapatir.
+        function toggleCockpitCard(key, open) {
+            if (cockpitCardData && cockpitCardData.key === key) { hideCockpitCard(); return true; }
+            return open();
+        }
+        function isStaleCommand(command) {
+            return Number.isFinite(command.sentAt) && Date.now() - command.sentAt > 5000;
+        }
+        function runOverlayCommand(command) {
+            if (command.type === 'repeat-phrase') toggleCockpitCard('repeat', () => { showRepeatPhrase(); return true; });
+            else if (command.type === 'zoom-option') zoomOption(Number(command.index), true);
+            else if (command.type === 'next-group') stepGroup(1, true);
+            else if (command.type === 'request-answer') requestAnswerFromKey();
+            else if (command.type === 'said-zoomed') saidZoomedOption();
+            else if (command.type === 'said-phrase') {
+                // Kilitte de gorunen kokpit kartinda buyuk okunus + ses.
+                const index = Number(command.index);
+                if (!toggleCockpitCard(`phrase-${index}`, () => openSaidPhrase(index))) setHudStatus('Bu numarada sık cümle yok');
+            }
+            else if (command.type === 'game-keys') { gameKeysOn = Boolean(command.on); updateOptionsHint(); }
+        }
+        // Yeni acilan overlay'de 'Anlamadım' kalibi son konusma diline bagli:
+        // ilk durum yuklemesi bitene (ya da en gec 4,5 sn) kadar beklenir;
+        // 5 sn bayatlik kurali calistirma aninda yeniden denetlenir.
+        let initialStateReady = false;
+        let deferredRepeatCommand = null;
+        function markInitialStateReady() {
+            if (initialStateReady) return;
+            initialStateReady = true;
+            const command = deferredRepeatCommand;
+            deferredRepeatCommand = null;
+            if (command && !isStaleCommand(command)) runOverlayCommand(command);
+        }
+        setTimeout(markInitialStateReady, 4500);
         if (window.electronAPI?.onOverlayCommand) {
             window.electronAPI.onOverlayCommand(command => {
                 if (!command) return;
                 // Gec teslim edilen (or. yavas yukleme) komut sesli calmasin.
-                if (Number.isFinite(command.sentAt) && Date.now() - command.sentAt > 5000) return;
-                if (command.type === 'repeat-phrase') showRepeatPhrase();
-                else if (command.type === 'zoom-option') zoomOption(Number(command.index), true);
-                else if (command.type === 'next-group') stepGroup(1);
-                else if (command.type === 'request-answer') { if (!pendingAnswerRequestId) requestAnswer(); }
-                else if (command.type === 'said-zoomed') saidZoomedOption();
-                else if (command.type === 'said-phrase') {
-                    // Kilitte de gorunen kokpit kartinda buyuk okunus + ses.
-                    if (!openSaidPhrase(Number(command.index))) setHudStatus('Bu numarada sık cümle yok');
-                }
-                else if (command.type === 'game-keys') { gameKeysOn = Boolean(command.on); updateOptionsHint(); }
+                if (isStaleCommand(command)) return;
+                if (command.type === 'repeat-phrase' && !initialStateReady) { deferredRepeatCommand = command; return; }
+                runOverlayCommand(command);
             });
         }
         if (window.electronAPI?.overlayControl) {
@@ -497,6 +567,8 @@
             currentOptions = [];
             zoomedIndex = null;
             foreignRequestId = null;
+            foreignSeenIds = [];
+            foreignDoneIds.clear();
             foreignFinalFor = null;
             ownFinalFor = null;
             foreignRefreshArmed = false;
@@ -529,7 +601,8 @@
             return String(opt?.translation || opt?.turkish || '').trim().toLowerCase();
         }
 
-        function renderOptions(partial) {
+        // incomplete: backend 'partial_result' dedi (bazi secenekler uretilemedi).
+        function renderOptions(partial, incomplete) {
             const area = document.getElementById('answerArea');
             if (!area) return;
             area.innerHTML = currentOptions.slice(0, 4).map((opt, i) => {
@@ -548,7 +621,8 @@
                             ${said}
                         </div>
                     </div>`;
-            }).join('') + (partial ? '<div class="reply-text">Diğer seçenekler geliyor…</div>' : '');
+            }).join('') + (partial ? '<div class="reply-text">Diğer seçenekler geliyor…</div>' : '')
+                + (!partial && incomplete ? '<div class="reply-text card-warning">Eksik liste: bazı seçenekler üretilemedi</div>' : '');
             applyZoom();
         }
 
@@ -678,7 +752,10 @@
 
         // rephraseOf: 'Anlamadı' icin karsi tarafin anlamadigi yabanci dil
         // metni; sonuc ayni akis/cizim yoluyla gelir.
-        function requestAnswer(rephraseOf) {
+        // auto: otomatik cevap (true) ya da onun tek gecikmeli yeniden denemesi ('retry').
+        // detached: istek gosterilen satira ait degil ('Söylemek istediğim' karti):
+        // ana pencere gibi transcript_id gonderilmez.
+        function requestAnswer(rephraseOf, auto, detached) {
             if (!lastTranscriptId || !lastTranscriptText) {
                 if (rephraseOf) setHudStatus('Yeniden söyleniş için önce karşı taraftan bir konuşma gerekli');
                 return;
@@ -689,6 +766,8 @@
             if (!rephrase && foreignFinalFor === String(lastTranscriptId) && !foreignRefreshArmed) {
                 foreignRefreshArmed = true;
                 setHudStatus('Ana pencerenin cevapları gösteriliyor; yenilemek için tekrar bas');
+                // Kilitte #hudMode gizli olabilir: isaret satirinda da goster.
+                flashOptionsHint('Ana pencerenin cevapları · yenilemek için tekrar bas');
                 return;
             }
             // Bilincli yenileme: ikinci basis ya da satirin kendi kesin sonucu
@@ -723,8 +802,10 @@
                 tone: whisperStorage.getItem('aiResponseTone') || 'arkadasca',
                 response_length: getStoredResponseLength(),
                 request_id: requestId,
-                transcript_id: requestTranscriptId,
+                // Ana pencereyle ayni vurgu tercihi: onbellek anahtari ortak kalir.
+                stress_marks: getStressMarks(),
             };
+            if (!detached) requestBody.transcript_id = requestTranscriptId;
             if (rephrase) requestBody.rephrase_of = rephrase;
             if (refresh) requestBody.refresh = true;
             // Ana pencerenin secenek sayisi tercihi (oyunda 2 daha hizli); yalniz 2|4.
@@ -743,8 +824,8 @@
                 },
                 body: JSON.stringify(requestBody)
             })
-                .then(r => r.json())
-                .then(data => {
+                .then(r => r.json().catch(() => ({})).then(data => ({ status: r.status, data })))
+                .then(({ status, data }) => {
                     clearTimeout(timeout);
                     // Istek A icin beklerken transkript B geldiyse A'nin cevabini
                     // yeni kartin altina yazma. Eski buton zaten DOM'dan cikmistir.
@@ -754,19 +835,45 @@
                     if (btn) { btn.disabled = false; btn.textContent = 'Cevap Önerisi'; }
                     const area = document.getElementById('answerArea');
                     if (!area) return;
+                    // 409: ayni satir icin ana pencerenin istegi suruyor; sonucu
+                    // ai_options_final ile buraya gelir, ayrica istek atilmaz.
+                    if (status === 409 && !rephrase) {
+                        area.innerHTML = '<div class="empty-hint">Ana pencerenin cevabı bekleniyor…</div>';
+                        flashOptionsHint('Ana pencerenin cevabı bekleniyor…');
+                        return;
+                    }
+                    // 429 (AI mesgul): otomatik cevap bir kez gecikmeli yeniden dener.
+                    if (status === 429 && auto === true) {
+                        area.innerHTML = '<div class="empty-hint">AI meşgul; birazdan yeniden denenecek…</div>';
+                        flashOptionsHint('AI meşgul; birazdan yeniden denenecek…');
+                        setTimeout(() => {
+                            if (String(lastTranscriptId) !== String(requestTranscriptId) || pendingAnswerRequestId
+                                    || currentOptions.length) return;
+                            requestAnswer(rephraseOf, 'retry');
+                        }, 3000);
+                        return;
+                    }
                     if (!data.success || !Array.isArray(data.options) || !data.options.length) {
                         currentOptions = [];
                         applyZoom();
                         area.innerHTML = `<div class="empty-hint">${escapeHtml(data.error || 'Öneri alınamadı')}</div>`;
+                        // Kilitte #answerArea gizli: hata isaret satirinda da gorunsun.
+                        flashOptionsHint(String(data.error || 'Öneri alınamadı'));
                         return;
                     }
                     // Nihai HTTP yaniti birlesik/tekillestirilmis kesin listedir.
                     currentOptions = data.options.filter(opt => opt && typeof opt === 'object');
                     const detected = String(data.detected_lang || '').toLowerCase();
                     if (/^[a-z]{2,3}$/.test(detected)) currentAnswerLang = detected;
-                    ownFinalFor = String(requestTranscriptId);
+                    if (rephrase) {
+                        // Yeniden soyleniş satirin cevabi sayilmaz: sonraki normal
+                        // 'Cevap Önerisi' hazir cevabi refresh'siz yeniden kullanir.
+                        ownFinalFor = null;
+                    } else {
+                        ownFinalFor = String(requestTranscriptId);
+                    }
                     foreignFinalFor = null;
-                    renderOptions(false);
+                    renderOptions(false, Boolean(data.partial_result));
                 })
                 .catch(err => {
                     clearTimeout(timeout);
@@ -782,58 +889,68 @@
                         return;
                     }
                     const area = document.getElementById('answerArea');
-                    if (area) {
-                        area.textContent = err.name === 'AbortError'
-                            ? 'Öneri isteği zaman aşımına uğradı.'
-                            : 'Öneri isteği başarısız oldu; tekrar dene.';
-                    }
-                    updateOptionsHint();
+                    const failure = err.name === 'AbortError'
+                        ? 'Öneri isteği zaman aşımına uğradı.'
+                        : 'Öneri isteği başarısız oldu; tekrar dene.';
+                    if (area) area.textContent = failure;
+                    flashOptionsHint(failure);
                 });
+        }
+
+        // Yakalama durumu ve konusma nesli ayri endpoint'ten: yalniz istek
+        // surerken yakalama/temizleme olayi gelmediyse uygulanir.
+        let liveStateSeq = 0;
+        async function hydrateLiveState() {
+            const seq = liveStateSeq;
+            try {
+                const statusResponse = await fetch('/api/status');
+                if (!statusResponse.ok) return;
+                const status = await statusResponse.json();
+                if (seq !== liveStateSeq) return;
+                if (Number.isInteger(status.conversation_generation)) {
+                    conversationGeneration = status.conversation_generation;
+                }
+                captureActive = Boolean(status.capturing);
+                updateHudLabel();
+            } catch (_) { /* durum okunamazsa son bilinen etiket korunur */ }
         }
 
         async function hydrateLatestTranscript() {
             const generation = ++overlayHydrationGeneration;
             const idAtStart = lastTranscriptId;
             try {
-                const response = await fetch('/api/transcriptions');
+                // Yalniz son kayitlar: mic/ptt elendikten sonra karsi tarafin son satiri kalir.
+                const response = await fetch('/api/transcriptions?limit=20');
                 if (!response.ok) return;
                 const payload = await response.json();
-                if (generation !== overlayHydrationGeneration) return;
-                if (payload.instance_id && backendInstanceId
-                        && payload.instance_id !== backendInstanceId) {
-                    clearTranscript();
-                }
-                if (payload.instance_id) backendInstanceId = payload.instance_id;
-                const records = Array.isArray(payload.transcriptions)
-                    ? payload.transcriptions.filter(item => item && !['mic', 'ptt'].includes(item.source))
-                    : [];
-                // Son kayit ekrandakinden kucukse liste geri alinmistir (kaçirilan
-                // clear/restart sonrasi id'ler yeniden baslar): bayat satir
-                // 'id < son' kuralina takilip ekranda kalmasin diye once temizle.
-                if (records.length && lastTranscriptId !== null
-                        && Number(records[records.length - 1].id) < Number(lastTranscriptId)) {
-                    clearTranscript();
-                }
-                if (records.length) renderTranscript(records[records.length - 1]);
-                else if (lastTranscriptId === idAtStart) clearTranscript();
-                // Yakalama durumu ayri endpoint'ten hydrate edilir: reconnect
-                // sonrasi etiket 'Canli ceviri' demeden once gercek duruma esitlenir.
-                try {
-                    const statusResponse = await fetch('/api/status');
-                    if (statusResponse.ok) {
-                        const status = await statusResponse.json();
-                        if (generation === overlayHydrationGeneration) {
-                            if (Number.isInteger(status.conversation_generation)) {
-                                conversationGeneration = status.conversation_generation;
-                            }
-                            captureActive = Boolean(status.capturing);
-                            updateHudLabel();
-                        }
+                // Arada canli satir geldiyse liste bayattir: yalniz transkript
+                // kismi atlanir; durum ve serit asagida yine yuklenir (aksi halde
+                // 'Dinleme durdu' takili kalir, conversationGeneration bos kalirdi).
+                if (generation === overlayHydrationGeneration) {
+                    if (payload.instance_id && backendInstanceId
+                            && payload.instance_id !== backendInstanceId) {
+                        clearTranscript();
                     }
-                } catch (_) { /* durum okunamazsa son bilinen etiket korunur */ }
+                    if (payload.instance_id) backendInstanceId = payload.instance_id;
+                    const records = Array.isArray(payload.transcriptions)
+                        ? payload.transcriptions.filter(item => item && !['mic', 'ptt'].includes(item.source))
+                        : [];
+                    // Son kayit ekrandakinden kucukse liste geri alinmistir (kaçirilan
+                    // clear/restart sonrasi id'ler yeniden baslar): bayat satir
+                    // 'id < son' kuralina takilip ekranda kalmasin diye once temizle.
+                    if (records.length && lastTranscriptId !== null
+                            && Number(records[records.length - 1].id) < Number(lastTranscriptId)) {
+                        clearTranscript();
+                    }
+                    if (records.length) renderTranscript(records[records.length - 1]);
+                    else if (lastTranscriptId === idAtStart) clearTranscript();
+                }
+                await hydrateLiveState();
                 loadSaidPhrases();
             } catch (error) {
                 console.error('Overlay transkript geri yükleme hatası:', error);
+            } finally {
+                markInitialStateReady();
             }
         }
 
@@ -842,8 +959,8 @@
                 setConnected(true);
                 hydrateLatestTranscript();
             });
-            socket.on('disconnect', () => { overlayHydrationGeneration++; setConnected(false); });
-            socket.on('new_transcription', (data) => {
+            socket.on('disconnect', () => { overlayHydrationGeneration++; liveStateSeq++; setConnected(false); });
+            function handleIncomingTranscript(data) {
                 overlayHydrationGeneration++;
                 if (data && !['mic', 'ptt'].includes(data.source)) {
                     const langBefore = lastTranscriptLang;
@@ -852,6 +969,13 @@
                     // 'auto' hedefte serit son konusulan dile gore tazelenir.
                     if (lastTranscriptLang !== langBefore && getTargetLang() === 'auto') loadSaidPhrases();
                 }
+            }
+            socket.on('new_transcription', handleIncomingTranscript);
+            // Geri alinan (suzulmus) satir: yalniz gercekten en son satirsa yeni
+            // satir gibi islenir. Eski satir karti DEGISTIRMEZ: suren ucretli
+            // istek, gosterilen secenekler ve okunan kart korunur.
+            socket.on('transcription_restored', data => {
+                if (data && data.latest === true) handleIncomingTranscript(data);
             });
             socket.on('transcription_corrected', data => {
                 if (data?.instance_id && backendInstanceId && data.instance_id !== backendInstanceId) return;
@@ -863,11 +987,28 @@
             });
             socket.on('transcriptions_cleared', data => {
                 overlayHydrationGeneration++;
+                liveStateSeq++;
                 if (Number.isInteger(data?.conversation_generation)) conversationGeneration = data.conversation_generation;
                 clearTranscript();
             });
             socket.on('partial_transcription', showPartial);
             socket.on('transcription_filtered', showFilteredLine);
+            socket.on('transcription_filter_resolved', data => {
+                if (data && filteredLineId !== null && String(data.filter_id) === String(filteredLineId)) hideFilteredLine();
+            });
+            // Ana penceredeki 'Söyledim' onayi: 'Anlamadım' otomatigi bunu da bilsin.
+            // Backend: {text, lang, confirmation_id, instance_id, conversation_generation}.
+            socket.on('said_confirmed', data => {
+                if (!data || (data.instance_id && backendInstanceId && data.instance_id !== backendInstanceId)) return;
+                if (Number.isInteger(data.conversation_generation) && Number.isInteger(conversationGeneration)
+                        && data.conversation_generation !== conversationGeneration) return;
+                // Kendi onayimiz markSaid'de zaten islendi.
+                if (data.confirmation_id && ownConfirmationIds.has(data.confirmation_id)) return;
+                const text = String(data.text || '').trim();
+                if (!text) return;
+                lastSaid = { text, at: Date.now() };
+                loadSaidPhrases();
+            });
             // Ana pencerenin cevabi: yalniz su an gosterilen satira aitse ve kendi
             // istegimiz surmuyor/sonucumuz yoksa cizilir (eski satirin cevabi
             // yeni karta yazilmaz; overlay'in kendi istekleri 'ov-' ile baslar).
@@ -876,24 +1017,43 @@
                 if (pendingAnswerRequestId || lastTranscriptId === null) return false;
                 if (data.transcript_id === undefined || data.transcript_id === null
                         || String(data.transcript_id) !== String(lastTranscriptId)) return false;
+                // Duzeltilmis satirin eski surumune verilen cevap alinmaz (alan yoksa eski davranis).
+                if (data.transcript_revision !== undefined && data.transcript_revision !== null
+                        && Number(data.transcript_revision) !== Number(lastTranscriptRevision)) return false;
                 return ownFinalFor !== String(lastTranscriptId);
+            }
+            // Ayni satira birden cok yabanci istek: yalniz en son baslayan kabul
+            // edilir; ana pencerenin vazgectigi eski istegin sonucu ekrana gelmez.
+            function isStaleForeign(requestId) {
+                return foreignSeenIds.includes(requestId) && foreignSeenIds[foreignSeenIds.length - 1] !== requestId;
+            }
+            function noteForeign(requestId) {
+                if (foreignSeenIds.includes(requestId)) return false;
+                foreignSeenIds.push(requestId);
+                if (foreignSeenIds.length > 20) foreignSeenIds.shift();
+                return true;
             }
             socket.on('ai_options_final', data => {
                 if (!acceptForeignOptions(data) || !Array.isArray(data.options) || !data.options.length) return;
+                if (isStaleForeign(data.request_id)) return;
+                noteForeign(data.request_id);
+                foreignDoneIds.add(data.request_id);
                 currentOptions = data.options.filter(opt => opt && typeof opt === 'object');
                 const detected = String(data.detected_lang || '').toLowerCase();
                 if (/^[a-z]{2,3}$/.test(detected)) currentAnswerLang = detected;
                 foreignRequestId = data.request_id;
-                foreignFinalFor = String(lastTranscriptId);
+                // Yeniden soyleniş satirin cevabi sayilmaz (sahiplik yalniz normal sonuçta).
+                foreignFinalFor = data.rephrase ? null : String(lastTranscriptId);
                 foreignRefreshArmed = false;
-                renderOptions(false);
+                renderOptions(false, Boolean(data.partial_result));
             });
             socket.on('ai_options_partial', data => {
                 if (acceptForeignOptions(data)) {
-                    // Kesin listesi gelmis istegin gec kismi olayi listeyi geri almasin.
-                    if (foreignFinalFor && data.request_id === foreignRequestId) return;
+                    // Kesin listesi gelmis ya da yerini yenisine birakmis istegin
+                    // gec kismi olayi listeyi geri almasin.
+                    if (foreignDoneIds.has(data.request_id) || isStaleForeign(data.request_id)) return;
                     // Yeni bir yabanci istek: onceki yabanci listeyi devralma.
-                    if (data.request_id !== foreignRequestId) {
+                    if (noteForeign(data.request_id)) {
                         foreignRequestId = data.request_id;
                         foreignFinalFor = null;
                         currentOptions = [];
@@ -908,8 +1068,8 @@
                 if (/^[a-z]{2,3}$/.test(detected)) currentAnswerLang = detected;
                 if (currentOptions.length) renderOptions(true);
             });
-            socket.on('capture_stopped', () => { captureActive = false; updateHudLabel(); });
-            socket.on('capture_started', () => { captureActive = true; updateHudLabel(); });
+            socket.on('capture_stopped', () => { liveStateSeq++; captureActive = false; updateHudLabel(); });
+            socket.on('capture_started', () => { liveStateSeq++; captureActive = true; updateHudLabel(); });
             socket.on('transcription_translation', (data) => {
                 if (!data || String(data.id) !== String(lastTranscriptId) || (data.revision || 0) !== lastTranscriptRevision) return;
                 updateTranslation(data.translation);
@@ -933,6 +1093,7 @@
             const line = document.getElementById('filteredLine');
             const text = String(data?.text || '').trim();
             if (!line || !text || data.filter_id === undefined || data.filter_id === null
+                    || ['mic', 'ptt'].includes(data.source)
                     || document.body.classList.contains('game-locked')) return;
             filteredLineId = data.filter_id;
             line.innerHTML = `süzüldü: ${escapeHtml(text)}`;
@@ -952,18 +1113,30 @@
                     body: JSON.stringify({ filter_id: id }),
                 });
                 const result = await res.json().catch(() => ({}));
-                if (!res.ok || result.success === false) setHudStatus('Süzülen metin geri alınamadı');
+                // 404/400 kalici: satir zaten kalkti. 409: yakalama durmus.
+                if (res.status === 409) setHudStatus('Süzülen metin geri alınamadı: dinleme durmuş');
+                else if (!res.ok || result.success === false) setHudStatus('Süzülen metin geri alınamadı');
             } catch (_) {
                 setHudStatus('Süzülen metin geri alınamadı');
             }
         }
 
         // Oyun tusu (Ctrl+Shift+6): buyutulmus secenegi 'Söyledim' olarak onayla.
+        // Acik kokpit karti (kilitte de gorunur) varsa once o onaylanir.
         function saidZoomedOption() {
+            const cardBtn = cockpitCardData && document.querySelector('#cockpitCard button[data-action="card-said"]');
+            if (cardBtn) { saidCockpitCard(cardBtn); return; }
             const opt = zoomedIndex !== null ? currentOptions[zoomedIndex] : null;
             const btn = opt && document.querySelector(`#answerArea button[data-action="said"][data-index="${zoomedIndex}"]`);
             if (!btn) { setHudStatus('Önce Ctrl+Shift+1–4 ile bir seçeneği büyüt'); return; }
-            markSaid(opt.translation, opt.turkish, btn, opt.romanized, currentAnswerLang, collapseSaidOptions);
+            markSaid(opt.translation, opt.turkish, btn, opt.romanized, optionLang(opt), collapseSaidOptions);
+        }
+
+        function saidCockpitCard(btn) {
+            const card = cockpitCardData;
+            if (!card) return;
+            // Yalniz onaylanan kart hala ekrandaysa kapat.
+            markSaid(card.t, card.tr, btn, card.o, card.lang, () => { if (cockpitCardData === card) hideCockpitCard(); });
         }
 
         // ── Sik cumle seridi: GET /api/said_phrases (AI yok, kredi yok) ──
@@ -993,6 +1166,7 @@
             if (!phrase) return false;
             const lang = String(phrase.lang || resolveLang(getTargetLang()) || '').toLowerCase();
             showCockpitCard({
+                key: `phrase-${index}`,
                 title: 'Sık söylediğin', o: phrase.romanized || '', t: phrase.text,
                 tr: phrase.turkish || '', lang, grouped: true,
             });
@@ -1006,8 +1180,10 @@
         // alir. Ana pencerenin istek kimligi satira baglanamadigindan sonucu
         // guvenle sahiplenmek mumkun degil; en guvenli yol bu tek-sahiplik.
         function overlayAutoAnswerActive() {
+            // Ana penceredeki AI cevap anahtari kapaliysa (aiResponseEnabled) overlay de istemez.
             return whisperStorage.getItem('overlayAutoAnswer') === 'true'
-                && whisperStorage.getItem('autoAnswerEnabled') !== 'true';
+                && whisperStorage.getItem('autoAnswerEnabled') !== 'true'
+                && whisperStorage.getItem('aiResponseEnabled') !== 'false';
         }
 
         // Kisa metin esigi: soru isareti ya da 2+ kelime; tek kelimede en az 3
@@ -1043,13 +1219,13 @@
                 if (autoAnswerRequested.has(key) || String(lastTranscriptId) !== String(data.id)) return;
                 if (pendingAnswerRequestId) return;  // elle istek zaten suruyor
                 // Karsi taraf hala konusuyorsa (onizleme) en fazla 8 sn bekle.
-                if (document.getElementById('partialPreview')) {
-                    if (Date.now() - startedAt < 8000) setTimeout(attempt, 400);
+                if (document.getElementById('partialPreview') && Date.now() - startedAt < 8000) {
+                    setTimeout(attempt, 400);
                     return;
                 }
                 autoAnswerRequested.add(key);
                 if (autoAnswerRequested.size > 200) autoAnswerRequested.delete(autoAnswerRequested.values().next().value);
-                requestAnswer(rephrase || undefined);
+                requestAnswer(rephrase || undefined, true);
             };
             attempt();
         }
@@ -1087,16 +1263,12 @@
             if (!btn) return;
             const action = btn.dataset.action;
             const opt = currentOptions[Number(btn.dataset.index)];
-            if (action === 'speak' && opt) speakOverlay(opt.translation, currentAnswerLang);
-            else if (action === 'said' && opt) markSaid(opt.translation, opt.turkish, btn, opt.romanized, currentAnswerLang, collapseSaidOptions);
+            if (action === 'speak' && opt) speakOverlay(opt.translation, optionLang(opt));
+            else if (action === 'said' && opt) markSaid(opt.translation, opt.turkish, btn, opt.romanized, optionLang(opt), collapseSaidOptions);
             else if (action === 'rephrase' && opt) requestAnswer(opt.translation || '');
             else if (action === 'card-speak' && cockpitCardData) speakOverlay(cockpitCardData.t, cockpitCardData.lang);
-            else if (action === 'card-said' && cockpitCardData) {
-                const card = cockpitCardData;
-                // Yalniz onaylanan kart hala ekrandaysa kapat.
-                markSaid(card.t, card.tr, btn, card.o, card.lang, () => { if (cockpitCardData === card) hideCockpitCard(); });
-            }
-            else if (action === 'card-rephrase' && cockpitCardData) requestAnswer(cockpitCardData.t || '');
+            else if (action === 'card-said' && cockpitCardData) saidCockpitCard(btn);
+            else if (action === 'card-rephrase' && cockpitCardData) requestAnswer(cockpitCardData.t || '', false, true);
             else if (action === 'card-close') hideCockpitCard();
             else if (action === 'phrase') openSaidPhrase(Number(btn.dataset.index));
             else if (action === 'restore-filtered') restoreFilteredLine();
@@ -1119,10 +1291,12 @@
             return true;
         }
 
-        function stepGroup(delta) {
+        // wrap: oyun tusu (Ctrl+Shift+5) son gruptan basa sarar.
+        function stepGroup(delta, wrap) {
             const count = okunusGroups(activeGroupedOkunus()).length;
             if (count < 2) return false;
-            groupIndex = Math.min(Math.max(groupIndex + delta, 0), count - 1);
+            if (wrap && groupIndex + delta >= count) groupIndex = 0;
+            else groupIndex = Math.min(Math.max(groupIndex + delta, 0), count - 1);
             refreshGroupedOkunus();
             return true;
         }
@@ -1160,9 +1334,7 @@
             if (!text || sayBtn.disabled) return;
             const target = resolveLang(getTargetLang());
             if (!target) { setHudStatus('Önce ana pencerede cevap dilini seç'); return; }
-            // Vurgu tercihi ana pencerenin sakladigi anahtardan; okunamazsa kapali.
-            let stressMarks = false;
-            try { stressMarks = whisperStorage.getItem('stressMarks') === 'true'; } catch (_) { stressMarks = false; }
+            const stressMarks = getStressMarks();
             sayBtn.disabled = true;
             setHudStatus('Çevriliyor…');
             const controller = new AbortController();

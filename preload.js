@@ -19,6 +19,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('open-settings', () => callback());
     },
     overlayControl: action => ipcRenderer.invoke('overlay-control', action),
+    // 'Verilerim nerede' klasorunu ac; yol main surecte sabittir.
+    openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
+    // Arayuz dili: tepsi/iletisim kutusu metinleri icin {language, strings} tablosu.
+    setUiLanguage: table => ipcRenderer.send('ui-language', table),
     onOverlayState: callback => {
         const listener = (_event, state) => callback(state);
         ipcRenderer.on('overlay-state', listener);

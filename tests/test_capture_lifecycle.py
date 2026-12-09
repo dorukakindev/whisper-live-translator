@@ -523,9 +523,9 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
             orig = self.t._enqueue_audio
 
-            def spy(audio, sid, cgen, metadata):
+            def spy(audio, sid, cgen, metadata, **kw):
                 enqueued.append(np.array(audio, copy=True))
-                return orig(audio, sid, cgen, metadata)
+                return orig(audio, sid, cgen, metadata, **kw)
 
             with patch.object(self.t, '_enqueue_audio', side_effect=spy):
                 self.assertTrue(self.client.post(
@@ -558,12 +558,12 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
             orig = self.t._enqueue_audio
 
-            def spy(audio, sid, cgen, metadata):
+            def spy(audio, sid, cgen, metadata, **kw):
                 enqueued.append(len(audio))
                 self.assertTrue(metadata['protected'])
                 self.assertAlmostEqual(metadata['end_seconds'] - metadata['start_seconds'],
                                        len(audio) / self.t.RATE)
-                return orig(audio, sid, cgen, metadata)
+                return orig(audio, sid, cgen, metadata, **kw)
 
             with patch.object(self.t, '_enqueue_audio', side_effect=spy):
                 r = self.client.post('/api/start', json={'device_id': 0})
@@ -918,6 +918,209 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
             g1.set()
             g2.set()
             self.client.post('/api/stop')
+
+
+
+class _SlowStream:
+    """Her read() ~30 ms surer ve sessiz kare dondurur (gercek cihaz temposu)."""
+
+    def __init__(self, delay=0.03):
+        self.delay = delay
+        self.reads = 0
+
+    def read(self, n, exception_on_overflow=False):
+        self.reads += 1
+        time.sleep(self.delay)
+        return b'\x00' * (n * 2)
+
+    def stop_stream(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class AudioLockPathTests(unittest.TestCase):
+    """S2/S3/S6: ses thread'i yasam-dongusu kilidini beklememeli; watchdog
+    kilit beklemesini takilma saymamali; PTT her modda korunur; mikrofon
+    oturumu dil secimini kalici degistirmez."""
+
+    def setUp(self):
+        self.client = _client()
+        self.t = b.transcriber
+        self._state = _LifecycleState().__enter__()
+        self.addCleanup(self._state.__exit__, None, None, None)
+
+    def _hold_lock(self, seconds):
+        held = threading.Event()
+
+        def holder():
+            with self.t._lifecycle_lock:
+                held.set()
+                time.sleep(seconds)
+
+        th = threading.Thread(target=holder, daemon=True)
+        th.start()
+        self.assertTrue(held.wait(2))
+        return th
+
+    def test_reads_continue_while_lifecycle_lock_held(self):
+        stream = _SlowStream()
+        host = _fake_host(stream=stream)
+        _events, emit_patch = _collect_emits()
+        with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
+            self.assertTrue(self.client.post(
+                '/api/start', json={'device_id': 0}).get_json()['success'])
+            before = stream.reads
+            holder = self._hold_lock(1.0)
+            holder.join(3)
+            reads = stream.reads - before
+            self.client.post('/api/stop')
+        # Tani olcumu (0.5 sn'de bir) kilidi bekleseydi okuma ~0.5 sn dururdu.
+        self.assertGreaterEqual(reads, 25, f'kilit tutulurken okuma durdu: {reads}')
+
+    def test_deferred_segments_keep_order_and_drop_stale_generation(self):
+        t = self.t
+        with t._lifecycle_lock:
+            t._session_id += 1
+            sid = t._session_id
+            gen = t._result_generation
+        t._drain_audio_queue()
+        segs = [np.full(1600, i, dtype=np.int16) for i in range(3)]
+        deferred = b.deque((a, gen, {'start_seconds': 0., 'end_seconds': .1,
+                                      'protected': False, 'timeline': 0})
+                           for a in segs)
+        holder = self._hold_lock(0.4)
+        # Kilit mesgul: bloklamadan doner, hicbiri kaybolmaz.
+        self.assertFalse(t._flush_deferred_segments(deferred, sid, blocking=False))
+        self.assertEqual(len(deferred), 3)
+        holder.join(2)
+        self.assertTrue(t._flush_deferred_segments(deferred, sid, blocking=False))
+        got = []
+        while not t.audio_queue.empty():
+            got.append(int(t.audio_queue.get_nowait()[0]))
+        self.assertEqual(got, [0, 1, 2])
+        # Ertelenirken nesil ilerlediyse (Sifirla) segment duser.
+        deferred.append((segs[0], gen, None))
+        with t._lifecycle_lock:
+            t._result_generation += 1
+        self.assertTrue(t._flush_deferred_segments(deferred, sid, blocking=True))
+        self.assertTrue(t.audio_queue.empty())
+
+    def _watchdog_subject(self):
+        w = b.WhisperWebTranscriber.__new__(b.WhisperWebTranscriber)
+        w.translate_executor = unittest.mock.Mock()
+        w._lifecycle_lock = b._TimedLock()
+        w._session_id = 1
+        w._result_generation = 0
+        w.is_running = True
+        w._capture_stalled = False
+        w._stop_in_progress = False
+        w.CAPTURE_STALL_S = 0.3
+        w._capture_phase = 'listening'
+        w._signal_snapshot = {}
+        w._last_capture_read = time.monotonic()
+        w._capture_read_started = None
+        w.transcriptions = b.deque()
+        return w
+
+    def test_watchdog_ignores_lock_wait_but_catches_blocked_read(self):
+        w = self._watchdog_subject()
+        _events, emit_patch = _collect_emits()
+        with emit_patch:
+            # Ses thread'i kilidi bekliyor (okuma yok): takilma degil.
+            held = threading.Event()
+
+            def holder():
+                with w._lifecycle_lock:
+                    held.set()
+                    time.sleep(1.0)
+
+            th = threading.Thread(target=holder, daemon=True)
+            th.start()
+            held.wait(2)
+            dog = threading.Thread(target=w._capture_watchdog, args=(1, 'dev'), daemon=True)
+            dog.start()
+            th.join(3)
+            time.sleep(0.6)
+            self.assertFalse(w._capture_stalled, 'kilit beklemesi takilma sayildi')
+            # Suren bir read 1 sn doner: gercek takilma.
+            w._capture_read_started = time.monotonic()
+            dog.join(3)
+        self.assertTrue(w._capture_stalled, 'bloke read takilma sayilmadi')
+
+    def test_protected_ptt_clip_survives_full_queue_in_normal_mode(self):
+        t = self.t
+        t._drain_audio_queue()
+        saved = (t.discord_mode, t.capture_mode, dict(t._pressure_metrics))
+        try:
+            t.discord_mode = False
+            t.capture_mode = 'system'
+            t._pressure_metrics['dropped_audio_count'] = 0
+            ptt = np.full(1600, 7, dtype=np.int16)
+            with t._lifecycle_lock:
+                t._enqueue_audio_unlocked(ptt, {'protected': True})
+                for i in range(t.audio_queue.maxsize):
+                    t._enqueue_audio_unlocked(np.full(1600, i, dtype=np.int16),
+                                              {'protected': False})
+            clips = []
+            while not t.audio_queue.empty():
+                clips.append(t.audio_queue.get_nowait())
+            self.assertEqual(t._pressure_metrics['dropped_audio_count'], 1)
+            self.assertTrue(any(c is ptt for c in clips), 'PTT klibi atildi')
+        finally:
+            t.discord_mode, t.capture_mode = saved[0], saved[1]
+            t._pressure_metrics.clear()
+            t._pressure_metrics.update(saved[2])
+            t._drain_audio_queue()
+
+    def test_mic_session_restores_language_selection(self):
+        t = self.t
+        saved = (t.whisper_language, t.selected_whisper_language)
+        stream = _SlowStream(0.01)
+        host = _fake_host(stream=stream)
+        _events, emit_patch = _collect_emits()
+        try:
+            with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
+                r = self.client.post('/api/start', json={
+                    'device_id': 0, 'capture_mode': 'mic', 'whisper_language': 'ja'})
+                self.assertTrue(r.get_json()['success'])
+                self.assertEqual(t.whisper_language, 'tr')
+                r = self.client.post('/api/whisper_language', json={'language': 'en'})
+                self.assertFalse(r.get_json()['applied'])
+                self.assertEqual(t.whisper_language, 'tr')
+                with patch.object(t, 'transcriptions', b.deque()):
+                    self.assertEqual(b._resolve_spoken_target_lang('auto'), 'en')
+                self.client.post('/api/stop')
+            self.assertEqual(t.whisper_language, 'en', 'secim oturum sonunda geri gelmedi')
+        finally:
+            t.whisper_language, t.selected_whisper_language = saved
+
+    def test_processing_error_is_not_a_device_error(self):
+        stream = _SlowStream(0.01)
+        host = _fake_host(stream=stream)
+        events, emit_patch = _collect_emits()
+
+        def boom(_audio):
+            raise RuntimeError('tani hatasi')
+
+        with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host), \
+                patch.object(b, 'analyze_pcm16', boom):
+            self.assertTrue(self.client.post(
+                '/api/start', json={'device_id': 0}).get_json()['success'])
+            time.sleep(0.8)
+            self.assertTrue(self.t.is_running)
+            self.client.post('/api/stop')
+        diag = _by_name(events, 'audio_diagnostic')
+        self.assertFalse([d for d in diag if d.get('status') == 'disconnected'],
+                         'isleme hatasi cihaz kopmasi gibi yayildi')
+
+    def test_mic_recorder_rejection_clears_old_error(self):
+        rec = b.MicRecorder()
+        rec._start_error = 'eski hata'
+        rec.is_recording = True
+        self.assertFalse(rec.start())
+        self.assertIsNone(rec._start_error)
 
 
 if __name__ == '__main__':

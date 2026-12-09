@@ -1209,6 +1209,7 @@ class CaptureWatchdogTests(unittest.TestCase):
         t.transcriptions.append({'id': 3, 'revision': 0,
                                  'translation_status': 'done'})
         t._last_capture_read = time.monotonic() - 60
+        t._capture_read_started = time.monotonic() - 60  # suren okuma takildi
         th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
         th.start(); th.join(timeout=5)
         self.assertTrue(t._capture_stalled)
@@ -1225,6 +1226,7 @@ class CaptureWatchdogTests(unittest.TestCase):
         # bump'i ucan mic sonucu 'Oturum sifirlandi' diye dusururdu.
         t = self._watchdog_t()
         t._last_capture_read = time.monotonic() - 60
+        t._capture_read_started = time.monotonic() - 60  # suren okuma takildi
         th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
         th.start(); th.join(timeout=5)
         self.assertTrue(t._capture_stalled)
@@ -1255,6 +1257,7 @@ class CaptureWatchdogTests(unittest.TestCase):
         t = self._watchdog_t()
         t._stop_in_progress = True
         t._last_capture_read = time.monotonic() - 60
+        t._capture_read_started = time.monotonic() - 60  # suren okuma takildi
         th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
         th.start(); th.join(timeout=3)
         self.assertFalse(th.is_alive())

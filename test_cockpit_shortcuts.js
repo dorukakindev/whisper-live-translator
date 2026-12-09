@@ -91,4 +91,24 @@ function setup() {
     assert.strictEqual(t.state.clicks, 2);
 }
 
+// 'C' kisayolu 1-4 ile ayni korumalari kullanir: yazi alani, ayar paneli, acik pencere.
+{
+    const t = setup();
+    let answers = 0;
+    t.document.querySelector = sel => (sel.includes('.ai-answer-btn') ? {click: () => { answers++; }} : null);
+    t.press('c');
+    assert.strictEqual(answers, 0, 'ayar paneli acikken C cevap istememeli');
+    t.bodyClasses.add('controls-collapsed');
+    t.state.dialogs = [{id: 'someDialog', hidden: false, classList: {contains: () => false}}];
+    t.press('c');
+    assert.strictEqual(answers, 0, 'baska pencere acikken C calismamali');
+    t.state.dialogs = [];
+    t.document.activeElement = {tagName: 'DIV', isContentEditable: true};
+    t.press('C');
+    assert.strictEqual(answers, 0, 'duzenlenebilir alanda C yazidir');
+    t.document.activeElement = {tagName: 'BODY'};
+    t.press('c');
+    assert.strictEqual(answers, 1, 'bos odakta, panel kapaliyken C calisir');
+}
+
 console.log('Kokpit kisayol testleri gecti');

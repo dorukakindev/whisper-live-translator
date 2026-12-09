@@ -57,4 +57,17 @@ assert.strictEqual(ctx.tryAutoRephrase(4, 'Sorry?', {}), true);
 assert.strictEqual(ctx.tryAutoRephrase(4, 'Sorry?', {}), true, 'ayni satir yine normal cevaba dusmez');
 assert.deepStrictEqual(rephrased, [{id: 4, text: 'Nice to meet you'}], 'ayni satir icin tek istek');
 
+// Backend yeniden baslayinca id'ler 1'den baslar: istenmis kimlikler temizlenmeli.
+{
+    const resync = html.slice(html.indexOf('        async function resyncAfterReconnect('),
+        html.indexOf('        function restoreRuntimeSettings('));
+    const restarted = resync.slice(resync.indexOf('if (backendRestarted) {'), resync.indexOf('const history = hydrateTranscriptions();'));
+    assert(restarted.includes('_autoAnswerRequested.clear()'), 'yeniden baslatmada _autoAnswerRequested temizlenmeli');
+    // Davranis: ayni satir kimligi temizlikten sonra yeniden tetiklenebilir.
+    ctx.setLastSaid({text: 'Hi', at: Date.now()});
+    assert.strictEqual(ctx.tryAutoRephrase(7, 'Sorry?', {}), true);
+    vm.runInContext('_autoAnswerRequested.clear()', ctx);
+    assert.strictEqual(vm.runInContext('_autoAnswerRequested.has("7")', ctx), false);
+}
+
 console.log('Otomatik cevap tetikleme testleri gecti');

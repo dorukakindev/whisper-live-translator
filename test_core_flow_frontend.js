@@ -93,7 +93,7 @@ function deviceWorld(deviceLists) {
         setTimeout: fn => setImmediate(fn), cancelCaptureStartRetries() {}, showAlert() {},
         endCaptureSession() { vm.runInContext('isCapturing = false', sctx); },
         document: {getElementById: id => (id === 'stopBtn' ? sctx.stopBtn : {disabled: false})},
-        stopBtn: {disabled: false},
+        stopBtn: {disabled: false}, _captureSessionId: 4, _backendInstanceId: 'i',
         fetch: (url) => {
             calls.push(url);
             if (url === '/api/flush') return new Promise(r => { releaseFlush = () => r({json: async () => ({})}); });
@@ -172,7 +172,7 @@ function deviceWorld(deviceLists) {
         _captureLifecycleGeneration: 0, _captureStartGeneration: 0, _captureRetryTimer: null,
         _lastEndedSession: null, _backendInstanceId: 'i', isCapturing: false, isPaused: false, _captureSessionId: null,
         settings: {}, speakerDiarizationEnabled: false, JSON, String, parseInt, console: {error() {}},
-        showAlert() {}, updateStatus() {}, renderPauseButton() {}, clearTimeout() {}, setTimeout() {},
+        showAlert() {}, updateStatus() {}, renderPauseButton() {}, clearTimeout() {}, setTimeout() {}, resetSaidLogForSession() {},
         cancelCaptureStartRetries() { vm.runInContext('_captureStartGeneration++', cctx); },
         document: {querySelector: () => null, getElementById: id => startEls[id]},
         fetch: async (url, init) => { startBody = JSON.parse(init.body); return {json: async () => ({success: true, session_id: 1})}; },
@@ -181,5 +181,126 @@ function deviceWorld(deviceLists) {
     await cctx.startCapture();
     assert.strictEqual(startBody.whisper_language, 'auto');
     assert.strictEqual(startEls.stopBtn.disabled, false);
+    // 4b) Bekleme sirasinda oturum degistiyse gec /api/stop yeni oturumu durdurmaz.
+    calls.length = 0;
+    vm.runInContext('isCapturing = true; _captureSessionId = 4', sctx);
+    const raced = sctx.stopCapture();
+    vm.runInContext('_captureSessionId = 5', sctx);  // baska pencere yeni oturum acti
+    releaseFlush();
+    await raced;
+    assert.strictEqual(calls.filter(u => u === '/api/stop').length, 0, 'yeni oturum durdurulmamali');
+
+    // 8) Backend yeniden baslayinca otomatik cevap kimlikleri temizlenir.
+    const autoSet = new Set(['1', '2']);
+    const actx = vm.createContext({
+        console: {error() {}}, Math, Error, window: {}, setTimeout: () => 0, clearTimeout() {},
+        _captureLifecycleGeneration: 0, _resyncRequestGeneration: 0, _socketConnected: true,
+        _backendInstanceId: 'A', _pageInitialized: false, _captureSessionId: null, isCapturing: false,
+        _autoAnswerRequested: autoSet, _hydrationGeneration: 0, _hydrationInFlight: null,
+        transcriptionTexts: {}, seenTranscriptionIds: new Set(), prunedTranscriptionId: -1, _clearedThroughId: -1,
+        ownMicPendingIds: new Set(), EMPTY_STATE_HTML: '', document: {getElementById: () => null},
+        invalidateTranscriptSearch() {}, resetSpeakerSummary() {}, renderAiKeyStatus() {}, updateSetupChecklist() {},
+        renderDiscordCaptureState() {}, hydrateTranscriptions: async () => {}, updateStatus() {}, showAlert() {},
+        endCaptureSession: () => false,
+        fetch: async () => ({ok: true, json: async () => ({instance_id: 'B', capturing: false, model_loaded: true})}),
+    });
+    vm.runInContext(part('        const RESYNC_MAX_RETRIES', '        function restoreRuntimeSettings('), actx);
+    await actx.resyncAfterReconnect();
+    assert.strictEqual(autoSet.size, 0, 'instance degisiminde _autoAnswerRequested temizlenmeli');
+
+    // 9) Sayfa yenilemede DeepL uyarisi /api/stats'tan cizilir (+ saglik paneli).
+    const drawn = [];
+    const uctx = vm.createContext({
+        console: {error() {}}, Number, Math, _cockpitStats: null,
+        document: {getElementById: () => ({textContent: ''})},
+        renderLatencyBadge() {}, renderAiUsageBadge() {}, updateCockpitStatus() {},
+        renderTranslationProviderStatus: d => drawn.push(['provider', d.state]),
+        renderHealthPanel: st => drawn.push(['health', st.total_transcriptions]),
+        fetch: async () => ({json: async () => ({total_transcriptions: 3,
+            translation_provider: {provider: 'deepl', state: 'quota_exceeded', fallback: 'ai'}})}),
+    });
+    vm.runInContext(part('        async function updateStats() {', '        // Uyarı göster'), uctx);
+    await uctx.updateStats();
+    assert.deepStrictEqual(drawn, [['provider', 'quota_exceeded'], ['health', 3]]);
+    assert(/await hydrateTranscriptions\(\);\s*\/\/ Kalici durumlar[^\n]*\n\s*updateStats\(\);/.test(html),
+        'acilista updateStats cagrilmali');
+
+    // 10) "Söylemek istediğim şu" istemci siniri sunucuyla ayni: 500.
+    const cockpit = fs.readFileSync(path.join(__dirname, 'static/cockpit.js'), 'utf8');
+    const sayStart = cockpit.indexOf('let _sayThisBusy = false;');
+    const sayEnd = cockpit.indexOf('\nasync function', cockpit.indexOf('async function sayThis(') + 10);
+    const sayEls = {sayThisText: {value: 'a'.repeat(501), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {}, focus() {}},
+        aiTargetLang: {value: 'ja'}, sayThisBtn: {disabled: false, setAttribute() {}, removeAttribute() {}}};
+    const statuses = [];
+    let sayFetches = 0;
+    const tctx = vm.createContext({
+        document: {getElementById: id => sayEls[id] || null},
+        setCockpitValue: (id, v) => statuses.push(v), fetch: async () => { sayFetches++; return {}; },
+    });
+    vm.runInContext(cockpit.slice(sayStart, sayEnd === -1 ? undefined : sayEnd), tctx);
+    await tctx.sayThis();
+    assert.strictEqual(sayFetches, 0, '500 ustu metin sunucuya gitmemeli');
+    assert(statuses[0].includes('500'), statuses[0]);
+    assert(html.includes('id="sayThisText" maxlength="500"'));
+    // 11) "Bugün söylediklerin" sifirlama instance:session_id anahtarina bagli.
+    let saidResets = 0;
+    const kctx = vm.createContext({_backendInstanceId: 'A', startSessionSaidLog() { saidResets++; }});
+    vm.runInContext(part('        let _saidLogSessionKey = null;', '        function cancelCaptureStartRetries() {'), kctx);
+    kctx.resetSaidLogForSession(5);
+    kctx.resetSaidLogForSession(5);  // olay + Baslat yaniti ayni oturum
+    assert.strictEqual(saidResets, 1, 'ayni oturum bir kez sifirlanir');
+    kctx.resetSaidLogForSession(6);
+    assert.strictEqual(saidResets, 2, 'yeni oturum eski listeyi tasimaz');
+    vm.runInContext("_backendInstanceId = 'B'", kctx);
+    kctx.resetSaidLogForSession(6);
+    assert.strictEqual(saidResets, 3, 'yeni backend ayni id ile de sifirlar');
+    const started = part("            socket.on('capture_started', (data) => {", "            socket.on('capture_stopped'");
+    assert(started.includes('resetSaidLogForSession(data.session_id)'));
+    assert(part('        async function startCapture(', '        // Bosaltma (flush+drain)').includes('resetSaidLogForSession(data.session_id)'));
+
+    // 12) Mikrofon oturumunda uygulanmayan dil secimi dogru anlatilir.
+    assert(html.includes("data.applied === false") && html.includes("Mikrofon oturumu Türkçe sürüyor; seçim sonraki Başlat'ta uygulanacak."));
+
+    // 13) DeepL durumu yoklamada ve yeniden baglanmada da cizilir.
+    assert(part('        async function pollLatencyBadge() {', '        // İstatistikleri güncelle').includes('renderTranslationProviderStatus(stats.translation_provider)'));
+    assert(part('        async function resyncAfterReconnect(', '        function restoreRuntimeSettings(').includes('updateStats()'));
+
+    // 14) Yeniden baslatma: ayarlar ekrana geri okunur; onload'da dil radyosundan sonra calisir.
+    assert(part('        function restoreRuntimeSettings() {', '        // Context buffer').includes('hydrateRuntimeSettings();'));
+    const radioRestored = html.indexOf('savedWhisperRadio.checked = true;');
+    const onloadRestore = html.indexOf('restoreRuntimeSettings();', html.indexOf('_pageInitialized = true;'));
+    assert(radioRestored > 0 && onloadRestore > radioRestored, 'onload restore dil radyosundan sonra olmali');
+
+    // 15) stress_marks tum cevap/ceviri isteklerinde gider.
+    assert(!html.includes("...(mode === 'translate' ? {} : {stress_marks"), 'ceviri modunda da gitmeli');
+    assert(/mode:'translate_dual', target_lang:lang, request_id:id,\s*stress_marks:/.test(cockpit));
+
+    // 16) Hedef Turkce iken kendi cevabini cevir istek atmaz.
+    const ownStart = cockpit.indexOf('async function translateOwnReply(');
+    const ownEnd = cockpit.indexOf('// "Söylemek istediğim şu"', ownStart);
+    let ownFetches = 0;
+    const ownStatus = [];
+    const ownEls = {ownReplyText: {value: 'Merhaba', setAttribute() {}, removeAttribute() {}, focus() {}},
+        aiTargetLang: {value: 'tr'}, otherPartyLang: {focus() {}}};
+    const octx = vm.createContext({document: {getElementById: id => ownEls[id] || null},
+        setCockpitValue: (id, v) => ownStatus.push(v), fetch: async () => { ownFetches++; return {}; }});
+    vm.runInContext('let _ownReplyBusy = false;\n' + cockpit.slice(ownStart, ownEnd), octx);
+    await octx.translateOwnReply();
+    assert.strictEqual(ownFetches, 0);
+    assert.deepStrictEqual(ownStatus, ['Cevap dili Türkçe; çeviriye gerek yok.']);
+
+    // 17) Mikrofon sonucu yaklasik okunusta bunu soyler.
+    const micStart = cockpit.indexOf('function showOwnMicResult(');
+    const micEnd = cockpit.indexOf('function updateReadiness(', micStart);
+    const micStatus = [];
+    const mctx2 = vm.createContext({altPttRecordingId: 'r1', _ownMicGeneration: 1, _replyGeneration: 1, _replyTargetId: null,
+        document: {getElementById: id => (id === 'aiTargetLang' ? {value: 'en'} : {open: true})},
+        setCockpitValue: (id, v, t) => micStatus.push([v, t]), selectReplyTarget() {}, renderReplyCockpit() {},
+        getSelectedTargetLanguageLabel: () => 'EN'});
+    vm.runInContext(cockpit.slice(micStart, micEnd), mctx2);
+    mctx2.showOwnMicResult({recording_id: 'r1', success: true, id: 3, original: 'merhaba', translation: 'hello',
+        romanized: 'helo', target_lang: 'en', romanization_status: 'approximate'});
+    assert(micStatus[0][0].includes('Okunuş yaklaşık'), micStatus[0][0]);
+    assert.strictEqual(micStatus[0][1], 'warn');
     console.log('test_core_flow_frontend: OK');
 })().catch(err => { console.error(err); process.exit(1); });

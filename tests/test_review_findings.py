@@ -318,11 +318,23 @@ def test_cpu_threads_never_exceed_small_core_counts(cores, threads):
 
 def test_warmup_reports_ready_even_when_it_fails():
     events = []
+    model = object()
     with patch.object(b.socketio, 'emit', lambda *args: events.append(args)), \
+            patch.object(b.transcriber, 'current_model', model), \
             patch.object(b.transcriber, '_warmup_model', side_effect=RuntimeError), \
             pytest.raises(RuntimeError):
-        b.transcriber._warmup_and_report(object(), 'tiny')
+        b.transcriber._warmup_and_report(model, 'tiny')
     assert events == [('model_download_progress', {'model': 'tiny', 'stage': 'ready'})]
+
+
+def test_stale_model_warmup_does_not_report_ready():
+    # Arada yeni model yuklendiyse eski modelin isitmasi 'ready' yaymaz.
+    events = []
+    with patch.object(b.socketio, 'emit', lambda *args: events.append(args)), \
+            patch.object(b.transcriber, 'current_model', object()):
+        assert b.transcriber._warmup_model(object()) is False
+        b.transcriber._warmup_and_report(object(), 'eski')
+    assert events == []
 
 
 def test_lock_wait_and_state_write_are_measured(talk):

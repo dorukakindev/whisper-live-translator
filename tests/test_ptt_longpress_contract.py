@@ -72,9 +72,9 @@ class PttCaptureForceSplitTests(unittest.TestCase):
             orig = self.t._enqueue_audio
 
             # Guncel imza metadata (kaynak zaman damgasi) da tasir.
-            def spy(audio, sid, cgen, metadata=None):
+            def spy(audio, sid, cgen, metadata=None, **kw):
                 enqueued.append(len(audio))
-                return orig(audio, sid, cgen, metadata)
+                return orig(audio, sid, cgen, metadata, **kw)
 
             with patch.object(self.t, '_enqueue_audio', side_effect=spy):
                 r = self.client.post('/api/start', json={'device_id': 0})

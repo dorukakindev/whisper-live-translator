@@ -12,6 +12,7 @@ archive/youtube_cookies.txt
 
 # Loglar ve calisma zamani ciktilari
 *.log
+*.log.*
 transcriptions.txt
 transcriptions.txt.*
 # Bellek-ici transkript listesinin dayanikli kopyasi (konusma icerigi barindirir)
@@ -32,6 +33,7 @@ venv/
 
 # Konusmaci profilleri (yerel duruma ozgu)
 speaker_profiles.json
+speaker_profiles.json.*
 speaker_profiles.pkl
 
 # Buyuk / uretilmis dizinler

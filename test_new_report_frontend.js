@@ -34,7 +34,7 @@ pttRequest.setHeader = () => {};
 pttRequest.end = () => {};
 let pttWarning = '';
 const pttTimers = [];
-const pttCtx = vm.createContext({Buffer, globalPttActive: true, isQuitting: false, tray: {setToolTip() {}}, PORT: 5000, APP_TOKEN: 'test',
+const pttCtx = vm.createContext({Buffer, serverReady: true, L: (k, ...a) => k.replace(/\{(\d+)\}/g, (m, i) => String(a[i])), trayToolTip: () => 'Whisper Pro', globalPttActive: true, isQuitting: false, tray: {setToolTip() {}}, PORT: 5000, APP_TOKEN: 'test',
     require: () => ({net: {request: () => pttRequest}}), console,
     setTimeout: (fn, ms) => {pttTimers.push({fn, ms}); return pttTimers.length;}, clearTimeout() {},
     dialog: {showErrorBox: (title, message) => pttWarning = message}});

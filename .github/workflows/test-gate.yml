@@ -123,22 +123,9 @@ jobs:
         run: node scripts/check-i18n-coverage.js
 
       - name: Plain Node test files
-        run: |
-          for f in test_chat_lifecycle.js test_cockpit_behavior.js \
-              test_cockpit_frontend.js test_cockpit_request.js \
-              test_complete_frontend.js test_followup_frontend.js \
-              test_frontend_regressions.js test_general_frontend.js test_speaker_turns.js test_speaker_diagnostics.js test_speaker_assignment.js test_game_mode.js test_discord_mode.js test_live_flow_hardening.js \
-              test_game_overlay.js test_main_helpers.js test_window_state.js test_settings_responses.js test_speaker_name.js test_transcript_export.js \
-              test_new_report_frontend.js test_third_frontend.js \
-              test_i18n_runtime.js test_tts_contract.js test_i18n_leak.js \
-              test_translate_ownership.js test_ownership_sync.js test_dock_reattach.js \
-              test_store_recovery.js test_review_findings.js \
-              test_alert_lifecycle.js \
-              test_glossary_sync.js \
-              test_transcript_scale.js; do
-            echo "== $f"
-            node "$f"
-          done
+        # Kokteki tum test_*.js otomatik kesfedilir (Electron baslatanlar haric);
+        # IPC sozlesmesi ve inline script denetimi de ayni kosucuda.
+        run: npm test
 
       - name: Electron fixture tests under xvfb
         env:
@@ -201,17 +188,5 @@ jobs:
         run: node scripts\check-i18n-coverage.js
 
       - name: Plain Node test files (Windows)
-        shell: pwsh
-        run: |
-          # Platformdan bagimsiz node testleri; test_main_helpers icinde
-          # Windows komut-satiri sahiplik kurallari da var.
-          foreach ($f in @('test_main_helpers.js','test_game_overlay.js','test_window_state.js','test_settings_responses.js','test_speaker_name.js','test_transcript_export.js',
-              'test_cockpit_request.js',
-              'test_frontend_regressions.js','test_general_frontend.js','test_speaker_turns.js','test_speaker_diagnostics.js','test_speaker_assignment.js','test_discord_mode.js','test_live_flow_hardening.js','test_chat_lifecycle.js',
-              'test_i18n_runtime.js','test_tts_contract.js','test_i18n_leak.js',
-              'test_translate_ownership.js','test_ownership_sync.js',
-              'test_dock_reattach.js','test_store_recovery.js','test_review_findings.js','test_alert_lifecycle.js','test_glossary_sync.js','test_transcript_scale.js')) {
-            Write-Host "== $f"
-            node $f
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+        # Ayni otomatik kosucu; .venv python yoksa test_followup_frontend atlanir.
+        run: npm test

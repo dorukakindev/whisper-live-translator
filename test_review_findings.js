@@ -37,7 +37,7 @@ const classes = (...initial) => {
         overlayLocked: false, overlayLockShortcut: false, overlayToggleShortcut: true,
         repeatPhraseShortcut: true, REPEAT_PHRASE_ACCELERATOR: 'X', overlayGameKeysFailed: [],
         isOverlayGameKeysEnabled: () => false, globalPttEnabled: false, GLOBAL_PTT_ACCELERATOR: 'P',
-        Menu: {buildFromTemplate: template => template},
+        Menu: {buildFromTemplate: template => template}, L: (k, ...a) => k.replace(/\{(\d+)\}/g, (m, i) => String(a[i])),
     });
     vm.runInContext(between(main, 'function openMainWindow()', '// Tek instance:'), trayCtx);
     trayCtx.rebuildTrayMenu();
