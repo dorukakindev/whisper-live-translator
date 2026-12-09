@@ -87,7 +87,7 @@ const overlayCtx = vm.createContext({window: win, document: {readyState: 'comple
     lastTranscriptId: 1, lastTranscriptText: 'Hello', lastTranscriptRevision: 0, backendInstanceId: 'test',
     // Overlay kokpit durumu: requestAnswer akis kimligi ve secenek listesini sifirlar.
     lastTranscriptLang: '', answerRequestSeq: 0, pendingAnswerRequestId: null, currentOptions: [],
-    zoomedIndex: null, groupIndex: 0, currentAnswerLang: '', setHudStatus() {}, foreignFinalFor: null, foreignRefreshArmed: false, updateOptionsHint() {},
+    zoomedIndex: null, groupIndex: 0, currentAnswerLang: '', setHudStatus() {}, foreignFinalFor: null, foreignRefreshArmed: false, ownFinalFor: null, updateOptionsHint() {},
     fetch: (url, options) => {assert.strictEqual(JSON.parse(options.body).target_lang, 'auto'); sent = true; return Promise.resolve({json: async () => ({success: true, options: []})});}});
 vm.runInContext(fs.readFileSync('static/runtime-safety.js', 'utf8'), overlayCtx);
 overlayCtx.whisperStorage = win.whisperStorage;
@@ -95,4 +95,32 @@ overlayCtx.whisperStorage = win.whisperStorage;
 vm.runInContext(extract(overlay, '        function getTargetLang()', '        // Sade TTS'), overlayCtx);
 vm.runInContext(extract(overlay, '        const RESPONSE_LENGTHS', '        async function hydrateLatestTranscript()').replace('{{ app_token|tojson }}', '"synthetic"'), overlayCtx);
 overlayCtx.requestAnswer(); assert(sent);
+// Suzulen metin satiri: escape'li gosterilir, kilitte gosterilmez, tik geri alir.
+{
+    const line = {hidden: true, innerHTML: '', title: ''};
+    const classes = new Set();
+    const posts = [];
+    const timers = [];
+    const fctx = vm.createContext({
+        document: {getElementById: id => id === 'filteredLine' ? line : null,
+            body: {classList: {contains: c => classes.has(c)}}},
+        escapeHtml: v => String(v).replace(/</g, '&lt;'),
+        setHudStatus() {}, setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
+        fetch: async (url, init) => { posts.push([url, JSON.parse(init.body)]); return {ok: true, json: async () => ({success: true})}; },
+    });
+    vm.runInContext(extract(overlay, '        // Suzulen metin', '        // Oyun tusu (Ctrl+Shift+6)'), fctx);
+    fctx.showFilteredLine({filter_id: 7, text: '<b>x</b>', reason: 'repeat'});
+    assert.strictEqual(line.hidden, false);
+    assert(line.innerHTML.startsWith('süzüldü: ') && !line.innerHTML.includes('<b>'));
+    fctx.restoreFilteredLine();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)), [['/api/restore_filtered', {filter_id: 7}]]);
+    assert.strictEqual(line.hidden, true);
+    classes.add('game-locked');
+    fctx.showFilteredLine({filter_id: 8, text: 'y'});
+    assert.strictEqual(line.hidden, true, 'Kilitte suzulen satir gosterildi');
+    classes.clear();
+    fctx.showFilteredLine({filter_id: 9, text: 'z'});
+    timers[timers.length - 1]();
+    assert.strictEqual(line.hidden, true, 'Suzulen satir kendiliginden kaybolmadi');
+}
 console.log('13 maddelik rapor frontend testleri gecti');

@@ -195,8 +195,9 @@ class TestManualTextNotFiltered:
         assert provider_gate == [(mode, text)]
 
     def test_answer_mode_noise_is_not_reported_as_success(self, provider_gate):
+        # "Thank you." yumusak listededir; cevap isteginde filtrelenmez (G1).
         r = _client().post('/api/generate_ai_response', json={
-            'text': 'Thank you.', 'mode': 'answer', 'target_lang': 'ja'})
+            'text': 'Thanks for watching!', 'mode': 'answer', 'target_lang': 'ja'})
         data = r.get_json()
         assert data['success'] is False and data['filtered'] is True
         assert provider_gate == []

@@ -85,7 +85,9 @@ class TestStrictBooleans:
         before = r.cheap_mode
         try:
             assert _client().post('/api/cheap_mode', json={'enabled': True}).get_json()['enabled'] is True
-            assert _client().post('/api/cheap_mode', json={}).get_json()['enabled'] is False
+            # Eksik alan artik sessizce kapatmaz: 400 ve deger korunur.
+            assert _client().post('/api/cheap_mode', json={}).status_code == 400
+            assert r.cheap_mode is True
         finally:
             r.cheap_mode = before
 

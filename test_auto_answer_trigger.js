@@ -17,6 +17,7 @@ const ctx = vm.createContext({
     Date,
     rephraseAnswer: (id, text) => rephrased.push({id, text}),
 });
+vm.runInContext(fs.readFileSync('static/not-understood.js', 'utf8'), ctx);
 vm.runInContext(html.slice(start, end) + '\nthis.setLastSaid = v => { _lastSaidConfirmation = v; };', ctx);
 
 // Tek kelimelik selam/tesekkur: 10+ dilde tetiklemeli.
@@ -40,10 +41,10 @@ assert.strictEqual(ctx.shouldAutoAnswer('?'), true, 'soru isareti tek basina sor
 // "Anlamadim" kaliplari.
 for (const text of ['What?', 'Sorry?', 'Come again?', '¿Qué?', '¿Cómo?', 'Wie bitte?', 'Quoi ?',
     'Что?', 'Повторите', 'え？', 'もう一度', '什么？', '再说一遍', '뭐라고요?', 'ماذا؟', 'Anlamadım', 'Ne?']) {
-    assert.strictEqual(ctx.isNotUnderstoodPhrase(text), true, `anlamadi sayilmali: ${text}`);
+    assert.strictEqual(ctx.window.isNotUnderstoodPhrase(text), true, `anlamadi sayilmali: ${text}`);
 }
 for (const text of ['ne', 'え', 'What a nice day', 'I understand', 'Hola', '', 'Thank you very much indeed']) {
-    assert.strictEqual(ctx.isNotUnderstoodPhrase(text), false, `anlamadi sayilmamali: ${text}`);
+    assert.strictEqual(ctx.window.isNotUnderstoodPhrase(text), false, `anlamadi sayilmamali: ${text}`);
 }
 
 // Otomatik yeniden soyleyis: son onay yoksa / eskiyse tetiklenmez; satir basina tek istek.

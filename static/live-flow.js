@@ -112,12 +112,15 @@ function applyTranscriptCorrection(record) {
     const id = String(record.id);
     const revision = Number(record.revision || 0);
     if (revision <= (window._transcriptRevisions[id] || 0)) return;
+    // Budanmis/temizlenmis satirin gec duzeltmesi metin haritasini DOM'dan
+    // bagimsiz yeniden doldurmasin; yalniz cevap hedefi hala bu kayitsa isle.
+    const item = transcriptNode(id);
+    if (!item && _replyTargetId !== id) return;
     preserveTranscriptPosition(() => {
         dropTranscriptOwnership(id);
-        window._transcriptRevisions[id] = revision;
-        transcriptionTexts[id] = record.text;
-        const item = transcriptNode(id);
         if (item) {
+            window._transcriptRevisions[id] = revision;
+            transcriptionTexts[id] = record.text;
             item.dataset.revision = String(revision);
             countTranscriptSpeakers(item, []);
             clearTranscriptSpeakerView(item);

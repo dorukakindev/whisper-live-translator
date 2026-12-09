@@ -8,6 +8,7 @@
     <script src="/static/socket.io.min.js"></script>
     <script src="/static/runtime-safety.js"></script>
     <script src="/static/html-utils.js"></script>
+    <script src="/static/not-understood.js"></script>
     <script src="/static/i18n.js"></script>
     <style>
         :root {
@@ -1685,11 +1686,15 @@
                     id="cockpitLatencyState" data-on-click="toggleLatencyDetails()" aria-expanded="false"
                     aria-controls="cockpitLatencyDetails">Ölçülüyor</button>
                 <span class="latency-badge" id="latencyBadge" hidden></span>
+                <span class="latency-badge ai-usage-badge" id="aiUsageBadge" role="img" hidden></span>
+                <span class="latency-badge filter-count-badge" id="filterCountBadge" role="img" hidden></span>
                 <div class="latency-details" id="cockpitLatencyDetails" hidden>
                     Henüz gecikme ölçümü yok.
                 </div>
             </div>
         </section>
+        <div class="provider-alert" id="translationProviderAlert" role="alert" hidden></div>
+        <div class="lang-lock-suggestion" id="langLockSuggestion" role="status" hidden></div>
 
         <section class="readiness-panel discord-mode-panel" aria-label="Discord modu" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px">
             <button class="btn" id="discordModeBtn" type="button" aria-pressed="false" aria-describedby="discordModeStatus" data-on-click="toggleDiscordMode()">Discord modu</button>
@@ -1947,6 +1952,7 @@
                                 🔑 DeepL Free API Key almak için tıklayın
                             </a>
                         </div>
+                        <div id="deeplUsage" class="deepl-usage" hidden></div>
                     </div>
 
                     <div class="translation-status" id="translationStatus">
@@ -2068,6 +2074,26 @@
                         </div>
                     </div>
 
+                    <div style="margin-top: 12px;">
+                        <label for="conversationScenario" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
+                            Ortam
+                        </label>
+                        <select id="conversationScenario" data-on-change="saveConversationScenario(this.value)" style="width: 100%;">
+                            <option value="">Yok</option>
+                            <option value="restaurant">Restoran</option>
+                            <option value="hotel">Otel</option>
+                            <option value="doctor">Doktor</option>
+                            <option value="shopping">Alışveriş</option>
+                            <option value="travel">Yolculuk</option>
+                            <option value="work">İş</option>
+                            <option value="game_chat">Oyun sohbeti</option>
+                        </select>
+                        <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                            Cevap önerileri bu ortama uygun hazırlanır.
+                        </div>
+                    </div>
+                    <script nonce="{{ csp_nonce }}">try { const v = whisperStorage.getItem('conversationScenario') || ''; const el = document.getElementById('conversationScenario'); if ([...el.options].some(o => o.value === v)) el.value = v; } catch (e) {}</script>
+
                     <label for="stressMarksToggle"
                         style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; cursor:pointer;">
                         <input type="checkbox" id="stressMarksToggle"
@@ -2078,6 +2104,20 @@
                         Açıkken okunuşta vurgulu hece BÜYÜK harfle yazılır (ör. araBA). Yalnız yeni cevap önerilerinde geçerlidir.
                     </div>
                     <script nonce="{{ csp_nonce }}">try { document.getElementById('stressMarksToggle').checked = whisperStorage.getItem('stressMarks') === 'true'; } catch (e) {}</script>
+
+                    <div style="margin-top: 12px;">
+                        <label for="answerOptionCount" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
+                            Seçenek sayısı
+                        </label>
+                        <select id="answerOptionCount" data-on-change="saveAnswerOptionCount(this.value)" style="width: 100%;">
+                            <option value="4">4</option>
+                            <option value="2">2 (daha hızlı)</option>
+                        </select>
+                        <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                            2 seçenek daha az bekletir ve daha az AI kredisi harcar.
+                        </div>
+                    </div>
+                    <script nonce="{{ csp_nonce }}">try { document.getElementById('answerOptionCount').value = String(answerOptionCount()); applyAnswerOptionCountHints(); } catch (e) {}</script>
 
                     <div style="margin-top: 12px;">
                         <label for="userProfileNote" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
@@ -2520,6 +2560,7 @@
                     </div>
                     <p id="sayThisStatus" class="say-this-status" role="status"></p>
                 </form>
+                <section class="session-said-summary" id="sessionSaidSummary" aria-labelledby="sessionSaidTitle" hidden></section>
                 <div class="conversation-tools">
                     <div class="answer-length"><label for="responseLength">Öneri uzunluğu</label><select id="responseLength" data-on-change="saveResponseLength(this.value)"><option value="short">Kısa</option><option value="normal" selected>Normal</option><option value="detailed">Detaylı</option></select></div>
                     <details id="replyComposerPanel" class="composer-panel"><summary>Kendi cevabını yaz veya söyle <span>Türkçeden çevir</span></summary>
@@ -2536,7 +2577,7 @@
                 <div class="reply-cockpit-options" id="replyCockpitOptions">
                     <div class="reply-cockpit-empty"><span class="reply-empty-symbol" aria-hidden="true">Aa</span><strong>Cevabın burada hazırlanacak</strong><span>Gelen konuşmada Cevap öner düğmesine bas.<br>Yabancı dil bilmeden, okunuşu takip ederek yanıt ver.</span></div>
                 </div>
-                <footer class="reply-cockpit-footer">1–4 ile okuma modunu aç · Esc ile kapat</footer>
+                <footer class="reply-cockpit-footer" data-option-hint="cockpit">1–4 ile okuma modunu aç · Esc ile kapat</footer>
             </aside>
         </div>
     </div>
@@ -3632,9 +3673,14 @@
                         ? `${requestedModel} GPU'da yüklenemedi; CPU kullanılıyor`
                         : `${requestedModel} modeli başarıyla yüklendi (${data.device})`,
                         data.gpu_fallback ? 'warning' : 'success');
-                    document.getElementById('statusText').textContent = `Hazır - ${requestedModel} (${data.device})`;
-                    document.getElementById('statusDot').className = 'status-dot inactive';
-                    document.getElementById('startBtn').disabled = false;
+                    // Backend yakalama surerken model degisimine izin verir; o
+                    // durumda "Hazır" yazisi ve acik Baslat dugmesi canli oturumu
+                    // gizler, ikinci Baslat da "zaten calisiyor" retry'ina duserdi.
+                    if (!isCapturing) {
+                        document.getElementById('statusText').textContent = `Hazır - ${requestedModel} (${data.device})`;
+                        document.getElementById('statusDot').className = 'status-dot inactive';
+                        document.getElementById('startBtn').disabled = false;
+                    }
                     updateSetupChecklist({model_loaded: true, model_name: requestedModel});
                 } else {
                     showAlert(`Model yüklenemedi: ${data.error}`, 'error');
@@ -3714,9 +3760,16 @@
         }
 
         // Ses cihazlarını yükle
-        async function loadDevices(retryCount = 0) {
+        async function loadDevices(retryCount = 0, keepDevice) {
             const select = document.getElementById('deviceSelect');
             const pttSelect = document.getElementById('pttMicSelect');
+            // Yenile, kullanicinin sectigi cihazi varsayilana dusurmesin. Indeks
+            // yeniden numaralanabilir: ad da eslesmeli. Retry'lar arasi tasinir
+            // ("Yeniden deneniyor" secenegi onceki secimi silmis olur).
+            const previousOption = select.options[select.selectedIndex];
+            const previousDevice = keepDevice !== undefined ? keepDevice
+                : (previousOption && previousOption.value
+                    ? {value: previousOption.value, name: previousOption.textContent} : null);
             try {
                 const response = await fetch('/api/devices');
                 if (!response.ok) {
@@ -3762,7 +3815,10 @@
                 });
 
                 // Secilen yakalama moduna gore uygun varsayilan cihazi sec
-                selectDeviceForMode(document.getElementById('captureModeSelect')?.value || 'system');
+                const keptOption = previousDevice && Array.from(select.options).find(o =>
+                    o.value === previousDevice.value && o.textContent === previousDevice.name);
+                if (keptOption) select.value = keptOption.value;
+                else selectDeviceForMode(document.getElementById('captureModeSelect')?.value || 'system');
 
                 if (pttSelect && pttSelect.options.length > 0 && !pttSelect.value) {
                     pttSelect.selectedIndex = 0;
@@ -3774,7 +3830,7 @@
                     select.innerHTML = '<option value="">Yeniden deneniyor...</option>';
                     if (pttSelect) pttSelect.innerHTML = '<option value="">Yeniden deneniyor...</option>';
                     await new Promise(r => setTimeout(r, 1000));
-                    return loadDevices(retryCount + 1);
+                    return loadDevices(retryCount + 1, previousDevice);
                 }
                 select.innerHTML = '<option value="">Ses cihazları yüklenemedi. Yenile butonuna tıklayarak tekrar deneyin.</option>';
                 if (pttSelect) pttSelect.innerHTML = '<option value="">Ses cihazları yüklenemedi.</option>';
@@ -3877,6 +3933,8 @@
                 _captureLifecycleGeneration++;
                 const sameSession = isCapturing && data.session_id != null && data.session_id === _captureSessionId;
                 if (!sameSession) isPaused = Boolean(data.paused);
+                // Yeni yakalama oturumu: "bugün söylediklerin" listesi sifirdan baslar.
+                if (!isCapturing && typeof startSessionSaidLog === 'function') startSessionSaidLog();
                 isCapturing = true;
                 if (data.session_id != null) _captureSessionId = data.session_id;
                 document.getElementById('startBtn').disabled = true;
@@ -3946,6 +4004,7 @@
                     reusablePartial.classList.add('finalizing');
                 }
                 addTranscription(data, false, reusablePartial);
+                if (typeof noteTranscriptLanguage === 'function') noteTranscriptLanguage(data);
                 // addTranscription erken donerse (yinelenen/budanmis/temizlenmis id,
                 // PTT kaydi) id'si silinmis onizleme listede sahipsiz "hayalet"
                 // satir olarak kaliyordu; final satira donusmediyse kaldir.
@@ -3980,12 +4039,27 @@
             socket.on('settings_updated', applyRuntimeSettings);
             socket.on('audio_diagnostic', data => showAudioDiagnostic(data));
             socket.on('transcription_corrected', data => applyTranscriptCorrection(data));
+            // Yumusak halusinasyon filtresinin sildigi metin: soluk satir + geri al.
+            socket.on('transcription_filtered', data => {
+                if (typeof showFilteredTranscript === 'function') showFilteredTranscript(data);
+            });
+            socket.on('transcriptions_cleared', () => {
+                if (typeof clearFilteredTranscripts === 'function') clearFilteredTranscripts();
+            });
+            // Ceviri saglayici durumu (DeepL kota/anahtar/hiz siniri).
+            socket.on('translation_provider_status', data => {
+                if (typeof renderTranslationProviderStatus === 'function') renderTranslationProviderStatus(data);
+            });
 
             // Çeviri arka planda tamamlandığında (DeepL) ilgili öğeye iliştir
             socket.on('transcription_translation', (data) => {
                 if (!data || data.id == null || !data.translation) return;
                 if ((data.revision || 0) !== ((window._transcriptRevisions || {})[data.id] || 0)) return;
-                const item = document.querySelector(`[data-transcription-id="${data.id}"]`);
+                // Kimlik secici icine kacissiz gomulmez: tirnak/ters bolu iceren
+                // bir id querySelector'i SyntaxError ile dusururdu (status
+                // isleyicisindeki guvenli esleme ile ayni yol).
+                const item = Array.from(document.querySelectorAll('[data-transcription-id]'))
+                    .find(node => node.dataset.transcriptionId === String(data.id));
                 if (item) {
                     appendInlineTranslationToItem(item, data.translation, data.target_lang);
                 }
@@ -4092,16 +4166,46 @@
         // Iki senaryo var: (1) yalniz soket dustu, backend ayni surec -> durum korunmus,
         // yalniz gorunumu tazele; (2) backend cokup yeniden basladi -> model/yakalama/
         // ayarlarin tamami sifirlandi, kullaniciya soyle ve istemci ayarlarini geri bas.
-        async function resyncAfterReconnect() {
+        // Soket zaten bagliyken /api/status basarisiz olursa yeni bir 'connect'
+        // gelmez: arayuz "Bağlantı koptu" + eski isCapturing ile takili kalirdi.
+        // Sinirli, artan aralikli yeniden deneme; soket kopmasi ya da yeni bir
+        // resync (_resyncRequestGeneration) bekleyen zinciri gecersiz kilar.
+        const RESYNC_MAX_RETRIES = 5;
+        let _resyncRetryTimer = null;
+        async function fetchResyncStatus() {
+            const response = await fetch('/api/status', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+                ? {signal: AbortSignal.timeout(10000)} : {});
+            // 500 govdesi "yakalama yok" sayilip oturumu kapatmamali.
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const st = await response.json();
+            if (!st || typeof st !== 'object') throw new Error('Geçersiz durum yanıtı');
+            return st;
+        }
+        function scheduleResyncRetry(request, attempt) {
+            clearTimeout(_resyncRetryTimer);
+            _resyncRetryTimer = null;
+            if (request !== _resyncRequestGeneration || !_socketConnected) return;
+            if (attempt >= RESYNC_MAX_RETRIES) {
+                showAlert('Sunucu durumu alınamadı. Bağlantıyı kontrol edip sayfayı yenileyin.', 'error');
+                return;
+            }
+            _resyncRetryTimer = setTimeout(() => {
+                _resyncRetryTimer = null;
+                if (request !== _resyncRequestGeneration || !_socketConnected) return;
+                resyncAfterReconnect(attempt + 1);
+            }, Math.min(1000 * 2 ** attempt, 8000));
+        }
+
+        async function resyncAfterReconnect(attempt = 0) {
             const request = ++_resyncRequestGeneration;
             const lifecycle = _captureLifecycleGeneration;
             let st = null;
             try {
-                st = await fetch('/api/status', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-                    ? {signal: AbortSignal.timeout(10000)} : {}).then(r => r.json());
+                st = await fetchResyncStatus();
             } catch (e) {
                 console.error('Durum esitleme hatasi:', e);
-                return;  // sunucu henuz tam hazir degil; bir sonraki 'connect' tekrar dener
+                scheduleResyncRetry(request, attempt);
+                return;
             }
 
             if (request !== _resyncRequestGeneration) return;
@@ -4111,10 +4215,10 @@
             if (lifecycle !== _captureLifecycleGeneration && _backendInstanceId
                     && st.instance_id && st.instance_id !== _backendInstanceId) {
                 try {
-                    st = await fetch('/api/status', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-                        ? {signal: AbortSignal.timeout(10000)} : {}).then(r => r.json());
+                    st = await fetchResyncStatus();
                 } catch (e) {
                     console.error('Sunucu kimliği doğrulama hatası:', e);
+                    scheduleResyncRetry(request, attempt);
                     return;
                 }
                 if (request !== _resyncRequestGeneration) return;
@@ -4341,6 +4445,8 @@
             if (alertOpts && (wasActive || alertOpts.always)) {
                 showAlert(alertOpts.text, alertOpts.type);
             }
+            // Oturumda "Söyledim" ile onaylanan cumle varsa kisa ozet karti.
+            if (wasActive && typeof showSessionSaidSummary === 'function') showSessionSaidSummary();
             return wasActive;
         }
 
@@ -4363,7 +4469,9 @@
             }
 
             // Model dilini al
-            const whisperLang = document.querySelector('input[name="whisperLang"]:checked').value;
+            // Secili radyo yoksa (bozuk geri yukleme vb.) null.value hatasi
+            // Baslat'i sessizce bozuyordu: dil algilamaya dus.
+            const whisperLang = document.querySelector('input[name="whisperLang"]:checked')?.value || 'auto';
             const captureMode = document.getElementById('captureModeSelect')?.value || 'system';
             const startBtnEl = document.getElementById('startBtn');
             // Yeniden deneme dongusu boyunca buton kapali kalsin (cift tiklama iki
@@ -4447,7 +4555,15 @@
         }
 
         // Yakalamayı durdur
+        // Bosaltma (flush+drain) 10 sn'ye kadar surer; bu sirada ikinci Durdur
+        // tiklamasi ikinci bir flush/drain/stop zinciri baslatip arada acilan
+        // YENI oturumu da durdurabiliyordu. Tek istek ucusta tutulur.
+        let _stopCaptureInFlight = false;
         async function stopCapture() {
+            if (_stopCaptureInFlight) return;
+            _stopCaptureInFlight = true;
+            const stopBtnBusy = document.getElementById('stopBtn');
+            if (stopBtnBusy) stopBtnBusy.disabled = true;
             _captureLifecycleGeneration++;
             // Bekleyen Baslat retry'si Durdur'dan sonra yakalamayi yeniden acmasin.
             cancelCaptureStartRetries();
@@ -4497,6 +4613,10 @@
                 }
             } catch (error) {
                 showAlert(`Hata: ${error.message}`, 'error');
+                // Durdurulamadiysa kullanici yeniden deneyebilsin.
+                if (stopBtnBusy && isCapturing) stopBtnBusy.disabled = false;
+            } finally {
+                _stopCaptureInFlight = false;
             }
         }
 
@@ -4977,7 +5097,14 @@
             transcriptionTexts[data.id] = data.text;
             // Cevap dili 'auto' iken kalip paneli bu dili kullanir (bkz. quickPhrasesLang).
             const detectedOtherLang = String(data.model_language || '').toLowerCase();
-            if (/^[a-z]{2,3}$/.test(detectedOtherLang) && detectedOtherLang !== 'tr') window._lastOtherPartyLang = detectedOtherLang;
+            if (/^[a-z]{2,3}$/.test(detectedOtherLang) && detectedOtherLang !== 'tr'
+                    && window._lastOtherPartyLang !== detectedOtherLang) {
+                window._lastOtherPartyLang = detectedOtherLang;
+                // Cevap dili otomatikken kalip dili buna baglidir: acik panel yeni dile gore cizilir.
+                if (document.getElementById('aiTargetLang')?.value === 'auto'
+                        && document.getElementById('quickPhrasesPanel')?.open
+                        && typeof renderQuickPhrases === 'function') renderQuickPhrases();
+            }
             // DOM item silinince transcriptionTexts'ten de silebilmek icin ID iliştir
             item.dataset.transcriptionId = String(data.id);
 
@@ -5068,43 +5195,18 @@
         }
 
         // Karsi taraf "anlamadim" dediginde otomatik yeniden soyleyis:
-        // gelen satir yalniz kisa bir "ne?/anlamadim/tekrar eder misin?" ifadesiyse
+        // gelen satir kisa bir "ne?/anlamadim/tekrar eder misin?" ifadesiyse
+        // (ortak liste: static/not-understood.js, overlay de ayni listeyi kullanir)
         // ve kullanicinin "Söyledim" ile son onayladigi cumle 2 dakikadan yeniyse
         // normal otomatik cevap yerine o cumle icin rephrase_of istegi gider.
-        // Eslesme tum ifade uzerindendir (noktalama/aksan atilir); cok kisa ve
-        // belirsiz kaliplar (え, ne, 何) yalniz soru isaretiyle kabul edilir.
-        const NOT_UNDERSTOOD_PHRASES = [
-            'what', 'sorry', 'pardon', 'come again', 'excuse me', 'huh', 'i dont understand',
-            'i didnt understand', 'i didnt get that', 'can you repeat that', 'could you repeat that', 'say that again',
-            'que', 'como', 'perdon', 'no entiendo', 'no te entiendo', 'puedes repetir', 'repite por favor',
-            'was', 'wie bitte', 'nochmal', 'ich verstehe nicht', 'ich habe das nicht verstanden',
-            'quoi', 'comment', 'je ne comprends pas', 'vous pouvez repeter', 'repetez',
-            'cosa', 'come', 'non capisco', 'puoi ripetere',
-            'o que', 'nao entendi', 'pode repetir',
-            'что', 'повторите', 'не понял', 'не поняла', 'не понимаю', 'еще раз', 'ещё раз',
-            'え', 'もう一度', 'もう一回', '何', 'なに', 'わかりません', 'もう一度お願いします',
-            '什么', '再说一遍', '请再说一遍', '我不明白', '听不懂',
-            '뭐라고요', '뭐라고', '다시 말해 주세요', '못 알아들었어요',
-            'ماذا', 'عفوا', 'لم افهم', 'ممكن تعيد',
-            'ne', 'efendim', 'anlamadim', 'tekrar eder misin', 'tekrar eder misiniz'
-        ];
-        const _normalizeNotUnderstood = value => String(value || '').normalize('NFD')
-            .replace(/\p{M}/gu, '').normalize('NFC').toLowerCase().replace(/ı/g, 'i')
-            .replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-        const _notUnderstoodSet = new Set(NOT_UNDERSTOOD_PHRASES.map(_normalizeNotUnderstood));
         const LAST_SAID_MAX_AGE_MS = 2 * 60 * 1000;
         let _lastSaidConfirmation = null;  // {text, at}: "Söyledim" ile son onaylanan yabanci cumle
-        function isNotUnderstoodPhrase(text) {
-            const raw = String(text || '').trim();
-            if (!raw || raw.length > 60) return false;
-            const normalized = _normalizeNotUnderstood(raw);
-            if (!normalized || !_notUnderstoodSet.has(normalized)) return false;
-            return normalized.length > 2 || /[?？؟]/.test(raw);
-        }
         function tryAutoRephrase(id, text, button) {
             const idKey = String(id);
             const last = _lastSaidConfirmation;
-            if (!last || Date.now() - last.at > LAST_SAID_MAX_AGE_MS || !isNotUnderstoodPhrase(text)) return false;
+            if (!last || Date.now() - last.at > LAST_SAID_MAX_AGE_MS
+                    || typeof window.isNotUnderstoodPhrase !== 'function'
+                    || !window.isNotUnderstoodPhrase(text)) return false;
             // Bu satir icin normal otomatik cevap yerine yalniz bu istek gider.
             if (_autoAnswerRequested.has(idKey) || (window._activeAnswerRequests || {})[idKey]) return true;
             _autoAnswerRequested.add(idKey);
@@ -5574,6 +5676,30 @@
             }
             badge.hidden = false;
         }
+        // AI kullanim (kredi) gostergesi: /api/stats.ai_usage. requests =
+        // saglayiciya giden ucretli cagri sayisi (4 secenekli cevap 2 cagri);
+        // ucretsiz = onbellek + yeniden kullanim. Sayaclar yeni yakalama
+        // oturumunda sifirlanir. Alan yoksa (eski backend) gosterilmez.
+        function renderAiUsageBadge(usage) {
+            const badge = document.getElementById('aiUsageBadge');
+            if (!badge) return;
+            if (!usage || typeof usage !== 'object') { badge.hidden = true; return; }
+            const count = value => {
+                const number = Number(value);
+                return Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+            };
+            const calls = count(usage.requests);
+            const free = count(usage.cache_hits) + count(usage.reused);
+            const approx = usage.tokens_estimated === true ? '≈' : '';
+            const tokens = value => approx + count(value).toLocaleString('tr-TR');
+            badge.textContent = `AI: ${calls} çağrı · ${free} ücretsiz`;
+            badge.title = `Ücretli AI çağrısı: ${calls} · Önbellek: ${count(usage.cache_hits)} · Tekrar kullanım: ${count(usage.reused)}`
+                + `\nToken: giriş ${tokens(usage.tokens_in)} · çıkış ${tokens(usage.tokens_out)}`
+                + (approx ? ' (tahmini)' : '')
+                + '\nSayaçlar yeni yakalama oturumunda sıfırlanır.';
+            badge.setAttribute('aria-label', badge.textContent + '. ' + badge.title.replace(/\n/g, '. '));
+            badge.hidden = false;
+        }
         async function pollLatencyBadge() {
             if (!isCapturing || !_socketConnected) { renderLatencyBadge(null); return; }
             if (_latencyPollBusy) return;
@@ -5583,6 +5709,8 @@
                     ? {signal: AbortSignal.timeout(5000)} : {});
                 const stats = response.ok ? await response.json() : null;
                 renderLatencyBadge(stats && stats.latency, stats && stats.ai_endpoint);
+                if (stats) renderAiUsageBadge(stats.ai_usage);
+                if (stats && typeof renderFilterCountBadge === 'function') renderFilterCountBadge(stats.hallucination_filter);
             } catch (error) {
                 renderLatencyBadge(null);
             } finally {
@@ -5626,6 +5754,8 @@
                     queue: Number.isFinite(queueValue) ? queueValue : 0
                 };
                 renderLatencyBadge(latency, stats.ai_endpoint);
+                renderAiUsageBadge(stats.ai_usage);
+                if (typeof renderFilterCountBadge === 'function') renderFilterCountBadge(stats.hallucination_filter);
                 updateCockpitStatus();
             } catch (error) {
                 _cockpitStats = null;
@@ -6109,6 +6239,8 @@
                 }
                 return;
             }
+            // Ctrl'siz baska bir tus: Ctrl'in keyup'i kacmis, PTT'yi kapat.
+            if (e.key !== 'Control' && pttHeld) releaseStalePtt(e);
             if (e.key !== 'Control' || pttHeld || pttPendingTimer) return;
             if (!isCapturing) return;  // yalnizca yakalama acikken
             const ae = document.activeElement;
@@ -6248,6 +6380,8 @@
         document.addEventListener('keydown', (e) => {
             if (e.key !== 'Alt') {
                 if (e.altKey) finishAltPtt(true);
+                // Alt'siz tus: Alt'in keyup'i kacmis; kaydi normal birakma gibi kapat.
+                else if (altPttHeld) finishAltPtt();
                 return;
             }
             if (e.repeat || altPttHeld || altPttPendingTimer !== null) return;
@@ -6276,6 +6410,21 @@
         window.addEventListener('blur', () => {
             finishAltPtt(true);
         });
+
+        // Birakma (keyup) olayi pencere odagi kaybolmadan da kacabilir (orn.
+        // Alt birakilinca menu cubugu klavye odagini alir). Sonraki fare/tus
+        // olayindaki degistirici bayragi tusun artik basili olmadigini kesin
+        // gosterir: kaydi acik birakma, normal birakma gibi kapat.
+        function releaseStalePtt(e) {
+            if (pttHeld && !e.ctrlKey) {
+                cancelPendingPtt();
+                pttHeld = false;
+                setPtt(false);
+            }
+            if (altPttHeld && !e.altKey) finishAltPtt();
+        }
+        document.addEventListener('pointerdown', releaseStalePtt, true);
+        document.addEventListener('pointermove', releaseStalePtt, true);
 
         // Sayfa yenilenirken/kapanirken (orn. Ctrl+R) 'blur' hic tetiklenmeden
         // gidebilir; PTT acik kalirsa backend'de is_running/ptt_active takili
@@ -6599,6 +6748,9 @@
                     if (data.success) {
                         // Karsi taraf hemen "anlamadim" derse bu cumle yeniden soylenir.
                         _lastSaidConfirmation = {text, at: Date.now()};
+                        if (typeof recordSessionSaid === 'function') {
+                            recordSessionSaid({text, turkish: meaning || '', romanized: body.romanized || '', lang: body.lang || ''});
+                        }
                         if (data.persisted === false) {
                             showAlert(data.warning || 'Bu oturumda kaydedildi, ancak diske yazılamadı.', 'warning');
                         } else {
@@ -6870,6 +7022,13 @@
         async function getSummary() { return runAiChat('summary'); }
         async function askQuestion() { return runAiChat('question'); }
 
+        // Konusma senaryosu: ayar secimi, gecersiz deger bos sayilir.
+        const CONVERSATION_SCENARIOS = ['restaurant', 'hotel', 'doctor', 'shopping', 'travel', 'work', 'game_chat'];
+        function conversationScenarioValue() {
+            const value = document.getElementById('conversationScenario')?.value || '';
+            return CONVERSATION_SCENARIOS.includes(value) ? value : '';
+        }
+
         function regenerateAnswer(id, btn) {
             // Ayni mesaj icin yeni cevap onerileri uret (mevcut kutu yenisiyle degisir)
             const text = transcriptionTexts[id];
@@ -6877,7 +7036,8 @@
                 showAlert('❌ Metin bulunamadı', 'error');
                 return;
             }
-            getAIResponse(id, text, 'answer', btn);
+            // Bilincli yenileme: backend'in satir bellegindeki son sonucu kullanmasin.
+            getAIResponse(id, text, 'answer', btn, {refresh: true});
         }
 
         // "🔁 Anlamadı": karsi taraf secenegi anlamadiysa ayni cevap yolu
@@ -6896,7 +7056,8 @@
                 return;
             }
             getAIResponse(fromTranscript ? id : idKey, text, 'answer', btn,
-                fromTranscript ? {rephrase_of: rephraseOf} : {rephrase_of: rephraseOf, transcript_id: undefined});
+                fromTranscript ? {rephrase_of: rephraseOf, refresh: true}
+                    : {rephrase_of: rephraseOf, transcript_id: undefined, refresh: true});
         }
 
         function getAIResponseById(id, mode, button) {
@@ -6990,6 +7151,11 @@
                         transcript_id: id,
                         // Vurgulu heceyi BUYUK harfle isaretle (yalniz cevap modu)
                         ...(mode === 'translate' ? {} : {stress_marks: document.getElementById('stressMarksToggle')?.checked === true}),
+                        // Secenek sayisi (2|4); yalniz cevap modunda gider.
+                        ...(mode !== 'answer' || typeof answerOptionCount !== 'function' ? {} : {option_count: answerOptionCount()}),
+                        // Konusma ortami (Restoran, Otel...); bossa gonderilmez.
+                        ...(mode === 'translate' || typeof conversationScenarioValue !== 'function' || !conversationScenarioValue()
+                            ? {} : {scenario: conversationScenarioValue()}),
                         // Ek alanlar (ör. rephrase_of); undefined deger JSON'dan duser.
                         ...(mode === 'translate' || !extraBody ? {} : extraBody)
                     })
@@ -7249,6 +7415,7 @@
                                     <div class="response-text okunus-text okunus-capsule breath-groups">${breathGroupHtml(okunus)}</div>
                                     <button class="copy-btn" data-on-click="copyResponseText('${escapeJsString(okunus)}')" data-stop>📋 Kopyala</button>
                                     <button class="copy-btn" title="Büyük puntoyla tam ekran göster" data-on-click="openReadingMode('${escapeJsString(okunus)}', '${escapeJsString(reply)}', '${escapeJsString(meaning)}', '${escapeJsString(optionLang)}')" data-stop>🔍 Büyüt</button>
+                                    <button type="button" class="copy-btn" aria-label="${idx + 1}. seçeneğin okunuşunu düzelt" title="Okunuşu elle düzelt; düzeltme terim sözlüğüne eklenir" data-on-click="editPronunciation('${escapeJsString(reply)}', '${escapeJsString(okunus)}', '${escapeJsString(optionLang)}', this)" data-stop>✎ düzelt</button>
                                     <span class="pronunciation-feedback" aria-label="Okunuş kalite geri bildirimi">
                                         <button type="button" class="copy-btn" aria-label="Okunuş iyi" aria-pressed="false" data-on-click="recordPronunciationFeedback('${escapeJsString(optionLang)}','${escapeJsString(okunus)}','up',this)" data-stop>İyi</button>
                                         <button type="button" class="copy-btn" aria-label="Okunuş sorunlu" aria-pressed="false" data-on-click="recordPronunciationFeedback('${escapeJsString(optionLang)}','${escapeJsString(okunus)}','down',this)" data-stop>Sorunlu</button>
@@ -7424,6 +7591,7 @@
     <script src="/static/live-flow.js"></script>
     <script src="/static/reading-mode.js"></script>
     <script src="/static/quick-phrases.js"></script>
+    <script src="/static/live-notices.js"></script>
 </body>
 
 </html>

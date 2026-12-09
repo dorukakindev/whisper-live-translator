@@ -61,3 +61,54 @@ class TestModelSwapFree:
         assert t.current_model is None
         assert t.load_model('ilk', force_cpu=True)['success']
         assert t.current_model is not None
+
+
+class _CudaDllMissingModel:
+    """CUDA'da kurulur ama ilk hesaplamada cuBLAS DLL'i bulunamaz."""
+    def __init__(self, name, device='cpu', **_kw):
+        self.name = name
+        self.device = device
+        self.calls = 0
+
+    def transcribe(self, *_a, **_kw):
+        self.calls += 1
+        if self.device == 'cuda':
+            raise RuntimeError('Library cublas64_12.dll is not found or cannot be loaded')
+        return iter([]), None
+
+
+class _FakeTorch:
+    class cuda:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def empty_cache():
+            pass
+
+    @staticmethod
+    def zeros(*_a, **_kw):
+        return None
+
+
+class TestGpuProbeAndStaleWarmup:
+    def test_gpu_compute_failure_falls_back_to_cpu(self, monkeypatch, tmp_path):
+        import sys
+        monkeypatch.setattr(faster_whisper, 'WhisperModel', _CudaDllMissingModel)
+        monkeypatch.setitem(sys.modules, 'torch', _FakeTorch)
+        t = buyedektir.WhisperWebTranscriber()
+        t.models_dir = str(tmp_path / 'models')
+        result = t.load_model('tiny')
+        assert result['success'] and result['device'] == 'CPU'
+        assert result['gpu_fallback'] is True
+        assert t.current_model.device == 'cpu'
+
+    def test_stale_warmup_does_not_run_old_model(self, fresh_transcriber):
+        t = fresh_transcriber
+        old, new = _CudaDllMissingModel('eski'), _CudaDllMissingModel('yeni')
+        t.current_model = new
+        t._warmup_model(old)
+        assert old.calls == 0
+        t._warmup_model(new)
+        assert new.calls == 1

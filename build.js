@@ -57,7 +57,10 @@ const SUSPECT_PATTERNS = [
   /openai\.txt$/i,
   /\.env(\..*)?$/i,
   /^transcriptions?\.txt/i,
-  /^speaker_profiles\.json$/i,
+  /^speaker_profiles\.(?:json|pkl)/i,
+  // Kisisel konusma durumu ve 'Söyledim' cumleleri (yedek/tmp halleri dahil).
+  /^transcriptions\.state\.jsonl/i,
+  /^said_phrases\.json/i,
   /\.log$/i,
   /secret/i,
   /credential/i,
@@ -83,7 +86,8 @@ function isPlaceholderSecret(value) {
 // hem icerik taramasindan muaf. .env.example BURADA YOK: Git'te takipli ve
 // yayimlanabilir bir sablondur; ad kontrolunden muaf ama ICERIGI taranir.
 const PRIVATE_LOCAL_FILES = new Set([
-  '.env', 'speaker_profiles.json', 'transcriptions.txt', 'buyedektir.log'
+  '.env', 'speaker_profiles.json', 'speaker_profiles.pkl', 'transcriptions.txt', 'buyedektir.log',
+  'transcriptions.state.jsonl', 'said_phrases.json'
 ]);
 const ENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template|dist)$/i;
 
@@ -152,6 +156,8 @@ function scanForLeaks(rootDir, sourceMode = false) {
         if (isThirdParty) continue;
         const privateLocal = sourceMode && (
           PRIVATE_LOCAL_FILES.has(rel) || /^transcriptions\.txt\.\d+$/i.test(rel)
+          // Yerel yedek/tmp halleri (git-ignore'lu): kaynak taramasinda muaf.
+          || /^(?:transcriptions\.state\.jsonl|said_phrases\.json)\..+$/i.test(rel)
         );
         if (privateLocal) continue;
         // Kaynak deposundaki .env.example ad kontrolunden muaf (beklenen

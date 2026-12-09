@@ -2189,3 +2189,33 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .difficulty-badge[data-level="medium"] { color: var(--wp-warning); }
 .difficulty-badge[data-level="hard"] { color: var(--wp-danger); }
 .reading-rehearse-btn[aria-pressed="true"] { outline: 2px solid var(--wp-accent); }
+
+/* Oturum sonu "bugün söylediklerin" özeti. */
+.session-said-summary { margin: 0 0 12px; padding: 10px 12px; background: var(--wp-subtle); border: 1px solid var(--wp-border); border-radius: 8px; }
+.session-said-summary[hidden] { display: none; }
+.session-said-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.session-said-header h3 { margin: 0; font-size: 13px; }
+.session-said-close { background: transparent; border: 1px solid var(--wp-border-control); color: var(--wp-text-secondary); border-radius: 6px; cursor: pointer; }
+.session-said-list { max-height: 220px; overflow: auto; margin: 8px 0; padding-left: 20px; display: grid; gap: 6px; }
+.session-said-text { color: var(--wp-text); font-weight: 600; }
+.session-said-meaning { color: var(--wp-text-muted); font-size: 12px; }
+.session-said-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.session-said-actions button { min-height: 32px; padding: 4px 10px; background: var(--wp-raised); color: var(--wp-text); border: 1px solid var(--wp-border-control); border-radius: 6px; cursor: pointer; }
+/* Okunus kisisel duzeltme formu ("✎ düzelt") */
+.pronunciation-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.pronunciation-edit-label { display: flex; flex: 1 1 220px; align-items: center; gap: 6px; font-size: 12px; color: var(--wp-text-secondary); }
+.pronunciation-edit-label input { flex: 1; min-width: 0; font-size: 14px; }
+.pronunciation-edit-status { flex-basis: 100%; font-size: 11px; color: var(--wp-text-secondary); }
+.pronunciation-edit-status:empty { display: none; }
+/* Suzulen (halusinasyon filtresi) metin satiri: soluk, kucuk, geri alinabilir */
+.transcription-filtered { display: flex; align-items: center; gap: 8px; margin: 4px 0; padding: 4px 10px; border: 1px dashed var(--wp-border); border-radius: 8px; color: var(--wp-text-secondary); font-size: 12px; opacity: 0.7; }
+.transcription-filtered-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-style: italic; }
+.transcription-filtered .copy-btn { margin: 0; flex-shrink: 0; font-size: 11px; }
+/* Ceviri saglayici uyarisi ve dil kilidi onerisi */
+.provider-alert { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--wp-warning, #d97706); border-radius: 8px; font-size: 13px; }
+.provider-alert[data-state="rate_limited"] { border-style: dashed; opacity: 0.85; }
+.provider-alert[hidden], .lang-lock-suggestion[hidden], .deepl-usage[hidden] { display: none; }
+.lang-lock-suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; padding: 6px 12px; border: 1px solid var(--wp-border); border-radius: 8px; font-size: 12px; }
+.lang-lock-suggestion .copy-btn { margin: 0; }
+.deepl-usage { margin-top: 8px; font-size: 11px; color: var(--wp-text-secondary); }
+.deepl-usage[data-state="low"] { color: var(--wp-warning, #d97706); }

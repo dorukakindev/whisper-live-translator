@@ -12,6 +12,8 @@
     <script src="/static/i18n.js"></script>
     <!-- 'Anlamadim' kisayolu kalibi buradan okunur (QUICK_PHRASES). -->
     <script src="/static/quick-phrases.js"></script>
+    <!-- Ortak 'anlamadim / tekrar eder misin' listesi: window.isNotUnderstoodPhrase. -->
+    <script src="/static/not-understood.js"></script>
     <style>
         :root {
             color-scheme: dark;
@@ -92,6 +94,9 @@
         /* Konusma kokpiti: canli onizleme, secenek eylemleri, buyuk okunus karti. */
         .partial-preview { order: -2; color: var(--text-muted); font-size: 12px; font-style: italic; line-height: 1.5; overflow-wrap: anywhere; }
         body.hide-original .partial-preview, body.game-locked .partial-preview { display: none; }
+        /* Suzulen (halusinasyon sanilan) metin: soluk tek satir; tiklaninca geri alinir. */
+        #filteredLine { display: block; width: 100%; padding: 1px 16px; border: 0; background: transparent; color: var(--text-muted); font-size: 10px; text-align: left; opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+        #filteredLine[hidden], body.game-locked #filteredLine { display: none; }
         .opt-num { margin-right: 6px; color: var(--text-muted); font-weight: 650; }
         .okunus-box.partial { opacity: .8; }
         .option-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
@@ -154,6 +159,7 @@
     <div id="body">
         <div class="empty-hint" id="emptyHint"><strong>Oyun senin, çeviri burada.</strong>Ana pencerede Sistem sesi ve çeviriyi açıp Başlat’a bas. Duyulan konuşmanın çevirisi burada belirecek.</div>
     </div>
+    <button id="filteredLine" type="button" data-action="restore-filtered" hidden title="Tıkla: geri al"></button>
     <div id="phraseStrip" hidden aria-label="Sık söylediğin cümleler"></div>
     <form id="sayForm" autocomplete="off">
         <input id="sayInput" type="text" maxlength="500" placeholder="Söylemek istediğim…" aria-label="Söylemek istediğin Türkçe cümle">
@@ -167,7 +173,7 @@
             <label><input id="hudOriginal" type="checkbox" checked data-on-change="saveHudAppearance()"> Orijinal metin</label>
             <label><input id="hudAutoAnswer" type="checkbox"> Otomatik cevap</label>
         </div>
-        <p>Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 9 Söyledim. Seçenek yokken 1–3 sık cümleyi açar. Kenarlıksız pencere modu önerilir.</p>
+        <p>Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle. 7–9: sık cümleyi aç. Kenarlıksız pencere modu önerilir.</p>
     </details>
     <footer class="hud-footer"><span id="optionsHint" role="status" hidden></span><span id="hudMode" role="status">Kutuyu yerleştir, sonra kilitle</span><button id="lockBtn" type="button" data-on-click="toggleGameLock()">Oyuna kilitle</button></footer>
 
@@ -429,7 +435,10 @@
             document.body.classList.toggle('game-locked', Boolean(state.locked));
             document.getElementById('lockBtn').textContent = state.locked ? 'Kilitli · Ctrl+Shift+L' : 'Oyuna kilitle';
             document.getElementById('hudMode').textContent = state.locked ? 'Tıklamalar oyuna geçiyor' : 'Kutuyu yerleştir, sonra kilitle';
-            if (state.locked) document.getElementById('hudSettings').open = false;
+            if (state.locked) {
+                document.getElementById('hudSettings').open = false;
+                hideFilteredLine();
+            }
         }
         async function toggleGameLock() {
             if (!window.electronAPI?.overlayControl) return;
@@ -449,6 +458,10 @@
                 else if (command.type === 'next-group') stepGroup(1);
                 else if (command.type === 'request-answer') { if (!pendingAnswerRequestId) requestAnswer(); }
                 else if (command.type === 'said-zoomed') saidZoomedOption();
+                else if (command.type === 'said-phrase') {
+                    // Kilitte de gorunen kokpit kartinda buyuk okunus + ses.
+                    if (!openSaidPhrase(Number(command.index))) setHudStatus('Bu numarada sık cümle yok');
+                }
                 else if (command.type === 'game-keys') { gameKeysOn = Boolean(command.on); updateOptionsHint(); }
             });
         }
@@ -656,6 +669,7 @@
         // Ana penceredeki 'Öneri uzunluğu' secimi ayni anahtarla saklanir;
         // backend yalniz bu uc degeri kabul eder, gerisi 'normal'a duser.
         const RESPONSE_LENGTHS = ['short', 'normal', 'detailed'];
+        const SCENARIOS = ['restaurant', 'hotel', 'doctor', 'shopping', 'travel', 'work', 'game_chat'];
         function getStoredResponseLength() {
             let value = null;
             try { value = whisperStorage.getItem('responseLength'); } catch (_) { /* depolama yoksa varsayilan */ }
@@ -677,6 +691,10 @@
                 setHudStatus('Ana pencerenin cevapları gösteriliyor; yenilemek için tekrar bas');
                 return;
             }
+            // Bilincli yenileme: ikinci basis ya da satirin kendi kesin sonucu
+            // ekrandayken tekrar istemek. Backend aksi halde ayni satirin son
+            // sonucunu ucretsiz yeniden kullanir (reused); ilk istek/otomatik eklemez.
+            const refresh = !rephrase && (foreignRefreshArmed || ownFinalFor === String(lastTranscriptId));
             foreignRefreshArmed = false;
             const requestTranscriptId = lastTranscriptId;
             const requestTranscriptText = lastTranscriptText;
@@ -708,6 +726,13 @@
                 transcript_id: requestTranscriptId,
             };
             if (rephrase) requestBody.rephrase_of = rephrase;
+            if (refresh) requestBody.refresh = true;
+            // Ana pencerenin secenek sayisi tercihi (oyunda 2 daha hizli); yalniz 2|4.
+            const optionCount = Number(whisperStorage.getItem('answerOptionCount'));
+            if (optionCount === 2 || optionCount === 4) requestBody.option_count = optionCount;
+            // Ana pencerenin sakladigi senaryo; yalniz izinli degerler gider.
+            const scenario = whisperStorage.getItem('conversationScenario');
+            if (SCENARIOS.includes(scenario)) requestBody.scenario = scenario;
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 60000);
             fetch('/api/generate_ai_response', {
@@ -842,6 +867,7 @@
                 clearTranscript();
             });
             socket.on('partial_transcription', showPartial);
+            socket.on('transcription_filtered', showFilteredLine);
             // Ana pencerenin cevabi: yalniz su an gosterilen satira aitse ve kendi
             // istegimiz surmuyor/sonucumuz yoksa cizilir (eski satirin cevabi
             // yeni karta yazilmaz; overlay'in kendi istekleri 'ov-' ile baslar).
@@ -890,7 +916,49 @@
             });
         }
 
-        // Oyun tusu (Ctrl+Shift+9): buyutulmus secenegi 'Söyledim' olarak onayla.
+        // Suzulen metin: backend halusinasyon sanip attigi cumleyi bildirir;
+        // soluk tek satir ~6 sn gorunur, tiklaninca geri alinir. Kilitte
+        // gosterilmez (tiklama zaten oyuna gider).
+        const FILTERED_LINE_MS = 6000;
+        let filteredLineId = null;
+        let filteredLineTimer = null;
+        function hideFilteredLine() {
+            clearTimeout(filteredLineTimer);
+            filteredLineTimer = null;
+            filteredLineId = null;
+            const line = document.getElementById('filteredLine');
+            if (line) line.hidden = true;
+        }
+        function showFilteredLine(data) {
+            const line = document.getElementById('filteredLine');
+            const text = String(data?.text || '').trim();
+            if (!line || !text || data.filter_id === undefined || data.filter_id === null
+                    || document.body.classList.contains('game-locked')) return;
+            filteredLineId = data.filter_id;
+            line.innerHTML = `süzüldü: ${escapeHtml(text)}`;
+            line.title = data.reason ? `Tıkla: geri al (${String(data.reason)})` : 'Tıkla: geri al';
+            line.hidden = false;
+            clearTimeout(filteredLineTimer);
+            filteredLineTimer = setTimeout(hideFilteredLine, FILTERED_LINE_MS);
+        }
+        async function restoreFilteredLine() {
+            const id = filteredLineId;
+            if (id === null) return;
+            hideFilteredLine();
+            try {
+                const res = await fetch('/api/restore_filtered', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ filter_id: id }),
+                });
+                const result = await res.json().catch(() => ({}));
+                if (!res.ok || result.success === false) setHudStatus('Süzülen metin geri alınamadı');
+            } catch (_) {
+                setHudStatus('Süzülen metin geri alınamadı');
+            }
+        }
+
+        // Oyun tusu (Ctrl+Shift+6): buyutulmus secenegi 'Söyledim' olarak onayla.
         function saidZoomedOption() {
             const opt = zoomedIndex !== null ? currentOptions[zoomedIndex] : null;
             const btn = opt && document.querySelector(`#answerArea button[data-action="said"][data-index="${zoomedIndex}"]`);
@@ -916,7 +984,7 @@
             saidPhrases = phrases;
             const strip = document.getElementById('phraseStrip');
             strip.innerHTML = saidPhrases.map((p, i) => `
-                <button type="button" data-action="phrase" data-index="${i}" title="${escapeHtml(p.turkish || p.text)}"><span class="opt-num">${i + 1}</span>${escapeHtml(p.romanized || p.text)}</button>`).join('');
+                <button type="button" data-action="phrase" data-index="${i}" title="${escapeHtml(p.turkish || p.text)}"><span class="opt-num">${i + 7}</span>${escapeHtml(p.romanized || p.text)}</button>`).join('');
             strip.hidden = !saidPhrases.length;
         }
 
@@ -953,17 +1021,11 @@
             return (value.match(/\p{L}/gu) || []).length >= 3;
         }
 
-        // 'Ne? / tekrar eder misin?' kaliplari (noktalama atilip karsilastirilir).
-        const REPEAT_REQUEST_PHRASES = ['what', 'sorry', 'pardon', 'come again', 'qué', 'cómo', 'was',
-            'wie bitte', 'quoi', 'что', 'повторите', 'え', 'もう一度', '什么', '再说一遍', '뭐라고요', 'ماذا'];
+        // 'Ne? / tekrar eder misin?' tespiti ortak listeden (static/not-understood.js);
+        // dosya yuklenemediyse 'Anlamadım' otomatigi sessizce kapali kalir.
         function isRepeatRequest(text) {
-            const value = String(text || '').toLowerCase()
-                .replace(/[\s?？؟¿¡!！。、,.…"'「」]+/g, ' ').trim();
-            if (!value || value.length > 30) return false;
-            // Latin kaliplar yalniz tam eslesir ('what a day', 'was machst' soru degil);
-            // uzun Latin-disi kaliplar cumle icinde de aranir ('もう一度お願いします').
-            return REPEAT_REQUEST_PHRASES.some(p => value === p
-                || (p.length >= 4 && !/[a-zà-ÿ]/.test(p) && value.includes(p)));
+            if (typeof window.isNotUnderstoodPhrase !== 'function') return false;
+            try { return Boolean(window.isNotUnderstoodPhrase(String(text || ''))); } catch (_) { return false; }
         }
 
         function scheduleOverlayAutoAnswer(data) {
@@ -1037,6 +1099,7 @@
             else if (action === 'card-rephrase' && cockpitCardData) requestAnswer(cockpitCardData.t || '');
             else if (action === 'card-close') hideCockpitCard();
             else if (action === 'phrase') openSaidPhrase(Number(btn.dataset.index));
+            else if (action === 'restore-filtered') restoreFilteredLine();
         });
 
         // Secenegi buyut. toggle: ayni secenege tekrar basis buyutmeyi kapatir
@@ -1073,9 +1136,10 @@
             }
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             if (/^[1-4]$/.test(event.key)) {
-                const index = Number(event.key) - 1;
-                // Secenek varsa 1-4 secenegi; yoksa 1-3 sik cumleyi acar.
-                if (zoomOption(index, false) || (!currentOptions.length && openSaidPhrase(index))) event.preventDefault();
+                // 1-4 yalniz AI seceneklerine ait (sik cumleler 7-9'da).
+                if (zoomOption(Number(event.key) - 1, false)) event.preventDefault();
+            } else if (/^[7-9]$/.test(event.key)) {
+                if (openSaidPhrase(Number(event.key) - 7)) event.preventDefault();
             } else if (event.key === ' ' || event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
                 // Grup grup okuma: Boşluk/→ sonraki, ← onceki grup.
                 if (stepGroup(event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault();

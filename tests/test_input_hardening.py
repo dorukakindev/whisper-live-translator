@@ -114,11 +114,14 @@ class TestStrictBooleans:
             b.transcriber.partial_enabled = before
             b.transcriber.openai_responder.cheap_mode = False
 
-    def test_missing_field_keeps_default(self, client):
+    def test_missing_field_is_rejected(self, client):
         before = b.transcriber.openai_responder.cheap_mode
         try:
+            b.transcriber.openai_responder.cheap_mode = True
             resp = client.post('/api/cheap_mode', json={}, headers=_headers())
-            assert resp.status_code == 200 and resp.get_json()['enabled'] is False
+            # Eksik alan ucuz modu sessizce kapatmaz.
+            assert resp.status_code == 400
+            assert b.transcriber.openai_responder.cheap_mode is True
         finally:
             b.transcriber.openai_responder.cheap_mode = before
 

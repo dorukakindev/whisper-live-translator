@@ -512,6 +512,40 @@ class CaptureLifecycleBackendTests(unittest.TestCase):
         self.assertIn('zaman', data['error'])
         self.assertFalse(self.t.is_running)
 
+    # ── P1b) PTT birakma aninda okunan son kare atilmaz ────────────────
+    def test_ptt_release_chunk_is_kept(self):
+        feeder = queue.Queue()
+        stream = _FeederStream(feeder)
+        host = _fake_host(stream=stream)
+        _events, emit_patch = _collect_emits()
+        size = self.t.CHUNK_SIZE
+        enqueued = []
+        with emit_patch, patch.object(b.pyaudio, 'PyAudio', return_value=host):
+            orig = self.t._enqueue_audio
+
+            def spy(audio, sid, cgen, metadata):
+                enqueued.append(np.array(audio, copy=True))
+                return orig(audio, sid, cgen, metadata)
+
+            with patch.object(self.t, '_enqueue_audio', side_effect=spy):
+                self.assertTrue(self.client.post(
+                    '/api/start', json={'device_id': 0}).get_json()['success'])
+                self.client.post('/api/ptt', json={
+                    'active': True, 'client': 'sayfaR', 'sequence': 1})
+                reads_before = stream.reads
+                for _ in range(11):
+                    feeder.put(np.full(size, 1, dtype=np.int16).tobytes())
+                self.assertTrue(_wait_for(lambda: stream.reads >= reads_before + 11))
+                self.client.post('/api/ptt', json={
+                    'active': False, 'client': 'sayfaR', 'sequence': 2})
+                # Birakma turunda okunan kare (deger 5) segmentin sonunda olmali.
+                feeder.put(np.full(size, 5, dtype=np.int16).tobytes())
+                self.assertTrue(_wait_for(lambda: len(enqueued) >= 1, timeout=5))
+            self.client.post('/api/stop')
+        segment = enqueued[0]
+        self.assertTrue(np.all(segment[-size:] == 5), 'birakma karesi kayboldu')
+        self.assertEqual(len(segment), 12 * size)
+
     # ── P2) PTT tamponu: her birakista tam olarak bir segment kuyruga
     #         girer; hizli bas-birak-bas dizisinde kayip/duplikasyon yok ──
     def test_ptt_buffer_single_flush_per_release(self):

@@ -9,6 +9,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 // argv'ye yazmiyoruz: /proc cmdline uzerinden yerel sizinti olurdu.
 const _appToken = ipcRenderer.sendSync('get-app-token') || '';
 
+let overlayCommandListener = null;  // onOverlayCommand'in tek etkin dinleyicisi
+
 contextBridge.exposeInMainWorld('electronAPI', {
     isDev: (process.env.DEBUG || '').trim() === '*',
     platform: process.platform,
@@ -22,10 +24,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('overlay-state', listener);
         return () => ipcRenderer.removeListener('overlay-state', listener);
     },
-    // Ana surecten overlay'e komut (or. 'Anlamadim' kisayolu).
+    // Ana surecten overlay'e komut (or. 'Anlamadim' kisayolu). Tek dinleyici:
+    // yeni kayit oncekinin yerini alir; aksi halde her komut (sesli kalip
+    // dahil) kayit sayisi kadar calisirdi.
     onOverlayCommand: callback => {
+        if (overlayCommandListener) ipcRenderer.removeListener('overlay-command', overlayCommandListener);
         const listener = (_event, command) => callback(command);
+        overlayCommandListener = listener;
         ipcRenderer.on('overlay-command', listener);
-        return () => ipcRenderer.removeListener('overlay-command', listener);
+        return () => {
+            ipcRenderer.removeListener('overlay-command', listener);
+            if (overlayCommandListener === listener) overlayCommandListener = null;
+        };
     }
 });

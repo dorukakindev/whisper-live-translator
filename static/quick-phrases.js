@@ -38,7 +38,7 @@ function renderQuickPhrases() {
         <button type="button" class="quick-phrase-choice" data-on-click="chooseQuickPhrase(${index})">${escapeHtml(p.tr)}</button>
     ` : `<span class="user-phrase">
         <button type="button" class="quick-phrase-choice" data-on-click="chooseQuickPhrase(${index})">📌 ${escapeHtml(p.tr)}</button>
-        <button type="button" class="user-phrase-remove" aria-label="${escapeHtml(p.tr)} kalıbını kaldır" title="Kalıbı kaldır" data-on-click="removeUserPhrase(${index - builtinCount})">✕</button>
+        <button type="button" class="user-phrase-remove" aria-label="${escapeHtml(p.tr)} kalıbını kaldır" title="Kalıbı kaldır" data-on-click="removeUserPhrase('${escapeJsString(lang)}', '${escapeJsString(p.t)}')">✕</button>
     </span>`).join('');
 }
 
@@ -153,12 +153,15 @@ function addSaidPhrase(index, button) {
     renderQuickPhrases();
 }
 
-function removeUserPhrase(index) {
-    const lang = quickPhrasesLang();
+// Silme sira numarasiyla degil dil + cumle (t) ile yapilir: panel cizildikten
+// sonra otomatik dil degisse de yanlis dildeki kalip silinmez.
+function removeUserPhrase(lang, text) {
     const all = loadUserPhrases();
-    if (!lang || !Array.isArray(all[lang]) || !all[lang][index]) return;
-    all[lang].splice(index, 1);
-    if (!all[lang].length) delete all[lang];
+    if (!/^[a-z]{2,3}$/.test(String(lang || '')) || !Object.hasOwn(all, lang) || !Array.isArray(all[lang])) return;
+    const next = all[lang].filter(p => !(p && p.t === text));
+    if (next.length === all[lang].length) return;
+    if (next.length) all[lang] = next;
+    else delete all[lang];
     whisperStorage.setItem(USER_PHRASES_KEY, JSON.stringify(all));
     renderQuickPhrases();
     // "Benim cümlelerim"deki ekle dugmesi yeniden acilsin.

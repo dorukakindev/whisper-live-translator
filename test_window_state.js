@@ -46,6 +46,7 @@ function harness(saved, displays = [primary], withTray = false) {
         setIgnoreMouseEvents() {}
         setFocusable() {}
         loadURL() {}
+        destroy() { this.destroyed = true; this.emit('closed'); }
         close() {
             let prevented = false;
             this.emit('close', {preventDefault() { prevented = true; }});
@@ -61,6 +62,7 @@ function harness(saved, displays = [primary], withTray = false) {
         showRepeatPhrase() {},
         registerOverlayGameKeys() {}, unregisterOverlayGameKeys() {}, takePendingOverlayCommand: () => null,
         isOverlayGameKeysEnabled: () => false, setOverlayGameKeysEnabled() {},
+        overlayToggleShortcut: true, overlayGameKeysFailed: [],
         store: {get: () => saved, set: (key, value) => writes.push([key, JSON.parse(JSON.stringify(value))])},
         screen: {getPrimaryDisplay: () => primary, getAllDisplays: () => displays},
         BrowserWindow: FakeWindow,
@@ -149,16 +151,22 @@ for (const state of [null, false, 'bozuk', [], {width: Infinity, height: NaN, x:
 {
     const h = harness(null, [primary], true);
     h.context.createTray();
-    const item = h.menuItems.get('mini-overlay');
-    assert(item && !item.checked);
+    // Menu her durumda yeniden kurulur: hep guncel ogeyi oku.
+    const item = () => h.menuItems.get('mini-overlay');
+    assert(item() && !item().checked);
     h.context.createOverlayWindow();
-    assert.strictEqual(item.checked, true, 'Kisayol/IPC ile acilan overlay tepside isaretlenmedi');
+    assert.strictEqual(item().checked, true, 'Kisayol/IPC ile acilan overlay tepside isaretlenmedi');
+    assert.strictEqual(h.menuItems.get('overlay-lock').enabled, true);
+    h.context.setOverlayLocked(true);
+    assert.strictEqual(h.menuItems.get('overlay-lock').checked, true, 'Kilit tepside isaretlenmedi');
     h.context.overlayWindow.close();
-    assert.strictEqual(item.checked, false, 'Overlay X ile kapaninca tepsi isareti kaldi');
+    assert.strictEqual(item().checked, false, 'Overlay X ile kapaninca tepsi isareti kaldi');
+    assert.strictEqual(h.menuItems.get('overlay-lock').enabled, false);
     h.context.serverReady = false;
-    item.checked = true; // Yerel menu, click cagrisindan once checkbox'i degistirir.
-    item.click(item);
-    assert.strictEqual(item.checked, false, 'Hazir olmayan sunucuda overlay acik gorundu');
+    const stale = item();
+    stale.checked = true; // Yerel menu, click cagrisindan once checkbox'i degistirir.
+    stale.click(stale);
+    assert.strictEqual(item().checked, false, 'Hazir olmayan sunucuda overlay acik gorundu');
 }
 {
     const h = harness(null, [primary], true);
@@ -166,6 +174,77 @@ for (const state of [null, false, 'bozuk', [], {width: Infinity, height: NaN, x:
     h.context.createTray();
     assert.strictEqual(h.menuItems.get('mini-overlay').checked, true,
         'Tepsi mevcut overlay durumunu devralmadi');
+}
+
+// Tepsi yoksa ana pencere kapaninca acik overlay de kapanir (uygulama
+// 'window-all-closed' ile cikabilsin; backend sahipsiz kalmasin).
+{
+    const h = harness(null, [primary], false);
+    h.context.createWindow();
+    h.context.createOverlayWindow();
+    const overlay = h.context.overlayWindow;
+    h.windows[0].close();
+    assert.strictEqual(h.context.mainWindow, null);
+    assert(overlay.isDestroyed(), 'Tepsisiz kapanista overlay acik kaldi');
+    assert.strictEqual(h.context.overlayWindow, null);
+}
+// Tepsi varken ana pencere gizlenir; overlay'e dokunulmaz.
+{
+    const h = harness(null, [primary], true);
+    h.context.createWindow();
+    h.context.tray = {setContextMenu() {}};
+    h.context.createOverlayWindow();
+    h.windows[0].close();
+    assert(!h.context.overlayWindow.isDestroyed());
+}
+// Overlay renderer'i cokerse bos pencere kalmaz; kisayol/durum temizlenir.
+{
+    const h = harness(null, [primary], false);
+    h.context.createOverlayWindow();
+    const overlay = h.context.overlayWindow;
+    h.context.overlayLocked = true;
+    overlay.webContents.emit('render-process-gone', {}, {reason: 'crashed'});
+    assert(overlay.isDestroyed(), 'Coken overlay penceresi yok edilmedi');
+    assert.strictEqual(h.context.overlayWindow, null);
+    assert.strictEqual(h.context.overlayLocked, false);
+    assert.strictEqual(h.context.overlayLockShortcut, false);
+}
+// Eski overlay'in gec 'closed' olayi yeni overlay'in durumunu silmez.
+{
+    const h = harness(null, [primary], false);
+    h.context.createOverlayWindow();
+    const old = h.context.overlayWindow;
+    old.destroyed = true;
+    h.context.createOverlayWindow();
+    const fresh = h.context.overlayWindow;
+    assert.notStrictEqual(fresh, old);
+    old.emit('closed');
+    assert.strictEqual(h.context.overlayWindow, fresh, 'Gec closed yeni overlay referansini sildi');
+    assert.strictEqual(h.context.overlayLockShortcut, true);
+}
+
+// Saf tepsi sablonu: alinamayan tuslar ve overlay kisayolu satirlari durumdan gelir.
+{
+    const ctx = vm.createContext({});
+    vm.runInContext(functions('function trayMenuTemplate(', 'function rebuildTrayMenu('), ctx);
+    const base = {overlayOpen: false, overlayLocked: false, overlayLockShortcut: true, overlayShortcut: true,
+        repeatPhraseShortcut: true, repeatAccelerator: 'X', gameKeysEnabled: true, gameKeysFailed: [],
+        globalPttEnabled: true, pttAccelerator: 'P'};
+    const byId = (state) => Object.fromEntries(ctx.trayMenuTemplate(state, {})
+        .filter(i => i.id).map(i => [i.id, i]));
+    let m = byId(base);
+    assert.strictEqual(m['overlay-keys-status'].visible, false);
+    assert.strictEqual(m['overlay-shortcut-status'].visible, false);
+    assert.strictEqual(m['global-ptt'].checked, true);
+    assert.strictEqual(m['overlay-lock'].enabled, false, 'Kapali overlay kilitlenebilir gorundu');
+    m = byId({...base, gameKeysFailed: ['CommandOrControl+Shift+7'], overlayShortcut: false});
+    assert.strictEqual(m['overlay-keys-status'].visible, true);
+    assert(m['overlay-keys-status'].label.includes('Ctrl+Shift+7'));
+    assert.strictEqual(m['overlay-shortcut-status'].visible, true, 'Ctrl+Shift+O alinamadi satiri yok');
+    m = byId({...base, gameKeysEnabled: false, gameKeysFailed: ['CommandOrControl+Shift+7']});
+    assert.strictEqual(m['overlay-keys-status'].visible, false, 'Kapali ozellikte eski hata gosterildi');
+    m = byId({...base, overlayOpen: true, overlayLockShortcut: false});
+    assert.strictEqual(m['overlay-lock'].enabled, false, 'Kisayolsuz kilit acilabilir gorundu');
 }
 
 console.log('Pencere konumu, buyutme ve overlay tepsi regresyonlari gecti');

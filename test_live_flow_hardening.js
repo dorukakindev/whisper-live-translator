@@ -71,6 +71,10 @@ assert.equal(row.dataset.speakerVersion,'4');assert.equal(row._speakerAssignment
 w.ctx.applyTranscriptCorrection({id:1,text:'Unknown correction',revision:3,speaker_id:null,speaker_version:5});
 assert.equal(row.dataset.speakerId,undefined);assert.equal(w.ctx.speakers.b.count,0);
 assert.equal(row.querySelector('.speaker-turns'),null);
+// Budanmis satirin gec duzeltme olayi metin haritasini geri doldurmamali.
+w.ctx.applyTranscriptCorrection({id:99,text:'Pruned row',revision:1});
+assert.equal(Object.hasOwn(w.ctx.transcriptionTexts,'99'),false);
+assert.equal(Object.hasOwn(w.ctx.window._transcriptRevisions,'99'),false);
 const pressureNodes={audioPressureMetrics:{},audioPressureAdvice:{}};
 const pressure=vm.createContext({window:{},document:{getElementById:id=>pressureNodes[id]}});
 vm.runInContext(fs.readFileSync('static/live-flow.js','utf8').split('function renderAudioPressure(')[1].replace(/^/, 'function renderAudioPressure('),pressure);

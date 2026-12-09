@@ -55,7 +55,7 @@ function openReadingMode(okunus, translation, meaning, lang) {
             ${lines.length ? `<div class="reading-audio-actions">
                 <button type="button" class="reading-speak-btn reading-rehearse-btn" aria-pressed="false" title="Her okunuş grubunu yavaş söyler, tekrarlaman için bekler" data-on-click="readingRehearse()">Prova</button>
             </div>` : ''}
-            <div class="reading-hint">1–4 ile seçenek değiştir · Tek grupta Boşluk/→ sonraki, ← önceki · Prova sırasında Esc provayı durdurur · Esc ile kapat</div>
+            <div class="reading-hint">1–${typeof answerOptionCount === 'function' ? answerOptionCount() : 4} ile seçenek değiştir · Tek grupta Boşluk/→ sonraki, ← önceki · Prova sırasında Esc provayı durdurur · Esc ile kapat</div>
         </div>
     `;
     _readingGroupIndex = 0;
@@ -216,11 +216,34 @@ function stopReadingRehearsal() {
     renderRehearsalButton();
 }
 
+// Prova okunusu Turkce sesle okur. Ses listesi doluysa ve Turkce ses yoksa
+// (ya da tarayici TTS desteklemiyorsa) her grupta uyari basmak yerine tek
+// uyariyla baslamadan kapanir. Liste henuz bossa (asenkron dolar) engelleme.
+function rehearsalHasTurkishVoice() {
+    const synth = (typeof window !== 'undefined' && window) ? window.speechSynthesis : null;
+    if (!synth) return false;
+    const voices = typeof synth.getVoices === 'function' ? (synth.getVoices() || []) : [];
+    if (!voices.length) return true;
+    return voices.some(v => String(v.lang || '').toLowerCase().replace(/_/g, '-').split('-')[0] === 'tr');
+}
+
+// Ekranda vurgu buyuk harfle ("graSİas") kalir; ses motoru buyuk harfi harf
+// harf okuyabilecegi icin seslendirmeden once Turkce kurala gore kucultulur.
+function rehearsalSpeechText(text) {
+    return String(text || '').toLocaleLowerCase('tr-TR');
+}
+
 function readingRehearse() {
     if (_rehearsalActive) { stopReadingRehearsal(); return; }
     const ov = document.getElementById('readingOverlay');
     const groups = Array.from(ov?.querySelectorAll('.reading-group') || []);
     if (!ov?.classList.contains('visible') || !groups.length) return;
+    if (!rehearsalHasTurkishVoice()) {
+        if (typeof showAlert === 'function') {
+            showAlert("Prova için Türkçe ses bulunamadı (Windows Ayarlar → Zaman ve Dil → Konuşma'dan Türkçe ses ekleyin)", 'warning');
+        }
+        return;
+    }
     clearReadingHighlight();
     stopReadingRehearsal();
     const token = _rehearsalToken;
@@ -246,7 +269,7 @@ function readingRehearse() {
             clearTimeout(_rehearsalTimer);
             _rehearsalTimer = setTimeout(() => step(index + 1), pauseMs);
         };
-        const utter = speakText(text, 'tr', REHEARSAL_RATE);
+        const utter = speakText(rehearsalSpeechText(text), 'tr', REHEARSAL_RATE);
         if (utter && typeof utter.addEventListener === 'function') {
             utter.addEventListener('end', afterSpeech);
             utter.addEventListener('error', afterSpeech);
@@ -306,11 +329,21 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-// --- Okunus zorlugu (kolay/orta/zor): AI yok, saf istemci hesabi. Turkce
-// okuyucu icin puan = hece (unlu kumeleri) + 2 × zor unsuz kumesi (art arda
-// 3+ unsuz) + 2 × uzun kelime (5+ hece ya da 11+ harf). Kelime sayisi
-// heceye zaten yansir. Bos okunusta null doner (rozet gosterilmez). ---
-const READING_VOWELS = /[aeıioöuüâîû]+/giu;
+// --- Okunus zorlugu (kolay/orta/zor): AI yok, saf istemci hesabi. Uzunluk
+// seviyeye GIRMEZ (her normal cumle "Zor" cikmasin); kelime basina olculur:
+// puan = 0,4 × (ortalama hece/kelime − 1) + 3 × zor unsuz kumesi orani
+// (art arda 3+ unsuz) + 3 × uzun kelime orani (5+ hece ya da 11+ harf).
+// Hece = her unlu ayri; yalniz ayni unlunun tekrari (uzun unlu: "saat",
+// "arigatoo") tek hece. Bos okunusta null doner (rozet gosterilmez). ---
+const READING_VOWEL_SET = 'aeıioöuüâîû';
+function readingSyllables(word) {
+    let count = 0, prev = '';
+    for (const ch of word) {
+        if (READING_VOWEL_SET.includes(ch) && ch !== prev) count++;
+        prev = ch;
+    }
+    return count || 1;
+}
 function readingDifficulty(romanized) {
     const words = String(romanized || '').toLocaleLowerCase('tr-TR')
         .replace(/[\/\-]/g, ' ').split(/\s+/)
@@ -318,14 +351,16 @@ function readingDifficulty(romanized) {
     if (!words.length) return null;
     let syllables = 0, clusters = 0, longWords = 0;
     for (const word of words) {
-        const wordSyllables = (word.match(READING_VOWELS) || []).length || 1;
+        const wordSyllables = readingSyllables(word);
         syllables += wordSyllables;
-        clusters += (word.match(/[^aeıioöuüâîû]{3,}/gu) || []).length;
+        // Ikiz unsuz ("nn", "tt") tek ses sayilir; kume degildir.
+        clusters += (word.replace(/(.)\1+/gu, '$1').match(/[^aeıioöuüâîû]{3,}/gu) || []).length;
         if (wordSyllables >= 5 || word.length >= 11) longWords++;
     }
-    const score = syllables + 2 * clusters + 2 * longWords;
-    const level = score <= 8 ? 'easy' : (score <= 16 ? 'medium' : 'hard');
-    return {level, score, syllables, words: words.length, clusters, longWords,
+    const n = words.length;
+    const score = Math.round((0.4 * (syllables / n - 1) + 3 * clusters / n + 3 * longWords / n) * 100) / 100;
+    const level = score <= 1.2 ? 'easy' : (score <= 2 ? 'medium' : 'hard');
+    return {level, score, syllables, words: n, clusters, longWords,
         label: {easy: 'Kolay', medium: 'Orta', hard: 'Zor'}[level]};
 }
 

@@ -52,11 +52,8 @@ let overlayLocked = false;
 let overlayLockShortcut = false;
 
 function syncOverlayTrayState() {
-    const item = trayContextMenu?.getMenuItemById('mini-overlay');
-    if (!item) return;
-    item.checked = Boolean(overlayWindow && !overlayWindow.isDestroyed());
-    // Linux'ta MenuItem degisiklikleri icin menu yeniden tepsiye verilmeli.
-    if (tray) tray.setContextMenu(trayContextMenu);
+    // Menu durumdan yeniden kurulur (bkz. rebuildTrayMenu).
+    if (tray) rebuildTrayMenu();
 }
 
 function setOverlayLocked(locked) {
@@ -67,6 +64,7 @@ function setOverlayLocked(locked) {
     overlayWindow.setIgnoreMouseEvents(overlayLocked, {forward: true});
     overlayWindow.setFocusable(!overlayLocked);
     overlayWindow.webContents.send('overlay-state', {locked: overlayLocked, lockShortcut: overlayLockShortcut});
+    syncOverlayTrayState();
     return true;
 }
 
@@ -110,6 +108,7 @@ let activeBackendNonce = null;
 let backendStableTimer = null;
 let globalPttEnabled = false; // opt-in, varsayilan KAPALI (bkz. setGlobalPttEnabled)
 let globalPttActive = false;  // toggle durumu: PTT su an acik mi
+let overlayToggleShortcut = false; // Ctrl+Shift+O alindi mi (tepside gosterilir)
 const APP_TOKEN = crypto.randomBytes(32).toString('hex');
 
 const isDev = (process.env.DEBUG || '').trim() === '*';
@@ -344,6 +343,10 @@ function createWindow() {
 
     mainWindow.on('closed', () => {
         mainWindow = null;
+        // Tepsi yoksa ana pencereyi kapatmak uygulamayi kapatmak demektir;
+        // acik overlay 'window-all-closed'i engelleyip backend'i sahipsiz
+        // (crash-restart'i kapali) birakmasin.
+        if (!tray && overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
     });
 
     // Show window when ready
@@ -419,6 +422,14 @@ function createOverlayWindow() {
     overlayWindow.webContents.on('did-fail-load', (_event, _code, _desc, _url, isMainFrame) => {
         if (isMainFrame !== false) pendingOverlayCommand = null;
     });
+    // Overlay renderer'i coker/oldurulurse geride bos, her zaman ustte bir
+    // pencere kalmasin: pencere yok edilir ('closed' kisayollari ve durumu
+    // temizler); kullanici Ctrl+Shift+O ile yeniden acabilir.
+    const createdOverlay = overlayWindow;
+    overlayWindow.webContents.on('render-process-gone', (_event, details) => {
+        console.error('Overlay renderer process gone:', details);
+        if (!createdOverlay.isDestroyed()) createdOverlay.destroy();
+    });
     // Oyun tuslari yalniz overlay gorunurken sistem genelinde tutulur.
     overlayWindow.on('show', registerOverlayGameKeys);
     overlayWindow.on('hide', unregisterOverlayGameKeys);
@@ -438,6 +449,8 @@ function createOverlayWindow() {
         }
     });
     overlayWindow.on('closed', () => {
+        // Kapanma gecikirken yeni overlay acildiysa onun durumuna dokunma.
+        if (overlayWindow && overlayWindow !== createdOverlay && !overlayWindow.isDestroyed()) return;
         if (overlayLockShortcut) globalShortcut.unregister('CommandOrControl+Shift+L');
         overlayLockShortcut = false;
         overlayLocked = false;
@@ -519,7 +532,12 @@ const OVERLAY_GAME_KEYS = [
     // Kilitte tiklama oyuna gider: cevap isteme ve buyutulmus secenegi
     // onaylama da tusla yapilabilsin.
     ['CommandOrControl+Shift+0', { type: 'request-answer' }],
-    ['CommandOrControl+Shift+9', { type: 'said-zoomed' }],
+    // 9 sik cumle seridine ait (7-9); 'Söyledim' bu yuzden 6'da.
+    ['CommandOrControl+Shift+6', { type: 'said-zoomed' }],
+    // Kilitte de sik cumleler: 7-9 seridin 1.-3. cumlesini buyutup seslendirir.
+    ['CommandOrControl+Shift+7', { type: 'said-phrase', index: 0 }],
+    ['CommandOrControl+Shift+8', { type: 'said-phrase', index: 1 }],
+    ['CommandOrControl+Shift+9', { type: 'said-phrase', index: 2 }],
 ];
 let overlayGameKeysEnabled = null; // null: henuz store'dan okunmadi
 let overlayGameKeysRegistered = [];
@@ -541,14 +559,7 @@ function sendOverlayKeyCommand(command) {
 
 // Tepside alinamayan tuslari gosteren pasif satir (kismi kayit sessiz kalmasin).
 function syncOverlayGameKeysTray() {
-    const item = trayContextMenu ? trayContextMenu.getMenuItemById('overlay-keys-status') : null;
-    if (!item) return;
-    const failed = isOverlayGameKeysEnabled() ? overlayGameKeysFailed : [];
-    item.visible = failed.length > 0;
-    item.label = failed.length
-        ? `Alınamayan oyun tuşları: ${failed.map(a => a.replace('CommandOrControl', 'Ctrl')).join(', ')}`
-        : 'Oyun tuşları alındı';
-    if (tray) tray.setContextMenu(trayContextMenu);
+    if (tray) rebuildTrayMenu();
 }
 
 function registerOverlayGameKeys() {
@@ -598,7 +609,7 @@ function setOverlayGameKeysEnabled(enabled) {
     const visible = overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible();
     if (visible && !overlayGameKeysRegistered.length) {
         dialog.showErrorBox('Kısayol Kaydedilemedi',
-            'Ctrl+Shift+0–5 ve 9 başka bir uygulama tarafından kullanılıyor olabilir.');
+            'Ctrl+Shift+0–9 başka bir uygulama tarafından kullanılıyor olabilir.');
     }
 }
 
@@ -761,7 +772,13 @@ function startPythonServer() {
             ...process.env,
             PORT: String(PORT),
             WHISPER_APP_TOKEN: APP_TOKEN,
-            WHISPER_BACKEND_NONCE: backendNonce
+            WHISPER_BACKEND_NONCE: backendNonce,
+            // Kisisel 'Söyledim' cumleleri proje/dist klasorunde degil kullanici
+            // verisinde durur: 'npm run build' silmez, dist paylasilinca gitmez.
+            // Kullanici ortamda ya da .env'de yol verdiyse ona dokunulmaz.
+            WHISPER_SAID_PHRASES_FILE: process.env.WHISPER_SAID_PHRASES_FILE
+                || readDotEnvValue('WHISPER_SAID_PHRASES_FILE')
+                || path.join(app.getPath('userData'), 'said_phrases.json')
         }
     });
 
@@ -992,70 +1009,7 @@ function createTray() {
         return;
     }
 
-    function openMainWindow() {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        if (!mainWindow.isVisible()) mainWindow.show();
-        mainWindow.focus();
-    }
-
-    const contextMenu = Menu.buildFromTemplate([
-        {
-            label: 'Open',
-            click: openMainWindow
-        },
-        {
-            label: 'Settings',
-            click: () => {
-                openMainWindow();
-                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('open-settings');
-            }
-        },
-        { type: 'separator' },
-        {
-            id: 'mini-overlay',
-            label: 'Mini Overlay Göster/Gizle',
-            type: 'checkbox',
-            checked: false,
-            click: () => {
-                toggleOverlayWindow();
-                syncOverlayTrayState();
-            }
-        },
-        {
-            label: repeatPhraseShortcut
-                ? `Anlamadım / tekrar eder misin (${REPEAT_PHRASE_ACCELERATOR})`
-                : 'Anlamadım / tekrar eder misin (kısayol alınamadı)',
-            click: () => showRepeatPhrase()
-        },
-        {
-            label: 'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 9 Söyledim)',
-            type: 'checkbox',
-            checked: isOverlayGameKeysEnabled(),
-            click: (menuItem) => setOverlayGameKeysEnabled(menuItem.checked)
-        },
-        { id: 'overlay-keys-status', label: 'Oyun tuşları alındı', enabled: false, visible: false },
-        {
-            label: `Yakalama PTT — seçili ses kaynağı (${GLOBAL_PTT_ACCELERATOR})`,
-            type: 'checkbox',
-            checked: false,
-            click: (menuItem) => {
-                setGlobalPttEnabled(menuItem.checked);
-                menuItem.checked = globalPttEnabled; // kayit basarisiz olursa geri al
-            }
-        },
-        { type: 'separator' },
-        {
-            label: 'Quit',
-            click: () => {
-                isQuitting = true;
-                app.quit();
-            }
-        }
-    ]);
-
-    trayContextMenu = contextMenu;
-    syncOverlayTrayState();
+    rebuildTrayMenu();
 
     tray.on('click', () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1067,6 +1021,118 @@ function createTray() {
     });
 
     tray.setToolTip('Whisper Pro');
+}
+
+function openMainWindow() {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+}
+
+// Tepsi menusu sablonu SAF: yalniz verilen durum ve eylemlerden uretilir.
+// Windows'ta MenuItem.label/visible yerinde degistirilince yansimayabilir;
+// bu yuzden durum her degistiginde menu bastan kurulur (rebuildTrayMenu).
+function trayMenuTemplate(state, actions) {
+    const failed = state.gameKeysEnabled ? state.gameKeysFailed : [];
+    return [
+        { label: 'Open', click: actions.openMain },
+        { label: 'Settings', click: actions.openSettings },
+        { type: 'separator' },
+        {
+            id: 'mini-overlay',
+            label: 'Mini Overlay Göster/Gizle',
+            type: 'checkbox',
+            checked: state.overlayOpen,
+            click: actions.toggleOverlay
+        },
+        // Ctrl+Shift+O baska uygulamadaysa overlay yine ustteki satirdan acilir.
+        { id: 'overlay-shortcut-status', label: 'Overlay kısayolu alınamadı (Ctrl+Shift+O)', enabled: false, visible: !state.overlayShortcut },
+        {
+            id: 'overlay-lock',
+            label: 'Overlay oyun kilidi (Ctrl+Shift+L)',
+            type: 'checkbox',
+            checked: state.overlayOpen && state.overlayLocked,
+            // Kilit kisayolu yoksa kilitleme: kullanici cikissiz kalmasin.
+            enabled: state.overlayOpen && state.overlayLockShortcut,
+            click: actions.toggleLock
+        },
+        {
+            label: state.repeatPhraseShortcut
+                ? `Anlamadım / tekrar eder misin (${state.repeatAccelerator})`
+                : 'Anlamadım / tekrar eder misin (kısayol alınamadı)',
+            click: actions.repeatPhrase
+        },
+        {
+            id: 'overlay-game-keys',
+            label: 'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle)',
+            type: 'checkbox',
+            checked: state.gameKeysEnabled,
+            click: (menuItem) => actions.setGameKeys(menuItem.checked)
+        },
+        {
+            id: 'overlay-keys-status',
+            label: failed.length
+                ? `Alınamayan oyun tuşları: ${failed.map(a => a.replace('CommandOrControl', 'Ctrl')).join(', ')}`
+                : 'Oyun tuşları alındı',
+            enabled: false,
+            visible: failed.length > 0
+        },
+        {
+            id: 'global-ptt',
+            label: `Yakalama PTT — seçili ses kaynağı (${state.pttAccelerator})`,
+            type: 'checkbox',
+            checked: state.globalPttEnabled,
+            click: (menuItem) => actions.setGlobalPtt(menuItem.checked)
+        },
+        { type: 'separator' },
+        { label: 'Quit', click: actions.quit }
+    ];
+}
+
+function rebuildTrayMenu() {
+    if (!tray) return;
+    const overlayOpen = Boolean(overlayWindow && !overlayWindow.isDestroyed());
+    trayContextMenu = Menu.buildFromTemplate(trayMenuTemplate({
+        overlayOpen,
+        overlayLocked,
+        overlayLockShortcut,
+        overlayShortcut: overlayToggleShortcut,
+        repeatPhraseShortcut,
+        repeatAccelerator: REPEAT_PHRASE_ACCELERATOR,
+        gameKeysEnabled: isOverlayGameKeysEnabled(),
+        gameKeysFailed: overlayGameKeysFailed,
+        globalPttEnabled,
+        pttAccelerator: GLOBAL_PTT_ACCELERATOR,
+    }, {
+        openMain: openMainWindow,
+        openSettings: () => {
+            openMainWindow();
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('open-settings');
+        },
+        toggleOverlay: () => {
+            toggleOverlayWindow();
+            syncOverlayTrayState();
+        },
+        toggleLock: () => {
+            setOverlayLocked(!overlayLocked);
+            rebuildTrayMenu(); // basarisizsa yerel checkbox'i geri al
+        },
+        repeatPhrase: () => showRepeatPhrase(),
+        setGameKeys: (enabled) => {
+            setOverlayGameKeysEnabled(enabled);
+            rebuildTrayMenu();
+        },
+        setGlobalPtt: (enabled) => {
+            setGlobalPttEnabled(enabled);
+            rebuildTrayMenu(); // kayit basarisiz olursa isaret geri gelir
+        },
+        quit: () => {
+            isQuitting = true;
+            app.quit();
+        },
+    }));
+    tray.setContextMenu(trayContextMenu);
 }
 
 // Tek instance: ayni anda yalnizca bir kopya calissin. Ikinci kez acilirsa
@@ -1089,8 +1155,12 @@ if (!singleInstanceLockHeld) {
         if (!repeatPhraseShortcut) {
             console.warn(`${REPEAT_PHRASE_ACCELERATOR} kisayolu alinamadi; tepsi menusunden kullanilabilir.`);
         }
+        // Tepsi alinamayan kisayolu gosterebilsin diye kayit createWindow'dan once.
+        overlayToggleShortcut = globalShortcut.register('CommandOrControl+Shift+O', toggleOverlayWindow);
+        if (!overlayToggleShortcut) {
+            console.warn('CommandOrControl+Shift+O kisayolu alinamadi; overlay tepsi menusunden acilabilir.');
+        }
         createWindow();
-        globalShortcut.register('CommandOrControl+Shift+O', toggleOverlayWindow);
     });
 }
 

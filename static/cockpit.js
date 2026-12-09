@@ -480,6 +480,8 @@ function toggleControlPanel() {
     }
     whisperStorage.setItem('controlsCollapsed', collapsed ? 'true' : 'false');
     if (collapsed && document.getElementById('controlPanel')?.contains(document.activeElement)) button?.focus();
+    // Ayarlar acilinca DeepL kalan kotasi bir kez sorgulanir.
+    if (!collapsed && typeof refreshDeeplUsage === 'function') refreshDeeplUsage();
 }
 
 // Tepsideki 'Settings': paneli kapaliysa ac ve odagi icine tasi (acikken kapatmaz).
@@ -583,6 +585,7 @@ function renderReplyCockpit(id, options, effectiveLang, langLabel, partial) {
             </div><div class="reply-option-actions">
                 <button type="button" class="reply-read-button" data-reply-action="read"${disabledAttr} data-on-click="openReadingMode('${escapeJsString(pronunciation)}','${escapeJsString(nativeText)}','${escapeJsString(meaning)}','${escapeJsString(lang)}')">Okuma modu</button>
                 <button type="button" data-reply-action="copy"${disabledAttr} data-on-click="copyResponseText('${escapeJsString(pronunciation)}')">Okunuşu kopyala</button>
+                ${romanized ? `<button type="button" data-reply-action="edit-pronunciation" aria-label="Okunuşu düzelt" title="Okunuşu elle düzelt; düzeltme terim sözlüğüne eklenir" data-on-click="editPronunciation('${escapeJsString(nativeText)}','${escapeJsString(romanized)}','${escapeJsString(lang)}',this)">✎ düzelt</button>` : ''}
                 <button type="button" data-reply-action="said" title="Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir" data-on-click="markAsSaid('${escapeJsString(nativeText)}','${escapeJsString(opt.turkish || '')}',this,'${escapeJsString(romanized)}','${escapeJsString(lang)}')">Söyledim</button>
                 <button type="button" data-reply-action="rephrase" title="Karşı taraf anlamadı: aynı şeyi daha basit söyle"${nativeText.trim() ? '' : ' disabled'} data-on-click="rephraseAnswer('${escapeJsString(String(id))}','${escapeJsString(nativeText)}',this)">🔁 Anlamadı</button>
                 <button type="button" data-reply-action="listen" data-on-click="speakText('${escapeJsString(nativeText)}','${escapeJsString(lang)}',1)">Dinle 1×</button>
@@ -616,14 +619,32 @@ function clearTranscriptSearch() {
     input.focus();
 }
 
-// 1-4 tuslari yalniz gorunur cevap kokpitindeki okuma dugmelerini acar.
-document.addEventListener('keydown', (e) => {
+// Kisayol korumalari: yazi alaninda odak varken ya da bir acilir pencere
+// (aria-modal / acik <dialog>) gorunurken genel tus kisayollari calismaz.
+function shortcutFocusIsEditable() {
     const ae = document.activeElement;
     const tag = (ae && ae.tagName ? ae.tagName : '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (ae && ae.isContentEditable)) return;
+    return tag === 'input' || tag === 'textarea' || tag === 'select' || !!(ae && ae.isContentEditable);
+}
+function shortcutOtherDialogOpen(exceptId = '') {
+    return Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]'))
+        .some(el => el.id !== exceptId && !el.hidden
+            && (el.id !== 'readingOverlay' || el.classList.contains('visible')));
+}
+
+// 1-4 tuslari (secenek sayisi 2 ise 1-2) yalniz gorunur cevap kokpitindeki okuma dugmelerini acar.
+document.addEventListener('keydown', (e) => {
+    if (shortcutFocusIsEditable()) return;
     if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+    // Ayar paneli ya da (okuma modu disinda) baska bir pencere acikken
+    // kisayol okuma modunu arkada acmasin. Okuma modu acikken 1-4 secenek
+    // degistirir; bu yuzden okuma modu istisnadir.
+    if (!document.body.classList.contains('controls-collapsed')) return;
+    if (shortcutOtherDialogOpen('readingOverlay')) return;
     const n = parseInt(e.key, 10);
-    if (!n || n < 1 || n > 4) return;
+    // Secenek sayisi 2 ise 3-4 tuslari bos kalir (eski cevap kartlari dahil).
+    const maxOption = typeof answerOptionCount === 'function' ? answerOptionCount() : 4;
+    if (!n || n < 1 || n > maxOption) return;
     const button = document.querySelectorAll('#replyCockpitOptions .reply-read-button')[n - 1];
     if (!button) return;
     // Kart da secilir: okuma modu kapaninca dock okunan secenegi gostersin
@@ -655,10 +676,225 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Ayar paneli kapanınca klavye odağı açıcıya döner.
+// Yazi alaninda Esc (ör. IME/oneri kapatma) ya da acik baska bir pencere
+// varken paneli kapatmaz.
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !document.body.classList.contains('controls-collapsed')
-        && !document.getElementById('readingOverlay')?.classList.contains('visible')) {
-        toggleControlPanel();
-        e.preventDefault();
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (document.body.classList.contains('controls-collapsed')) return;
+    if (document.getElementById('readingOverlay')?.classList.contains('visible')) return;
+    if (shortcutFocusIsEditable() || shortcutOtherDialogOpen()) return;
+    toggleControlPanel();
+    e.preventDefault();
+});
+
+// --- "Bugün söylediklerin": yakalama oturumu boyunca "Söyledim" ile onaylanan
+// cumleler yalniz istemcide tutulur (ek API/kredi yok); yakalama durunca kisa
+// ozet karti gosterilir. Kopyala / JSON disa aktar / kapat. ---
+let _sessionSaid = [];
+
+function startSessionSaidLog() {
+    _sessionSaid = [];
+    closeSessionSaidSummary();
+}
+
+function recordSessionSaid(entry) {
+    const text = String(entry?.text || '').trim();
+    if (!text || _sessionSaid.some(item => item.text === text)) return;
+    _sessionSaid.push({text, turkish: String(entry.turkish || '').trim(),
+        romanized: String(entry.romanized || '').trim(), lang: String(entry.lang || '').trim(),
+        at: new Date().toISOString()});
+    if (_sessionSaid.length > 200) _sessionSaid.shift();
+}
+
+function showSessionSaidSummary() {
+    const host = document.getElementById('sessionSaidSummary');
+    if (!host || !_sessionSaid.length) return;
+    host.innerHTML = `<header class="session-said-header"><h3 id="sessionSaidTitle">Bu oturumda söylediklerin (${_sessionSaid.length})</h3>
+        <button type="button" class="session-said-close" aria-label="Özeti kapat" data-on-click="closeSessionSaidSummary()">✕</button></header>
+        <ol class="session-said-list">${_sessionSaid.map(item => `<li>
+            <div class="session-said-text" dir="auto">${escapeHtml(item.text)}</div>
+            ${item.turkish ? `<div class="session-said-meaning">${escapeHtml(item.turkish)}</div>` : ''}
+            ${item.romanized ? `<div class="okunus-text">${escapeHtml(item.romanized)}</div>` : ''}
+        </li>`).join('')}</ol>
+        <div class="session-said-actions"><button type="button" data-on-click="copySessionSaid()">Kopyala</button><button type="button" data-on-click="exportSessionSaid()">Dışa aktar (JSON)</button></div>`;
+    host.hidden = false;
+}
+
+function closeSessionSaidSummary() {
+    const host = document.getElementById('sessionSaidSummary');
+    if (!host) return;
+    host.hidden = true;
+    host.replaceChildren();
+}
+
+function copySessionSaid() {
+    copyResponseText(_sessionSaid.map(item => [item.text, item.turkish, item.romanized]
+        .filter(Boolean).join(' — ')).join('\n'));
+}
+
+function exportSessionSaid() {
+    if (!_sessionSaid.length) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(_sessionSaid, null, 2)], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'soylediklerim-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Secenek sayisi ipucunu (1–4 / 1–2) sayfa yuklenince de uygula; ayar
+// blogundaki ilk cagri kokpit alt satiri DOM'a girmeden calisir.
+if (typeof applyAnswerOptionCountHints === 'function') applyAnswerOptionCountHints();
+
+// --- Okunusta kisisel duzeltme ("✎ düzelt") ---
+// Kullanici okunusu elle duzeltir; ekrandaki okunus guncellenir ve duzeltme
+// terim sozlugune "birebir okunus kaydi" olarak eklenir. Backend
+// (_apply_exact_pronunciation_override) bu kaydi cevabin TAM ceviri metniyle
+// eslestirir: target = yabanci cumle, pronunciation = duzeltilmis okunus.
+// Sinirlar backend'deki GLOSSARY_* ile ayni tutulur.
+const PRONUNCIATION_EDIT_LIMITS = {entries: 100, source: 80, target: 120, pronunciation: 120};
+
+function normalizeGlossaryTarget(value) {
+    return String(value || '').replace(/[\s.,!?;:…]+/gu, '').toLocaleLowerCase('tr-TR');
+}
+
+// Saf birlestirme: ayni ceviri + dil icin mevcut kaydi gunceller, yoksa ekler.
+// Sinir asiminda {error} doner; girdiyi degistirmez.
+function mergePronunciationOverride(entries, nativeText, pronunciation, lang) {
+    const target = String(nativeText || '').replace(/\s+/g, ' ').trim();
+    const okunus = String(pronunciation || '').replace(/\s+/g, ' ').trim();
+    const entryLang = String(lang || 'auto').trim().toLowerCase() || 'auto';
+    if (!target) return {error: 'Bu seçeneğin çeviri metni yok; okunuş kaydedilemez.'};
+    if (!okunus) return {error: 'Okunuş boş olamaz.'};
+    if (okunus.length > PRONUNCIATION_EDIT_LIMITS.pronunciation) {
+        return {error: `Okunuş en fazla ${PRONUNCIATION_EDIT_LIMITS.pronunciation} karakter olabilir.`};
+    }
+    // Ceviri sinirdan uzunsa backend kesip saklar ve tam eslesme hic olmaz.
+    if (target.length > PRONUNCIATION_EDIT_LIMITS.target) {
+        return {error: `Bu cümle sözlük için çok uzun (en fazla ${PRONUNCIATION_EDIT_LIMITS.target} karakter); düzeltme yalnız bu ekranda kalır.`};
+    }
+    const list = Array.isArray(entries) ? entries.map(entry => ({...entry})) : [];
+    const key = normalizeGlossaryTarget(target);
+    const existing = list.find(entry => normalizeGlossaryTarget(entry.target) === key
+        && (String(entry.lang || 'auto').toLowerCase() === entryLang));
+    if (existing) {
+        existing.pronunciation = okunus;
+        return {entries: list, updated: true};
+    }
+    if (list.length >= PRONUNCIATION_EDIT_LIMITS.entries) {
+        return {error: `Terim sözlüğü dolu (en fazla ${PRONUNCIATION_EDIT_LIMITS.entries} satır). Ayarlar → Terim Sözlüğü'nden birkaç satır silip tekrar dene.`};
+    }
+    list.push({source: target.slice(0, PRONUNCIATION_EDIT_LIMITS.source), target, pronunciation: okunus, lang: entryLang});
+    return {entries: list, updated: false};
+}
+
+// Ekrandaki okunusu ve ayni kartin dugme argumanlarindaki eski okunusu degistir.
+function applyEditedPronunciation(container, oldValue, newValue) {
+    const display = container.querySelector('.reply-option-pronunciation, .okunus-text');
+    if (display) {
+        if (display.classList.contains('okunus-text') && typeof breathGroupHtml === 'function') {
+            display.innerHTML = breathGroupHtml(newValue);
+        } else {
+            display.textContent = newValue;
+        }
+    }
+    if (oldValue && typeof escapeJsString === 'function') {
+        const oldArg = `'${escapeJsString(oldValue)}'`, newArg = `'${escapeJsString(newValue)}'`;
+        container.querySelectorAll('[data-on-click]').forEach(el => {
+            const action = el.getAttribute('data-on-click');
+            if (action.includes(oldArg)) el.setAttribute('data-on-click', action.split(oldArg).join(newArg));
+        });
+    }
+    const badge = container.querySelector('.difficulty-badge');
+    if (badge && typeof readingDifficultyBadge === 'function') {
+        const html = readingDifficultyBadge(newValue);
+        if (html) badge.outerHTML = html;
+    }
+}
+
+async function savePronunciationOverride(nativeText, newValue, lang) {
+    const current = typeof loadGlossaryEntries === 'function' ? loadGlossaryEntries() : [];
+    const merged = mergePronunciationOverride(current, nativeText, newValue, lang);
+    if (merged.error) throw new Error(merged.error);
+    const response = await fetch('/api/glossary', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({entries: merged.entries})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) throw new Error(data.error || 'Sözlük kaydedilemedi');
+    const accepted = Array.isArray(data.entries) ? data.entries : [];
+    const key = normalizeGlossaryTarget(nativeText);
+    if (!accepted.some(entry => normalizeGlossaryTarget(entry.target) === key && entry.pronunciation)) {
+        throw new Error('Sözlük kaydı kabul edilmedi (sınır ya da yinelenen kaynak olabilir).');
+    }
+    whisperStorage.setItem(GLOSSARY_KEY, JSON.stringify(accepted));
+    // Sozluk editorunde kaydedilmemis degisiklik varsa ezme; durum satirinda uyar.
+    const editor = document.getElementById('glossaryEditor');
+    const status = document.getElementById('glossaryStatus');
+    if (editor && typeof glossaryRenderedText !== 'undefined' && editor.value !== glossaryRenderedText) {
+        if (status) status.textContent = 'Okunuş düzeltmesi sözlüğe eklendi; editördeki kaydedilmemiş değişiklikleri kaydederseniz o kaydın üzerine yazılır.';
+    } else {
+        if (typeof renderGlossaryEditor === 'function') renderGlossaryEditor(accepted);
+        if (status) status.textContent = `${accepted.length} terim etkin.`;
+    }
+    return merged.updated;
+}
+
+function editPronunciation(nativeText, currentValue, lang, button) {
+    const container = button?.closest?.('.reply-option-card, .answer-option');
+    if (!container) return;
+    const open = container.querySelector('.pronunciation-edit');
+    if (open) { open.querySelector('input')?.focus(); return; }
+    const form = document.createElement('form');
+    form.className = 'pronunciation-edit';
+    form.innerHTML = `<label class="pronunciation-edit-label">Okunuşu düzelt
+        <input type="text" maxlength="${PRONUNCIATION_EDIT_LIMITS.pronunciation}" autocomplete="off" spellcheck="false"></label>
+        <button type="submit" class="copy-btn">Kaydet</button>
+        <button type="button" class="copy-btn" data-edit-cancel>Vazgeç</button>
+        <span class="pronunciation-edit-status" role="status" aria-live="polite"></span>`;
+    const input = form.querySelector('input');
+    const status = form.querySelector('.pronunciation-edit-status');
+    // Duzeltilen deger kartta saklanir; ayni kart ikinci kez duzeltilirse
+    // dugme argumanindaki eski deger yerine guncel okunus esas alinir.
+    let shownValue = container.dataset.editedPronunciation || currentValue || '';
+    input.value = shownValue;
+    const close = () => { form.remove(); button.focus?.(); };
+    form.querySelector('[data-edit-cancel]').addEventListener('click', close);
+    form.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    });
+    form.addEventListener('click', event => event.stopPropagation());
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const value = input.value.replace(/\s+/g, ' ').trim();
+        if (!value) { status.textContent = 'Okunuş boş olamaz.'; input.focus(); return; }
+        const submit = form.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        status.textContent = 'Kaydediliyor…';
+        try {
+            await savePronunciationOverride(nativeText, value, lang);
+            applyEditedPronunciation(container, shownValue, value);
+            container.dataset.editedPronunciation = value;
+            shownValue = value;
+            if (typeof showAlert === 'function') showAlert('Okunuş düzeltildi ve sözlüğe eklendi', 'success');
+            close();
+        } catch (error) {
+            status.textContent = error.message;
+            submit.disabled = false;
+            input.focus();
+        }
+    });
+    button.insertAdjacentElement('afterend', form);
+    input.focus();
+    input.select();
+}
+
+// Sayfa ayarlar paneli acik yuklendiyse DeepL kotasi bir kez sorgulanir
+// (live-notices.js bu betikten sonra yuklenir; DOM hazir olunca cagir).
+window.addEventListener('load', () => {
+    if (!document.body.classList.contains('controls-collapsed') && typeof refreshDeeplUsage === 'function') {
+        refreshDeeplUsage();
     }
 });

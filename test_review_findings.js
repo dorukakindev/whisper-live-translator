@@ -48,7 +48,7 @@ const classes = (...initial) => {
 // Olay yonlendirme: satir ici olay yok; yalniz izinli eylem ve sabit arguman.
 {
     const files = ['templates/index.html', 'templates/overlay.html', 'static/cockpit.js',
-        'static/live-flow.js', 'static/reading-mode.js', 'static/quick-phrases.js'];
+        'static/live-flow.js', 'static/reading-mode.js', 'static/quick-phrases.js', 'static/live-notices.js'];
     const calls = [];
     const listeners = {};
     const window = {};
