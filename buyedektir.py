@@ -11,6 +11,7 @@ Not: Hugging Face token gerekli (ücretsiz): https://huggingface.co/settings/tok
 from flask import Flask, render_template, jsonify, request, g
 from flask_socketio import SocketIO
 import os
+import glob
 import hmac
 import hashlib
 import ipaddress
@@ -62,6 +63,7 @@ from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 import atexit
+import signal as signal_module  # scipy.signal ile karismasin
 import logging
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlsplit
@@ -874,6 +876,119 @@ def _rotate_transcript_generations(path, keep=3):
     os.replace(path, path + ".1")
 
 
+class _WriteJob:
+    __slots__ = ('fn', 'done', 'result', 'error', 'cancelled')
+
+    def __init__(self, fn):
+        self.fn = fn
+        self.done = threading.Event()
+        self.result = None
+        self.error = None
+        self.cancelled = threading.Event()
+
+
+class _DataWriter:
+    """Doküm, durum dosyasi ve kalip deposu yazimlari icin TEK arka plan
+    is parcacigi + FIFO kuyruk. Cagiranlar (transkripsiyon/istek is parcaciklari)
+    disk I/O'sunu beklemez; clear/sikistirma/rotasyon/silme de ayni kuyruktan
+    sirayla gectigi icin dosya uzerindeki sira, kuyruga konma sirasidir.
+    Sonucu gereken yazimlar (clear isareti, onay olayi, kalip sayaci) wait=True
+    ile ayni kuyrukta bekler. Kapanista (atexit/SIGTERM) kuyruk kisa sureyle bosaltilir."""
+
+    WARN_DEPTH = 2000
+
+    def __init__(self):
+        self._q = queue.Queue()
+        self._lock = threading.Lock()
+        self._thread = None
+        self._closed = False
+        self._depth_warned = False
+
+    def _ensure_thread(self):
+        with self._lock:
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                return
+            if thread is not None:
+                # Yazici beklenmedik sekilde durmus: kuyruktaki isler korunur.
+                logger.error('Veri yazici is parcacigi durmustu; yeniden baslatiliyor')
+                _record_health_error('data_writer_restarted')
+            self._thread = threading.Thread(
+                target=self._run, name='data-writer', daemon=True)
+            self._thread.start()
+
+    def on_writer_thread(self):
+        return threading.current_thread() is self._thread
+
+    def _run(self):
+        while True:
+            job = self._q.get()
+            try:
+                if not job.cancelled.is_set():
+                    job.result = job.fn()
+            except BaseException as exc:  # noqa: BLE001 - is parcacigi olmemeli
+                job.error = exc
+                logger.warning(f"Veri yazim isi basarisiz ({type(exc).__name__})")
+                _record_health_error('data_write_failed')
+            finally:
+                job.done.set()
+                self._q.task_done()
+
+    def submit(self, fn, wait=False, timeout=15.0):
+        """fn'i yazici kuyruguna koy. wait=False: hemen doner. wait=True: sonucu
+        bekler; hata cagirana firlar, zaman asiminda is iptal edilir (sonradan
+        calismaz) ve OSError firlar."""
+        if self._closed or self.on_writer_thread():
+            # Kapanista/yazici icinden: sirayi bozmadan dogrudan calistir.
+            if wait:
+                return fn()
+            try:
+                fn()
+            except Exception as exc:
+                logger.warning(f"Veri yazim isi basarisiz ({type(exc).__name__})")
+            return None
+        job = _WriteJob(fn)
+        self._ensure_thread()
+        self._q.put(job)
+        if not self._depth_warned and self._q.qsize() > self.WARN_DEPTH:
+            self._depth_warned = True
+            logger.warning('Veri yazim kuyrugu birikiyor (disk yavas olabilir)')
+            _record_health_error('data_write_backlog')
+        if not wait:
+            return None
+        if not job.done.wait(timeout):
+            job.cancelled.set()
+            raise OSError('veri yazici zaman asimi')
+        if job.error is not None:
+            raise job.error
+        return job.result
+
+    def flush(self, timeout=5.0):
+        """Kuyruktaki tum yazimlar bitene kadar bekle (okuma oncesi/kapanis).
+        Yazici is parcacigindan cagrilirsa bekleyecek bir sey yoktur."""
+        if self._thread is None or self.on_writer_thread():
+            return True
+        try:
+            self.submit(lambda: None, wait=True, timeout=timeout)
+            return True
+        except OSError:
+            return False
+
+    def shutdown(self, timeout=3.0):
+        """Kuyrugu kisa sureyle bosalt; sonrasinda yazimlar dogrudan calisir."""
+        drained = self.flush(timeout)
+        self._closed = True
+        return drained
+
+
+_data_writer = _DataWriter()
+
+
+def _flush_data_writer(timeout=30.0):
+    """Bekleyen tum dosya yazimlarini bitir (okuma yollari ve testler icin)."""
+    return _data_writer.flush(timeout)
+
+
 def _append_line_locked(path, line):
     """_transcript_file_lock tutulurken cagrilir: boyut kontrolu + rotation +
     append tek kritik bolge olarak path'e satir ekler."""
@@ -906,12 +1021,16 @@ def _append_line_locked(path, line):
 
 def _append_transcript(line):
     """transcriptions.txt'e satir ekle; dosya 5MB'i asarsa .1 yedegi alip sifirla."""
-    try:
-        # Ana transkripsiyon, async ceviri ve PTT worker'i ayni dosyaya yazabilir.
-        with _transcript_file_lock:
-            _append_line_locked(TRANSCRIPT_FILE, line)
-    except Exception as e:
-        logger.warning(f"Transkript yazilamadi: {e}")
+    path = TRANSCRIPT_FILE
+
+    def _job():
+        try:
+            # Ana transkripsiyon, async ceviri ve PTT worker'i ayni dosyaya yazabilir.
+            with _transcript_file_lock:
+                _append_line_locked(path, line)
+        except Exception as e:
+            logger.warning(f"Transkript yazilamadi: {e}")
+    _data_writer.submit(_job)
 
 # Diske yazilan ve geri cevrilemeyen ceviri durumlari. 'not_needed': kaynak ve
 # hedef ayni oldugu icin saglayiciya gidilmedi (basarisizlik degil).
@@ -949,13 +1068,15 @@ class _batched_state_writes:
 
 
 def _write_state_lines(lines):
-    try:
-        started = time.perf_counter()
-        with _transcript_file_lock:
-            _append_state_lines_locked(lines)
-        _record_io_sample('state_write', (time.perf_counter() - started) * 1000.0)
-    except Exception as e:
-        logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
+    def _job():
+        try:
+            started = time.perf_counter()
+            with _transcript_file_lock:
+                _append_state_lines_locked(lines)
+            _record_io_sample('state_write', (time.perf_counter() - started) * 1000.0)
+        except Exception as e:
+            logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
+    _data_writer.submit(_job)
 
 
 def _append_transcript_state(record):
@@ -975,10 +1096,15 @@ def _append_transcript_state(record):
             # Satir SIMDI uretilir (kayit sonra degisebilir); yazim blok sonunda.
             _state_batch_tls.lines.append(line)
             return
-        started = time.perf_counter()
-        with _transcript_file_lock:
-            _append_state_line_locked(line)
-        _record_io_sample('state_write', (time.perf_counter() - started) * 1000.0)
+        def _job():
+            try:
+                started = time.perf_counter()
+                with _transcript_file_lock:
+                    _append_state_line_locked(line)
+                _record_io_sample('state_write', (time.perf_counter() - started) * 1000.0)
+            except Exception as e:
+                logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
+        _data_writer.submit(_job)
     except Exception as e:
         logger.warning(f"Transkript durum kopyasi yazilamadi: {e}")
 
@@ -988,8 +1114,11 @@ def _mark_transcript_state_cleared():
     cakismaz. Yazim/fsync hatasi YUTULMAZ, cagirana OSError olarak firlar:
     diske ulasmayan clear'i /api/clear basari diye bildirmemeli (restart
     eski kayitlari geri getirirdi)."""
-    with _transcript_file_lock:
-        _append_state_line_locked('{"clear": true}\n', durable=True)
+    def _job():
+        with _transcript_file_lock:
+            _append_state_line_locked('{"clear": true}\n', durable=True)
+    # Ayni kuyruktan sirayla gecer: onceki yazimlar isaretten ONCE diske iner.
+    _data_writer.submit(_job, wait=True)
 
 # Durum dosyasi log degil, bellek listesinin dayanikli kopyasidir. Eskiden
 # .txt ile ayni rotasyonu kullaniyordu: sinirda tum dosya .1'e tasiniyor,
@@ -1079,14 +1208,21 @@ def _append_said_event(event):
     """Onay olayini durum dosyasina ekle. Diske ulasmadiysa False doner."""
     try:
         line = json.dumps({'said_event': event}, ensure_ascii=False) + "\n"
-        with _transcript_file_lock:
-            _append_state_line_locked(line)
+
+        def _job():
+            with _transcript_file_lock:
+                _append_state_line_locked(line)
+        _data_writer.submit(_job, wait=True)
         return True
     except Exception as e:
         logger.warning(f"Onaylanan soz diske yazilamadi ({type(e).__name__})")
         return False
 
-def _load_said_events():
+def _load_said_events(flush=True):
+    # Kendi yazdiklarimizi gor: bekleyen yazimlar once diske insin. Yazici
+    # kilidi tutan cagiranlar (kalip deposu yukleyicisi) flush=False verir.
+    if flush:
+        _flush_data_writer()
     try:
         lines = (_legacy_state_lines(TRANSCRIPT_STATE_FILE)
                  + _read_state_lines(TRANSCRIPT_STATE_FILE))
@@ -1240,7 +1376,7 @@ def _load_said_phrase_store_locked(exclude_event_id=None):
         with open(SAID_PHRASES_FILE, encoding='utf-8') as f:
             data = json.load(f)
     except FileNotFoundError:
-        events = [e for e in _load_said_events()
+        events = [e for e in _load_said_events(flush=False)
                   if not exclude_event_id or e.get('event_id') != exclude_event_id]
         cards = _said_phrase_cards(events, limit=_SAID_PHRASES_MAX)
         return {_said_phrase_key(c['text']): dict(c, last=len(cards) - i)
@@ -1256,6 +1392,18 @@ def _load_said_phrase_store_locked(exclude_event_id=None):
 
 def _record_said_phrase(text, turkish=None, romanized=None, lang=None,
                         exclude_event_id=None, report=None):
+    """Yazici kuyruguyla sirali sarmalayici (bkz. _record_said_phrase_impl)."""
+    report = report if report is not None else {}
+    try:
+        return _data_writer.submit(
+            lambda: _record_said_phrase_impl(text, turkish, romanized, lang,
+                                             exclude_event_id, report), wait=True)
+    except OSError:
+        report['warning'] = 'busy'
+        return False
+
+def _record_said_phrase_impl(text, turkish=None, romanized=None, lang=None,
+                             exclude_event_id=None, report=None):
     """Onaylanan sozun sayacini artir; depo sinirliysa en az kullanilani at.
     Atomik yazim (tmp + os.replace). Diske yazilamadiysa False. report
     (dict) verilirse sorun 'warning' anahtarina yazilir: corrupt/busy/write."""
@@ -1317,6 +1465,13 @@ def _write_said_phrase_store_locked(store):
     return True
 
 def _forget_said_phrases(text=None):
+    """Yazici kuyruguyla sirali sarmalayici (bkz. _forget_said_phrases_impl)."""
+    try:
+        return _data_writer.submit(lambda: _forget_said_phrases_impl(text), wait=True)
+    except OSError:
+        return None, False, 'busy'
+
+def _forget_said_phrases_impl(text=None):
     """Tek cumleyi (ayni normalizasyonla) ya da text=None ise tum depoyu sil.
     (silinen sayisi, yazildi_mi, sorun) doner; sorun None, 'corrupt' (bozuk
     depo kenara alindi) ya da 'busy' (gecici okuma hatasi) olur. Sorunda
@@ -1344,6 +1499,7 @@ def _forget_said_phrases(text=None):
 
 def _said_phrase_cards_from_store(lang=None, limit=10):
     """said_phrases sozlesmesindeki kartlar: sayaca gore azalan, esitlikte en son."""
+    _flush_data_writer()  # kilit alinmadan once: yazici kilidi bekleyebilir
     with _said_phrases_lock:
         store = _load_said_phrase_store_locked()
     cards = [c for c in store.values()
@@ -1524,6 +1680,7 @@ def _load_transcript_state():
     clear/snapshot isaretinden onceki her sey dusurulur. Eski surumden kalan
     .1 rotasyon yedegi aktif dosyanin onune eklenerek okunur. Dosya yoksa
     bos liste."""
+    _flush_data_writer()  # bekleyen yazimlar okumadan once diske insin
     path = TRANSCRIPT_STATE_FILE
     try:
         lines = _legacy_state_lines(path) + _read_state_lines(path)
@@ -8159,6 +8316,7 @@ mic_recorder = MicRecorder()
 
 # Cikista worker havuzlarini kapat (kaynak sizintisini onle)
 def _shutdown_executors():
+    _data_writer.shutdown(timeout=3.0)  # bekleyen dosya yazimlari diske insin
     transcriber.translate_executor.shutdown(wait=False)
     transcriber.diarize_executor.shutdown(wait=False)
     transcriber._partial_executor.shutdown(wait=False)
@@ -9669,6 +9827,110 @@ def clear_transcriptions():
     logger.info("Sistem ve ses kuyrugu sifirlandi (Reset)")
     return jsonify({'success': True})
 
+def _personal_data_files():
+    """Silinebilecek kisisel veri dosyalari (yol listesi; icerik okunmaz):
+    dokum + .1-.3, durum dosyasi + yedekleri/gecici artiklari, kalip deposu
+    (+ .bak/.corrupt-*) ve konusmaci profili. .env, model ve ayarlar YOKTUR."""
+    paths = []
+    for base in (TRANSCRIPT_FILE, TRANSCRIPT_STATE_FILE):
+        base = os.path.abspath(base)
+        paths.append(base)
+        paths += [f"{base}.{n}" for n in (1, 2, 3)]
+        paths += glob.glob(glob.escape(base) + '.*.tmp') + [base + '.tmp']
+    said = os.path.abspath(SAID_PHRASES_FILE)
+    paths += [said, said + '.bak', said + '.tmp']
+    paths += glob.glob(glob.escape(said) + '.corrupt-*')
+    paths += glob.glob(glob.escape(said) + '.*.tmp')
+    profile = os.path.abspath(transcriber.diarizer.profile_file)
+    paths += [profile, profile + '.bak']
+    seen, unique = set(), []
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique.append(path)
+    return unique
+
+
+def _delete_personal_files_job(result):
+    """Yazici kuyrugunda calisir: dosya yazimlariyla ayni sirada silinir, bu yuzden
+    silmeden SONRA eski bir yazim dosyayi yeniden olusturamaz."""
+    global _state_compacted_bytes
+    with _said_phrases_lock, _transcript_file_lock:
+        for path in _personal_data_files():
+            try:
+                os.remove(path)
+                result['deleted'].append(os.path.basename(path))
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                result['failed'].append(os.path.basename(path))
+                logger.warning(f"Kisisel veri dosyasi silinemedi ({type(e).__name__})")
+        _state_compacted_bytes = 0
+
+
+@app.route('/api/delete_all_data', methods=['POST'])
+def delete_all_data():
+    """Tum kisisel veriyi sil: dokum, durum dosyasi, kalip deposu, konusmaci
+    profili ve bellekteki karsiliklari. .env, modeller ve ayarlar silinmez."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data != {'confirm': 'DELETE'}:
+        return jsonify({'success': False,
+                        'error': 'Onay için gövde tam olarak {"confirm": "DELETE"} olmalı'}), 400
+    if not _data_writes_enabled:
+        return jsonify({'success': False,
+                        'error': 'Veri klasörü başka bir Whisper Pro kopyası tarafından kilitli; '
+                                 'bu kopya veri dosyalarını silemez.'}), 409
+    if transcriber.is_running:
+        return jsonify({'success': False,
+                        'error': 'Yakalama çalışırken veriler silinemez; önce durdurun.'}), 409
+    result = {'deleted': [], 'failed': []}
+    with transcriber._lifecycle_lock:
+        if transcriber.is_running:
+            return jsonify({'success': False,
+                            'error': 'Yakalama çalışırken veriler silinemez; önce durdurun.'}), 409
+        diarizer = transcriber.diarizer
+        # Once bellek (yeni nesil: gec gelen eski sonuclar listeyi doldurmasin),
+        # sonra dosyalar yazici kuyrugunda sirayla.
+        transcriber._result_generation += 1
+        transcriber._utterance_seq += 1
+        transcriber.flush_now = False
+        transcriber.transcriptions.clear()
+        transcriber.translate_executor.discard_pending(include_user=True)
+        transcriber.stats['total_transcriptions'] = 0
+        transcriber.context_buffer.clear()
+        transcriber.conversation_turns.clear()
+        transcriber._conversation_generation += 1
+        transcriber._said_confirmations.clear()
+        transcriber.said_turns.clear()
+        _answer_cache_clear()
+        global _user_profile_note
+        with _user_profile_lock:
+            _user_profile_note = ''
+        with diarizer._profile_write_lock, diarizer._profile_lock:
+            diarizer._profile_generation += 1
+            diarizer.speaker_names = {}
+            diarizer._speaker_tracker.reset()
+            diarizer._profile_load_failed = False
+        try:
+            _data_writer.submit(lambda: _delete_personal_files_job(result), wait=True)
+        except OSError as e:
+            logger.error(f"Veri silme isi tamamlanamadi ({type(e).__name__})")
+            _record_health_error('delete_all_failed')
+            return jsonify({'success': False, 'error': 'Silme işlemi zamanında tamamlanamadı; tekrar deneyin.'}), 503
+        socketio.emit('transcriptions_cleared', {
+            'instance_id': INSTANCE_ID,
+            'conversation_generation': transcriber._conversation_generation,
+            'cleared_through': transcriber._next_transcription_id})
+        transcriber._drain_audio_queue()
+    if result['failed']:
+        _record_health_error('delete_all_failed')
+        return jsonify({'success': False, 'deleted': result['deleted'],
+                        'failed': result['failed'],
+                        'error': 'Bazı dosyalar silinemedi (başka bir program kullanıyor olabilir).'}), 500
+    logger.info("Tum kisisel veri silindi")
+    return jsonify({'success': True, 'deleted': result['deleted']})
+
+
 @app.route('/api/mark_said', methods=['POST'])
 def mark_said():
     """Kullanici bir AI-onerisi cevabi SESLI OKUDUGUNU onaylar ('✓ Bunu
@@ -11117,4 +11379,17 @@ if __name__ == '__main__':
             'anahtari sayfa HTML\'inde sunuldugu icin aga acilamaz; HOST=127.0.0.1 kullanin.')
         sys.exit(1)
     port = int(os.environ.get('PORT', '5000'))
+
+    def _graceful_exit(_signum, _frame):
+        # Electron backend'i sonlandirirken bekleyen dosya yazimlari kisa
+        # sureyle bosaltilir; SystemExit atexit kancalarini da calistirir.
+        _data_writer.shutdown(timeout=2.0)
+        raise SystemExit(0)
+    for _sig_name in ('SIGTERM', 'SIGBREAK'):
+        _sig = getattr(signal_module, _sig_name, None)
+        if _sig is not None:
+            try:
+                signal_module.signal(_sig, _graceful_exit)
+            except (ValueError, OSError):
+                pass
     socketio.run(app, debug=False, host=host, port=port, allow_unsafe_werkzeug=True)

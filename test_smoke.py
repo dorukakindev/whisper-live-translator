@@ -1636,6 +1636,7 @@ def test_serialized_file_writes():
                 thread.start()
             for thread in threads:
                 thread.join()
+            buyedektir._flush_data_writer()  # yazici arka planda calisir
 
             with open(transcript_path, 'r', encoding='utf-8') as f:
                 lines = f.read().splitlines()

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, globalShortcut, ipcMain, screen, shell } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -1137,12 +1137,26 @@ function createMenu() {
     Menu.setApplicationMenu(menu);
 }
 
+// assets/tray-icon.ico yoksa/bozuksa kullanilan gomulu 16x16 yedek simge.
+const FALLBACK_TRAY_ICON_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAPElEQVR4nGNgoAXwmnDzPzZMkWaiDCGkGa8hxGrGagipmjEMGTWACgZQHI0M1EhIxBqCVzMhQ4jSTCoAAI4bpIgyrjijAAAAAElFTkSuQmCC';
+
+function resolveTrayIcon() {
+    try {
+        const image = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray-icon.ico'));
+        if (image && !image.isEmpty()) return image;
+    } catch (e) {
+        console.warn('Tray icon could not be read, using fallback:', e && e.message);
+    }
+    return nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_DATA_URL);
+}
+
 function createTray() {
     try {
-        const trayIconPath = path.join(__dirname, 'assets', 'tray-icon.ico');
-        tray = new Tray(trayIconPath);
+        tray = new Tray(resolveTrayIcon());
     } catch (e) {
-        console.warn('Tray icon not found, skipping tray');
+        // Simge/Tray olusmazsa uygulama tepsisiz devam eder.
+        tray = null;
+        console.warn('Tray could not be created, continuing without tray:', e && e.message);
         return;
     }
 

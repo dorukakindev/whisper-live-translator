@@ -15,7 +15,7 @@ function escapeHtml(value) {
 // tasir; yalniz izinli eylemler, yalniz sabit argumanlarla cagrilir (kod
 // degerlendirilmez). data-stop: ust ogelere tirmanma; data-prevent: varsayilani iptal.
 const UI_ACTIONS = new Set([
-    'activateOnKey', 'addSaidPhrase', 'askQuestion', 'askQuestionOnEnter',
+    'activateOnKey', 'addSaidPhrase', 'closeDeleteAllData', 'confirmDeleteAllData', 'onDeleteAllDataInput', 'openDeleteAllData', 'showDataPaths', 'askQuestion', 'askQuestionOnEnter',
     'backToLiveTranscript', 'changeAIModel', 'changeAIProvider', 'changeAITranslationModel',
     'changeReadingFont', 'changeTranslationProvider', 'chooseQuickPhrase',
     'clearTranscriptSearch', 'clearTranscriptions', 'closeReadingMode', 'closeSessionSaidSummary', 'closeTranscriptEditor',

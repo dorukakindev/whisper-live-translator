@@ -2138,6 +2138,35 @@
                         <div class="field-hint" id="userProfileStatus" role="status"></div>
                     </div>
                     <script nonce="{{ csp_nonce }}">try { document.getElementById('userProfileNote').value = (whisperStorage.getItem('userProfileNote') || '').slice(0, 300); } catch (e) {}</script>
+
+                    <div class="settings-field" id="dataPanel">
+                        <span class="field-label">Verilerim nerede</span>
+                        <div class="field-hint">Dökümler, kalıp cümleleri ve konuşmacı adları bu bilgisayarda saklanır.</div>
+                        <div class="data-paths-list" id="dataPathsList" role="status"></div>
+                        <button type="button" class="btn" data-on-click="showDataPaths()">Veri konumlarını göster</button>
+                        <button type="button" class="btn btn-danger" id="deleteAllDataBtn" data-on-click="openDeleteAllData()">Tüm verilerimi sil</button>
+                    </div>
+                    <div class="data-delete-overlay" id="deleteAllDataDialog" hidden>
+                        <div class="data-delete-dialog" role="dialog" aria-modal="true" aria-labelledby="deleteAllDataTitle">
+                            <h3 id="deleteAllDataTitle">Tüm verilerim silinsin mi?</h3>
+                            <p>Silinecekler:</p>
+                            <ul>
+                                <li>Döküm (konuşma kayıtları)</li>
+                                <li>Kalıp cümleleri ("Benim cümlelerim")</li>
+                                <li>Konuşmacı adları ve profilleri</li>
+                                <li>Bu bilgisayardaki kişisel not ve kendi kalıplarım</li>
+                            </ul>
+                            <p>Silinmeyecekler: API anahtarları, ayarlar, modeller.</p>
+                            <p>Bu işlem geri alınamaz. Onaylamak için kutuya SİL yaz.</p>
+                            <label class="field-label" for="deleteAllDataInput">Onay</label>
+                            <input type="text" id="deleteAllDataInput" autocomplete="off" data-on-input="onDeleteAllDataInput(this.value)">
+                            <div class="data-delete-error" id="deleteAllDataError" role="alert"></div>
+                            <div class="data-delete-actions">
+                                <button type="button" class="btn" data-on-click="closeDeleteAllData()">Vazgeç</button>
+                                <button type="button" class="btn btn-danger" id="deleteAllDataConfirm" disabled data-on-click="confirmDeleteAllData()">Tüm verilerimi sil</button>
+                            </div>
+                        </div>
+                    </div>
                     </div>
                 </div>
 

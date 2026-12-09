@@ -66,6 +66,7 @@ function harness(saved, displays = [primary], withTray = false) {
         store: {get: () => saved, set: (key, value) => writes.push([key, JSON.parse(JSON.stringify(value))])},
         screen: {getPrimaryDisplay: () => primary, getAllDisplays: () => displays},
         BrowserWindow: FakeWindow,
+        nativeImage: {createFromPath: () => ({isEmpty: () => false}), createFromDataURL: () => ({isEmpty: () => false})},
         Tray: class {setContextMenu(menu) { this.menu = menu; } on() {} setToolTip() {}},
         Menu: {buildFromTemplate(template) {
             for (const item of template) if (item.id) menuItems.set(item.id, item);
@@ -81,7 +82,7 @@ function harness(saved, displays = [primary], withTray = false) {
     vm.runInContext(functions('function setOverlayLocked(', "ipcMain.handle('overlay-control'"), context);
     vm.runInContext(functions('function createWindow()', '// ─────────────────'), context);
     vm.runInContext(functions('function createOverlayWindow()', '// ─────────────────'), context);
-    if (withTray) vm.runInContext(functions('function createTray()', '// Tek instance:'), context);
+    if (withTray) vm.runInContext(functions('// assets/tray-icon.ico yoksa', '// Tek instance:'), context);
     return {context, windows, writes, menuItems};
 }
 

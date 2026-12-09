@@ -8,6 +8,24 @@
     const supported = new Set(['en', 'tr']);
 
     const EN = Object.freeze({
+        'Bu işlem geri alınamaz. Onaylamak için kutuya SİL yaz.': 'This cannot be undone. To confirm, type DELETE in the box.',
+        'Verilerim nerede': 'Where is my data',
+        'Dökümler, kalıp cümleleri ve konuşmacı adları bu bilgisayarda saklanır.': 'Transcripts, saved phrases and speaker names are stored on this computer.',
+        'Veri konumlarını göster': 'Show data locations',
+        'Tüm verilerimi sil': 'Delete all my data',
+        'Tüm verilerim silinsin mi?': 'Delete all my data?',
+        'Silinecekler:': 'Will be deleted:',
+        'Döküm (konuşma kayıtları)': 'Transcripts (conversation records)',
+        'Kalıp cümleleri ("Benim cümlelerim")': 'Saved phrases ("My sentences")',
+        'Konuşmacı adları ve profilleri': 'Speaker names and profiles',
+        'Bu bilgisayardaki kişisel not ve kendi kalıplarım': 'Personal note and my own phrases on this computer',
+        'Silinmeyecekler: API anahtarları, ayarlar, modeller.': 'Will not be deleted: API keys, settings, models.',
+        'Onay': 'Confirm',
+        'Veri konumları alınamadı.': 'Could not get data locations.',
+        'Veriler silinemedi. Tekrar dene.': 'Could not delete data. Try again.',
+        'Sunucuya ulaşılamadı. Tekrar dene.': 'Could not reach the server. Try again.',
+        'Verilerin silindi.': 'Your data was deleted.',
+
         // Backend (buyedektir.py) kullaniciya donen sabit hata/mesaj metinleri.
         'Geçersiz Host': 'Invalid host',
         'Çeviri sağlayıcısı DeepL değil': 'The translation provider is not DeepL',

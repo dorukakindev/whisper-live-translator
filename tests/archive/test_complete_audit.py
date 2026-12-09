@@ -137,6 +137,7 @@ class CompleteAuditTests(unittest.TestCase):
             path.write_bytes(b'old-text')
             with patch.object(b, 'TRANSCRIPT_FILE', str(path)), patch.object(b, 'TRANSCRIPT_MAX_BYTES', 9), patch.object(b.os, 'replace', side_effect=PermissionError):
                 b._append_transcript('new-text')
+                b._flush_data_writer()
             self.assertEqual(path.read_bytes(), b'new-text')
             self.assertEqual(Path(str(path) + '.1').read_bytes(), b'old-text')
 

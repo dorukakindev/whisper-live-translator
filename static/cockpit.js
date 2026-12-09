@@ -905,3 +905,86 @@ function editPronunciation(nativeText, currentValue, lang, button) {
     input.focus();
     input.select();
 }
+
+// "Verilerim nerede" + "Tüm verilerimi sil": tarayici confirm() yerine uygulama ici onay kutusu.
+const DELETE_ALL_CONFIRM_WORD = 'S' + String.fromCharCode(0x130) + 'L';
+function isDeleteAllConfirmWord(value) {
+    const word = String(value || '').trim().toLocaleUpperCase('tr-TR');
+    return word === DELETE_ALL_CONFIRM_WORD || word === 'S'+'IL' || word === 'DELETE';
+}
+let _deleteAllBusy = false;
+
+async function showDataPaths() {
+    const host = document.getElementById('dataPathsList');
+    if (!host) return;
+    host.textContent = 'Yükleniyor…';
+    try {
+        const response = await fetch('/api/data_paths');
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success || !data.paths) throw new Error('data_paths');
+        host.textContent = Object.values(data.paths).filter(v => typeof v === 'string').join('\n');
+        host.style.whiteSpace = 'pre-line';
+    } catch (_) {
+        host.textContent = 'Veri konumları alınamadı.';
+    }
+}
+
+function openDeleteAllData() {
+    const dialog = document.getElementById('deleteAllDataDialog');
+    if (!dialog) return;
+    const input = document.getElementById('deleteAllDataInput');
+    input.value = '';
+    setCockpitValue('deleteAllDataError', '');
+    document.getElementById('deleteAllDataConfirm').disabled = true;
+    dialog.hidden = false;
+    input.focus();
+}
+
+function closeDeleteAllData() {
+    if (_deleteAllBusy) return;
+    const dialog = document.getElementById('deleteAllDataDialog');
+    if (dialog) dialog.hidden = true;
+}
+
+function onDeleteAllDataInput(value) {
+    const ok = isDeleteAllConfirmWord(value);
+    document.getElementById('deleteAllDataConfirm').disabled = !ok || _deleteAllBusy;
+}
+
+async function confirmDeleteAllData() {
+    if (_deleteAllBusy) return;
+    const input = document.getElementById('deleteAllDataInput');
+    if (!isDeleteAllConfirmWord(input.value)) return;
+    _deleteAllBusy = true;
+    const button = document.getElementById('deleteAllDataConfirm');
+    button.disabled = true;
+    setCockpitValue('deleteAllDataError', '');
+    try {
+        const response = await fetch('/api/delete_all_data', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({confirm: 'DELETE'})
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) {
+            // 409: yakalama suruyor / veri kilidi yok vb.; sunucu mesaji aynen gosterilir.
+            throw new Error(data.error || 'Veriler silinemedi. Tekrar dene.');
+        }
+        // Yalniz kisisel yerel veriler; ayarlar ve anahtarlar kalir.
+        try {
+            whisperStorage.removeItem('userProfileNote');
+            whisperStorage.removeItem(USER_PHRASES_KEY);
+        } catch (_) { /* depolama kapaliysa sunucu silmesi yine gecerli */ }
+        const note = document.getElementById('userProfileNote');
+        if (note) note.value = '';
+        _deleteAllBusy = false;
+        closeDeleteAllData();
+        if (typeof renderQuickPhrases === 'function') renderQuickPhrases();
+        if (typeof loadSaidPhrases === 'function') loadSaidPhrases();
+        if (typeof showAlert === 'function') showAlert('Verilerin silindi.', 'success');
+    } catch (error) {
+        setCockpitValue('deleteAllDataError', error.name === 'TypeError' ? 'Sunucuya ulaşılamadı. Tekrar dene.' : error.message, 'error');
+        button.disabled = false;
+    } finally {
+        _deleteAllBusy = false;
+    }
+}

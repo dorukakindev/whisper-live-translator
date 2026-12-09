@@ -179,6 +179,7 @@ class TestTerminalStatusPersisted:
             b._append_transcript_state(rec)
         t._set_translation_status(rec['id'], 'translating', t._session_id,
                                   t._result_generation, 0)
+        b._flush_data_writer()
         lines = [json.loads(x) for x in open(b.TRANSCRIPT_STATE_FILE, encoding='utf-8') if x.strip()]
         assert all(line.get('translation_status') != 'translating' for line in lines)
 

@@ -78,6 +78,7 @@ def test_confirmed_reply_survives_compaction_and_respects_clear(talk, monkeypatc
     monkeypatch.setattr(b, 'TRANSCRIPT_MAX_BYTES', 600)
     for index in range(12):
         _add(talk.t, 'long line %d ' % index + 'x' * 60)
+    b._flush_data_writer()
     assert '{"snapshot": true}' in talk.path.read_text(encoding='utf-8')
     assert [e['text'] for e in b._load_said_events()] == ['keep me']
     assert _client().post('/api/clear').get_json()['success']

@@ -65,14 +65,14 @@
         .translation-text { order: -1; color: var(--text-main); font-size: var(--hud-font); font-weight: 550; line-height: 1.35; letter-spacing: -.02em; overflow-wrap: anywhere; }
         .transcript-text { color: var(--text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--wp-accent) 50%, transparent); }
         .translation-pending { color: var(--text-secondary); font-size: 16px; font-weight: 400; }
-        #aiBtn { align-self: flex-start; border: 0; background: transparent; padding: 2px 0; color: var(--text-secondary); font-size: 11px; }
+        #aiBtn { align-self: flex-start; border: 0; background: transparent; padding: 2px 0; color: var(--text-secondary); font-size: 12px; }
         #aiBtn:hover:not(:disabled) { color: var(--primary); }
         .okunus-box { padding: 10px 12px; background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 10px; }
-        .okunus-label, .reply-text { font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
+        .okunus-label, .reply-text { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
         .okunus-text { font-size: 18px; line-height: 1.5; color: var(--primary); margin: 5px 0; }
         .empty-hint { margin: auto 0; font-size: 12px; line-height: 1.65; color: var(--text-secondary); }
         .empty-hint strong { display: block; margin-bottom: 7px; font-size: 21px; font-weight: 550; letter-spacing: -.02em; color: var(--text-main); }
-        .hud-settings { flex-shrink: 0; padding: 0 20px 8px; font-size: 11px; color: var(--text-secondary); }
+        .hud-settings { flex-shrink: 0; padding: 0 20px 8px; font-size: 12px; color: var(--text-secondary); }
         .hud-settings summary { cursor: pointer; width: fit-content; }
         .hud-settings[open] { padding-top: 8px; background: color-mix(in srgb, var(--wp-raised) 50%, transparent); border-top: 1px solid var(--border-color); }
         .hud-settings .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 12px 0; }
@@ -81,7 +81,7 @@
         .hud-settings input[type=range] { appearance: none; width: 84px; height: 18px; min-height: 18px; padding: 0; border: 0; background: transparent; box-shadow: none; }
         .hud-settings input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: var(--border-strong); }
         .hud-settings input[type=range]::-webkit-slider-thumb { appearance: none; width: 11px; height: 11px; margin-top: -4px; background: var(--primary); border: 2px solid var(--wp-text); border-radius: 50%; }
-        .hud-settings p { margin: 8px 0 4px; font-size: 11px; line-height: 1.5; }
+        .hud-settings p { margin: 8px 0 4px; font-size: 12px; line-height: 1.5; }
         .hud-footer { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 8px 20px; border-top: 1px solid color-mix(in srgb, var(--wp-text) 7%, transparent); font-size: 11px; color: var(--text-secondary); }
         #lockBtn { padding: 6px 11px; color: var(--wp-text); border: 1px solid color-mix(in srgb, var(--wp-accent) 35%, transparent); border-radius: 20px; background: color-mix(in srgb, var(--wp-accent) 12%, transparent); font-size: 11px; font-weight: 600; white-space: nowrap; }
         #lockBtn:hover:not(:disabled) { background: color-mix(in srgb, var(--wp-accent) 23%, transparent); }
@@ -95,12 +95,12 @@
         .partial-preview { order: -2; color: var(--text-muted); font-size: 12px; font-style: italic; line-height: 1.5; overflow-wrap: anywhere; }
         body.hide-original .partial-preview, body.game-locked .partial-preview { display: none; }
         /* Suzulen (halusinasyon sanilan) metin: soluk tek satir; tiklaninca geri alinir. */
-        #filteredLine { display: block; width: 100%; padding: 1px 16px; border: 0; background: transparent; color: var(--text-muted); font-size: 11px; text-align: left; opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+        #filteredLine { display: block; width: 100%; padding: 1px 16px; border: 0; background: transparent; color: var(--text-muted); font-size: 12px; text-align: left; opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
         #filteredLine[hidden], body.game-locked #filteredLine { display: none; }
         .opt-num { margin-right: 6px; color: var(--text-muted); font-weight: 650; }
         .okunus-box.partial { opacity: .8; }
         .option-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-        .option-actions button, .cockpit-head button, #sayForm button { padding: 2px 9px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 11px; }
+        .option-actions button, .cockpit-head button, #sayForm button { padding: 2px 9px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 12px; }
         .option-actions button:hover:not(:disabled), .cockpit-head button:hover, #sayForm button:hover:not(:disabled) { color: var(--text-main); background: var(--bg-raised); }
         body.option-zoom .transcript-text, body.option-zoom .translation-text, body.option-zoom .partial-preview, body.option-zoom #aiBtn, body.option-zoom .okunus-box:not(.zoomed) { display: none; }
         .okunus-box.zoomed .okunus-text { font-size: calc(var(--hud-font) + 6px); line-height: 1.3; }
@@ -116,14 +116,14 @@
         #phraseStrip[hidden], body.game-locked #phraseStrip { display: none; }
         #phraseStrip button { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 11px; text-align: left; }
         #phraseStrip button:hover { color: var(--text-main); background: var(--bg-raised); }
-        .said-note { margin-top: 4px; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+        .said-note { margin-top: 4px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
         .group-meta { margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--text-muted); }
         #cockpitCard { flex-shrink: 0; max-height: 60%; overflow-y: auto; margin: 4px 16px 0; padding: 10px 12px; background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 10px; }
         #cockpitCard[hidden] { display: none; }
         .cockpit-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
         .cockpit-okunus { margin: 4px 0; font-size: calc(var(--hud-font) + 4px); font-weight: 600; line-height: 1.3; color: var(--primary); overflow-wrap: anywhere; }
         #sayForm { flex-shrink: 0; display: flex; gap: 6px; padding: 0 20px 6px; }
-        #sayForm input { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; font-size: 11px; color: var(--text-main); background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 7px; }
+        #sayForm input { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; font-size: 12px; color: var(--text-main); background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 7px; }
         body.game-locked #sayForm, body.game-locked .cockpit-head button, body.game-locked #cockpitCard .option-actions { display: none; }
         /* Kilitte global tus (Ctrl+Shift+1-4) ile buyutulen secenek gorunur: yalniz okunus;
            buyutme kapaninca option-zoom kalkar ve kilit gorunumu eskisine doner. */

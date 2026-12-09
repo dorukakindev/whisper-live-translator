@@ -492,7 +492,6 @@ body.controls-collapsed .control-panel {
     color: var(--wp-text);
     background: var(--wp-surface);
     border: 1px solid var(--wp-border);
-    border-left: 3px solid var(--wp-accent);
     border-radius: var(--wp-radius-md);
 }
 
@@ -636,7 +635,6 @@ body.controls-collapsed .control-panel {
     padding: 16px !important;
     background: var(--wp-surface) !important;
     border: 1px solid rgba(213, 163, 92, 0.48) !important;
-    border-left: 3px solid var(--wp-accent) !important;
     border-radius: var(--wp-radius-lg) !important;
 }
 
@@ -1052,7 +1050,7 @@ input[type="range"]::-webkit-slider-thumb {
     height: 54px;
     margin: 0;
     background: var(--wp-subtle);
-    border-left: 3px solid var(--wp-accent);
+    border: 1px solid var(--wp-border);
 }
 
 .voice-indicator::before {
@@ -1298,7 +1296,6 @@ input[type="range"]::-webkit-slider-thumb {
     padding: 12px;
     background: var(--wp-subtle);
     border: 1px solid var(--wp-border);
-    border-left: 3px solid var(--wp-accent);
     border-radius: var(--wp-radius-md);
 }
 
@@ -2132,7 +2129,7 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .reading-group-position { min-width: 4em; text-align: center; color: var(--wp-text-secondary); font-variant-numeric: tabular-nums; }
 
 /* "Söylemek istediğim şu": okunuş üretilemedi uyarısı. */
-.say-this-romanization-warning { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--warning, #f5a524); background: var(--wp-subtle); color: var(--wp-text); font-size: 13px; font-weight: 600; }
+.say-this-romanization-warning { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--warning, #f5a524); border-radius: 6px; background: var(--wp-subtle); color: var(--wp-text); font-size: 13px; font-weight: 600; }
 
 /* Kullanıcı kalıpları: kaldır düğmesi ve dışa/içe aktarma. */
 .user-phrase { display: inline-flex; align-items: stretch; gap: 2px; }
@@ -2362,7 +2359,7 @@ a:focus-visible,
     letter-spacing: -.015em;
     overflow-wrap: anywhere;
 }
-.reply-option-pronunciation-missing { padding: var(--wp-space-3); margin: var(--wp-space-2) 0 var(--wp-space-4); border-left: 3px solid var(--wp-reader-warning); background: var(--wp-reader-hover); color: var(--wp-reader-text); font-size: var(--wp-font-md); font-weight: 600; letter-spacing: 0; line-height: 1.5; }
+.reply-option-pronunciation-missing { padding: var(--wp-space-3); margin: var(--wp-space-2) 0 var(--wp-space-4); border: 1px solid var(--wp-reader-warning); border-radius: var(--wp-radius-sm); background: var(--wp-reader-hover); color: var(--wp-reader-text); font-size: var(--wp-font-md); font-weight: 600; letter-spacing: 0; line-height: 1.5; }
 .reply-detail-grid { gap: var(--wp-space-4); }
 .reply-detail-label { font-size: var(--wp-font-2xs); font-weight: 600; }
 .reply-option-native, .reply-option-meaning { padding: var(--wp-space-3) 0; border-top-color: var(--wp-reader-border); font-size: var(--wp-font-md); line-height: 1.5; overflow-wrap: anywhere; }
@@ -2407,7 +2404,7 @@ body.light-mode .reply-read-button { color: var(--wp-reader-on-accent); }
 .say-this-row button:hover:not(:disabled) { background: var(--wp-accent-hover); border-color: var(--wp-accent-hover); }
 .say-this-row button:disabled { opacity: .5; cursor: wait; }
 .say-this-status { font-size: var(--wp-font-xs); }
-.say-this-romanization-warning { border-left-color: var(--wp-warning); border-radius: 0 var(--wp-radius-sm) var(--wp-radius-sm) 0; font-size: var(--wp-font-sm); }
+.say-this-romanization-warning { border-color: var(--wp-warning); border-radius: var(--wp-radius-sm); font-size: var(--wp-font-sm); }
 .say-this-romanization-warning.is-approximate { font-size: var(--wp-font-xs); }
 
 /* Araçlar: öneri uzunluğu ve açılır bölümler aynı ritimde. */
@@ -2531,7 +2528,6 @@ body .control-panel > .quick-setup {
     background: var(--wp-surface);
     border: 1px solid var(--wp-border-control);
     border: 1px solid color-mix(in srgb, var(--wp-accent) 48%, transparent);
-    border-left: 3px solid var(--wp-accent);
     border-radius: var(--wp-radius-lg);
 }
 
@@ -3635,3 +3631,16 @@ body .control-panel > .settings-field { margin-top: 0; }
 @media (max-width: 640px) {
     .reply-cockpit > .session-said-summary { margin-left: var(--wp-space-3); margin-right: var(--wp-space-3); }
 }
+
+
+/* Tum verilerimi sil: uygulama ici onay kutusu (tarayici confirm() kullanilmaz). */
+.data-delete-note { margin: 6px 0; font-size: 13px; color: var(--wp-text-secondary); }
+.data-paths-list { margin: 6px 0; font-size: 12px; overflow-wrap: anywhere; color: var(--wp-text-secondary); }
+.data-delete-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
+.data-delete-overlay[hidden] { display: none; }
+.data-delete-dialog { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 18px; color: var(--wp-text); background: var(--wp-surface); border: 1px solid var(--wp-border); border-radius: var(--wp-radius-md); }
+.data-delete-dialog h3 { margin: 0 0 8px; }
+.data-delete-dialog ul { margin: 4px 0 10px 18px; padding: 0; font-size: 13px; }
+.data-delete-dialog input { width: 100%; margin: 6px 0; }
+.data-delete-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.data-delete-error { min-height: 20px; margin: 6px 0 0; font-size: 13px; color: var(--wp-danger, #e5484d); }
