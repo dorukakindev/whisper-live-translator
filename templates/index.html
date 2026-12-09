@@ -1629,7 +1629,7 @@
         </div>
 
         <section class="session-toolbar" aria-label="Görüşme kontrolleri">
-            <div class="session-language-pair"><div class="session-own-language"><span>Senin dilin</span><strong>Türkçe</strong></div><span class="session-language-arrow" aria-hidden="true">⇄</span><div class="session-target-language"><label for="otherPartyLang">Karşı taraf</label>                    <select id="otherPartyLang" data-on-change="setOtherPartyLanguage(this.value)" style="width: 100%;">
+            <div class="session-language-pair"><div class="session-own-language"><span>Senin dilin</span><strong>Türkçe</strong></div><span class="session-language-arrow" aria-hidden="true">⇄</span><div class="session-target-language"><label for="otherPartyLang">Karşı taraf</label>                    <select class="full-width" id="otherPartyLang" data-on-change="setOtherPartyLanguage(this.value)">
                         <option value="">— seç —</option>
                         <option value="auto">🌐 Otomatik Algıla</option>
                         <option value="ja">🇯🇵 Japonca</option>
@@ -1691,7 +1691,7 @@
             </div>
         </section>
 
-        <section class="readiness-panel discord-mode-panel" aria-label="Discord modu" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px">
+        <section class="readiness-panel discord-mode-panel" aria-label="Discord modu">
             <button class="btn" id="discordModeBtn" type="button" aria-pressed="false" aria-describedby="discordModeStatus" data-on-click="toggleDiscordMode()">Discord modu</button>
             <span id="discordModeStatus" role="status">Botsuz sistem sesi profili; normal ayarların korunur.</span>
             <span id="audioPressureMetrics"></span>
@@ -1714,6 +1714,7 @@
             <div class="card control-panel" id="controlPanel">
                 <div class="settings-heading"><div><span class="section-kicker">ÇALIŞMA ALANI</span><h2>Ses ve dil ayarları</h2></div><button type="button" data-on-click="toggleControlPanel()" aria-label="Ayarları kapat">✕</button></div>
                 <!-- Context Carry-over Göstergesi -->
+                <h3 class="settings-group-title settings-group-session">Oturum</h3>
                 <div class="context-indicator">
                     <h4>
                         Bağlam Taşıma
@@ -1728,20 +1729,21 @@
                 </div>
 
                 <!-- Hızlı Kurulum: Karşı tarafın dili -->
-                <div class="model-language-settings" style="border: 1px solid var(--primary); border-radius: 10px; padding: 12px; margin-bottom: 12px; background: rgba(56, 189, 248, 0.06);">
-                    <h3 style="margin-top: 0;">
+                <div class="model-language-settings quick-setup">
+                    <h3>
                         Hızlı Kurulum — Karşı Tarafın Dili
                         <span class="tooltip" tabindex="0" aria-label="Hızlı kurulum hakkında bilgi">i
                             <span class="tooltiptext">Tek seçimle hem giriş dilini (Whisper) hem cevap önerisi dilini ayarlar. Senin dilin her zaman Türkçe kabul edilir. İnce ayar istersen aşağıdaki bölümleri tek tek de değiştirebilirsin.</span>
                         </span>
                     </h3>
 <p class="session-settings-note">Karşı tarafın dilini üstteki görüşme şeridinden seçebilirsiniz.</p>
-                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 6px;">
+                    <div class="field-hint">
                         Bunu ayarlayınca <b>Giriş Dili</b> ve <b>Cevap Önerisi Dili</b> otomatik güncellenir. Türkçe senin dilin olarak sabittir.
                     </div>
                 </div>
 
                 <!-- Model Dil Seçimi -->
+                <h3 class="settings-group-title settings-group-language">Diller ve çeviri</h3>
                 <div class="model-language-settings">
                     <h3>
                         1. Giriş Dili (PC'den gelen ses)
@@ -1831,6 +1833,7 @@
                 </div>
 
                 <!-- Konuşmacı Tanıma Ayarları -->
+                <h3 class="settings-group-title settings-group-speakers">Konuşmacılar</h3>
                 <div class="speaker-settings">
                     <h3>
                         Konuşmacı Tanıma (Pyannote)
@@ -1849,43 +1852,41 @@
                         <span id="speakerToggleText">Kapalı</span>
                     </div>
 
-                    <div id="speakerReadiness" role="status" aria-live="polite" style="margin-top: 8px; font-size: 12px;"></div>
-                    <div id="speakerMetrics" style="margin-top: 4px; font-size: 12px;"></div>
-                    <button type="button" class="btn btn-secondary" data-on-click="downloadSpeakerDiagnostics()" style="margin-top: 8px; font-size: 12px;">Tanı özetini indir</button>
+                    <div class="field-status" id="speakerReadiness" role="status" aria-live="polite"></div>
+                    <div class="field-status" id="speakerMetrics"></div>
+                    <button type="button" class="btn btn-secondary field-status" data-on-click="downloadSpeakerDiagnostics()">Tanı özetini indir</button>
 
                     <!-- Hugging Face Token (Konuşmacı tanıma açılınca görünür) -->
-                    <div id="hfTokenContainer"
-                        style="display: none; margin-top: 15px; padding: 10px; background: #fff4e6; border-radius: 6px; border: 1px solid #ffcc80;">
-                        <label style="font-size: 12px; color: #e65100; display: block; margin-bottom: 5px;">
+                    <div class="hf-token-box" id="hfTokenContainer"
+                        style="display: none;">
+                        <label class="field-label">
                             🤗 Hugging Face Token (Zorunlu)
                         </label>
-                        <input type="password" id="hfToken" placeholder="hf_xxxxxxxxxxxxxxxxxxxxx"
-                            style="width: 100%; padding: 8px; border: 1px solid #ffcc80; border-radius: 4px; font-size: 13px;"
+                        <input class="full-width" type="password" id="hfToken" placeholder="hf_xxxxxxxxxxxxxxxxxxxxx"
                             data-on-change="saveHFToken(this.value)">
-                        <div style="font-size: 11px; color: #666; margin-top: 5px;">
-                            <a href="https://huggingface.co/settings/tokens" target="_blank" style="color: #e65100;">
+                        <div class="field-hint">
+                            <a href="https://huggingface.co/settings/tokens" target="_blank">
                                 🔑 Token almak için tıklayın (Ücretsiz)
                             </a>
                             <br>
-                            <span style="color: #e65100;">Not: Token girdikten sonra <a
+                            <span>Not: Token girdikten sonra <a
                                     href="https://huggingface.co/pyannote/speaker-diarization-3.1"
                                     target="_blank">buradan</a> kullanım şartlarını kabul edin</span>
                         </div>
-                        <div id="hfStatus"
-                            style="margin-top: 8px; padding: 5px; border-radius: 4px; font-size: 12px; display: none;">
+                        <div class="field-status" id="hfStatus"
+                            style="display: none;">
                         </div>
                     </div>
 
                     <div id="speakersListContainer" style="display: none;">
-                        <label style="font-size: 13px; margin-bottom: 8px; display: block;">Algılanan
+                        <label class="field-label">Algılanan
                             Konuşmacılar:</label>
                         <div class="speakers-list" id="speakersList">
-                            <div style="text-align: center; padding: 20px; color: #999;">
+                            <div class="empty-note">
                                 Henüz konuşmacı algılanmadı
                             </div>
                         </div>
-                        <button class="btn btn-secondary" id="resetSpeakersBtn" data-on-click="resetSpeakers()"
-                            style="width: 100%; margin-top: 10px; font-size: 14px;">
+                        <button class="btn btn-secondary full-width settings-field-sm" id="resetSpeakersBtn" data-on-click="resetSpeakers()">
                             <span>🔄</span> Konuşmacıları Sıfırla
                         </button>
                     </div>
@@ -1912,8 +1913,7 @@
 
                     <!-- DeepL Ayarları Paneli (Toggle açıkken görünür) -->
                     <div class="deepl-settings-panel" id="deeplSettingsPanel">
-                        <select class="language-select" id="translationProvider" data-on-change="changeTranslationProvider()"
-                            style="margin-bottom: 10px;">
+                        <select class="language-select settings-field-after" id="translationProvider" data-on-change="changeTranslationProvider()">
                             <option value="anthropic">Claude (Anthropic)</option>
                             <option value="deepl">DeepL</option>
                             <option value="openai_reseller">OpenAI (Reseller)</option>
@@ -1923,13 +1923,13 @@
                         <input type="password" class="deepl-api-input" id="deeplApiKey"
                             placeholder="DeepL API Key (xxxxx-xxxxx-xxxxx:fx)" data-on-change="saveDeepLKey(this.value)">
 
-                        <div id="openaiTranslationHint" style="display:none; font-size: 11px; color: var(--text-muted); margin-bottom: 10px;">
+                        <div class="field-hint" id="openaiTranslationHint" style="display:none;">
                             Reseller ve resmi OpenAI anahtarları ayrı tutulur. Resmi seçenekte api.openai.com anahtarınızı girin.
                         </div>
 
                         <div class="language-selector">
-                            <label for="targetLang" style="font-size: 12px; color: #cbd5e1; display: block; margin-bottom: 4px;">Şu dile çevir (kaynak: 1. Giriş Dili):</label>
-                            <select class="language-select" id="targetLang" data-on-change="updateLanguageSettings()" style="width: 100%;">
+                            <label class="field-label" for="targetLang">Şu dile çevir (kaynak: 1. Giriş Dili):</label>
+                            <select class="language-select full-width" id="targetLang" data-on-change="updateLanguageSettings()">
                                 <option value="EN">🇬🇧 İngilizce</option>
                                 <option value="TR">🇹🇷 Türkçe</option>
                                 <option value="DE">🇩🇪 Almanca</option>
@@ -1942,8 +1942,8 @@
                             </select>
                         </div>
 
-                        <div id="deeplHelpLink" style="font-size: 11px; color: #666; margin-top: 8px;">
-                            <a href="https://www.deepl.com/pro#developer" target="_blank" style="color: var(--deepl);">
+                        <div class="field-hint" id="deeplHelpLink">
+                            <a href="https://www.deepl.com/pro#developer" target="_blank">
                                 🔑 DeepL Free API Key almak için tıklayın
                             </a>
                         </div>
@@ -1955,9 +1955,9 @@
                 </div>
 
                 <!-- AI Cevap Önerisi Ayarları -->
+                <h3 class="settings-group-title settings-group-replies">Cevap önerileri</h3>
                 <div class="ai-response-settings">
-                    <h3 role="button" tabindex="0" aria-expanded="true"
-                        style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
+                    <h3 class="panel-toggle" role="button" tabindex="0" aria-expanded="true"
                         data-on-click="toggleAIResponseSettings(this)"
                         data-on-keydown="activateOnKey(event, this)">
                         <span>
@@ -1966,45 +1966,39 @@
                                 <span class="tooltiptext">Sorulara otomatik cevap önerisi (Türkçe + Japonca + Romaji)</span>
                             </span>
                         </span>
-                        <span style="font-size: 12px; transition: transform 0.3s;">▼</span>
+                        <span class="panel-toggle-arrow">▼</span>
                     </h3>
 
-                    <div class="ai-settings-content" style="transition: all 0.3s ease;">
+                    <div class="ai-settings-content">
                     <div class="ai-response-toggle">
-                        <label
-                            style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
-                            <span style="color: var(--text-main); font-weight: bold;">AI Önerileri Aktif</span>
-                            <input type="checkbox" id="aiResponseEnabled" data-on-change="toggleAIResponse()"
-                                style="width: 20px; height: 20px;">
+                        <label class="toggle-row">
+                            <span class="toggle-row-title toggle-row-title-strong">AI Önerileri Aktif</span>
+                            <input class="toggle-row-check" type="checkbox" id="aiResponseEnabled" data-on-change="toggleAIResponse()">
                         </label>
-                        <label style="display: flex; align-items: center; justify-content: space-between; margin-top: 5px;">
-                            <span style="color: var(--text-muted); font-weight: 500; font-size: 14px;">🌐 Otomatik Çeviri</span>
-                            <input type="checkbox" id="autoTranslateEnabled" data-on-change="toggleAutoTranslate()"
-                                style="width: 18px; height: 18px;">
+                        <label class="toggle-row">
+                            <span class="toggle-row-title">🌐 Otomatik Çeviri</span>
+                            <input class="toggle-row-check" type="checkbox" id="autoTranslateEnabled" data-on-change="toggleAutoTranslate()">
                         </label>
-                        <label style="display: flex; align-items: center; justify-content: space-between; margin-top: 5px;">
-                            <span style="color: var(--text-muted); font-weight: 500; font-size: 14px;">💬 Otomatik Cevap Önerisi
-                                <span style="display:block; font-size:11px; opacity:0.7; font-weight:400;">Her yeni mesajda önerileri beklemeden üret (mesaj başına 2 AI çağrısı)</span>
+                        <label class="toggle-row">
+                            <span class="toggle-row-title">💬 Otomatik Cevap Önerisi
+                                <span class="toggle-row-hint">Her yeni mesajda önerileri beklemeden üret (mesaj başına 2 AI çağrısı)</span>
                             </span>
-                            <input type="checkbox" id="autoAnswerEnabled" data-on-change="toggleAutoAnswer()"
-                                style="width: 18px; height: 18px; flex-shrink:0;">
+                            <input class="toggle-row-check" type="checkbox" id="autoAnswerEnabled" data-on-change="toggleAutoAnswer()">
                         </label>
-                        <label style="display: flex; align-items: center; justify-content: space-between; margin-top: 5px;">
-                            <span style="color: var(--text-muted); font-weight: 500; font-size: 14px;">💸 Ucuz Mod
-                                <span style="display:block; font-size:11px; opacity:0.7; font-weight:400;">Tüm AI'da minimal reasoning — token tasarrufu (kalite hafif düşebilir)</span>
+                        <label class="toggle-row">
+                            <span class="toggle-row-title">💸 Ucuz Mod
+                                <span class="toggle-row-hint">Tüm AI'da minimal reasoning — token tasarrufu (kalite hafif düşebilir)</span>
                             </span>
-                            <input type="checkbox" id="cheapModeEnabled" data-on-change="toggleCheapMode()"
-                                style="width: 18px; height: 18px; flex-shrink:0;">
+                            <input class="toggle-row-check" type="checkbox" id="cheapModeEnabled" data-on-change="toggleCheapMode()">
                         </label>
-                        <div id="tokenCounter" style="margin-top: 6px; font-size: 11.5px; color: var(--text-muted); display:none;">
-                            <span style="opacity:0.8;">📊 Bu oturum:</span>
-                            <span id="tokenTotal" style="font-weight:700; color: var(--warning);">0</span> token
-                            <span id="tokenBreakdown" style="opacity:0.7;"></span>
+                        <div class="token-counter" id="tokenCounter" style="display:none;">
+                            <span class="token-counter-label">📊 Bu oturum:</span>
+                            <span class="token-counter-total" id="tokenTotal">0</span> token
+                            <span class="token-counter-detail" id="tokenBreakdown"></span>
                         </div>
-                        <div style="margin-top: 6px; display: flex; align-items: center; gap: 8px;">
-                            <span style="color: var(--text-muted); font-size: 12px; font-weight: 600; min-width: 86px;">Çeviri Dili</span>
-                            <select id="autoTranslateTargetLang" data-on-change="syncAutoTranslateTargetLang(this.value)"
-                                style="flex: 1; padding: 6px; font-size: 12px;">
+                        <div class="inline-field">
+                            <span class="inline-field-label">Çeviri Dili</span>
+                            <select class="inline-field-control" id="autoTranslateTargetLang" data-on-change="syncAutoTranslateTargetLang(this.value)">
                                 <option value="auto">🌐 Otomatik Algıla</option>
                                 <option value="ja">🇯🇵 Japonca</option>
                                 <option value="en">🇬🇧 İngilizce</option>
@@ -2023,17 +2017,17 @@
                         </div>
                     </div>
 
-                    <div id="translationResult"
-                        style="display:none; margin-top: 10px; padding: 10px; background: #eff6ff; border-radius: 8px; border: 1px solid #93c5fd;">
-                        <h4 style="color: #1d4ed8; font-size: 14px; margin-bottom: 8px;">Çeviri Sonucu:</h4>
-                        <div id="translationContent" style="font-size: 13px;"></div>
+                    <div class="translation-result" id="translationResult"
+                        style="display:none;">
+                        <h4>Çeviri Sonucu:</h4>
+                        <div id="translationContent"></div>
                     </div>
 
-                    <div style="margin-top: 12px;">
-                        <label for="aiTargetLang" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
+                    <div class="settings-field">
+                        <label class="field-label" for="aiTargetLang">
                             3. Cevap Önerisi Dili
                         </label>
-                        <select id="aiTargetLang" data-on-change="syncAutoTranslateTargetLang(this.value)" style="width: 100%;">
+                        <select class="full-width" id="aiTargetLang" data-on-change="syncAutoTranslateTargetLang(this.value)">
                             <option value="auto">🌐 Otomatik Algıla (karşının diliyle yanıtla)</option>
                             <option value="ja">🇯🇵 Japonca</option>
                             <option value="en">🇬🇧 İngilizce</option>
@@ -2049,48 +2043,47 @@
                             <option value="ru">🇷🇺 Rusça</option>
                             <option value="el">🇬🇷 Yunanca</option>
                         </select>
-                        <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                        <div class="field-hint">
                             "Soru-Cevap"ta AI bu dilde öneri verir; altında Türkçe karşılığı ve okunuşu da gösterilir.
                         </div>
                     </div>
 
-                    <div style="margin-top: 12px;">
-                        <label for="aiResponseTone" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
+                    <div class="settings-field">
+                        <label class="field-label" for="aiResponseTone">
                             4. Cevap Önerisi Tonu
                         </label>
-                        <select id="aiResponseTone" data-on-change="saveResponseTone(this.value)" style="width: 100%;">
+                        <select class="full-width" id="aiResponseTone" data-on-change="saveResponseTone(this.value)">
                             <option value="arkadasca">😊 Arkadaşça (Samimi ve rahat)</option>
                             <option value="gunluk">💬 Günlük (Doğal konuşma dili)</option>
                             <option value="resmi">👔 Resmi (Kibar, nazik ve mesafeli)</option>
                         </select>
-                        <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                        <div class="field-hint">
                             AI cevap önerileri üretirken bu konuşma üslubunu ve tonunu kullanır.
                         </div>
                     </div>
 
-                    <label for="stressMarksToggle"
-                        style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; cursor:pointer;">
+                    <label class="check-row" for="stressMarksToggle">
                         <input type="checkbox" id="stressMarksToggle"
                             data-on-change="saveStressMarks(this.checked)">
                         Vurguyu büyük harfle göster
                     </label>
-                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                    <div class="field-hint">
                         Açıkken okunuşta vurgulu hece BÜYÜK harfle yazılır (ör. araBA). Yalnız yeni cevap önerilerinde geçerlidir.
                     </div>
                     <script nonce="{{ csp_nonce }}">try { document.getElementById('stressMarksToggle').checked = whisperStorage.getItem('stressMarks') === 'true'; } catch (e) {}</script>
 
-                    <div style="margin-top: 12px;">
-                        <label for="userProfileNote" style="color: var(--text-main); font-size: 12px; font-weight: bold; display: block; margin-bottom: 4px;">
+                    <div class="settings-field">
+                        <label class="field-label" for="userProfileNote">
                             Kendin hakkında kısa not (ad, nereli, ne iş, konuşmanın amacı)
                         </label>
-                        <textarea id="userProfileNote" maxlength="300" rows="3" style="width: 100%; resize: vertical;"
+                        <textarea class="full-width resize-vertical" id="userProfileNote" maxlength="300" rows="3"
                             placeholder="Ör. Adım Deniz, İzmirliyim, yazılımcıyım; otel rezervasyonu için konuşuyorum."
                             aria-describedby="userProfileWarning userProfileStatus"
                             data-on-input="saveUserProfileNote(this.value)"></textarea>
-                        <div id="userProfileWarning" style="font-size: 11px; color: var(--warning); margin-top: 4px;">
+                        <div class="field-hint field-hint-warning" id="userProfileWarning">
                             Bu not cevap önerisi için AI sağlayıcısına gönderilir.
                         </div>
-                        <div id="userProfileStatus" role="status" style="font-size: 11px; color: var(--text-muted); margin-top: 2px;"></div>
+                        <div class="field-hint" id="userProfileStatus" role="status"></div>
                     </div>
                     <script nonce="{{ csp_nonce }}">try { document.getElementById('userProfileNote').value = (whisperStorage.getItem('userProfileNote') || '').slice(0, 300); } catch (e) {}</script>
                     </div>
@@ -2098,8 +2091,7 @@
 
                 <!-- Kalıp Cevaplar (Favoriler) -->
                 <div class="ai-response-settings" id="favoritesPanel">
-                    <h3 role="button" tabindex="0" aria-expanded="true"
-                        style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
+                    <h3 class="panel-toggle" role="button" tabindex="0" aria-expanded="true"
                         data-on-click="toggleAIResponseSettings(this)"
                         data-on-keydown="activateOnKey(event, this)">
                         <span>
@@ -2107,25 +2099,23 @@
                             <span class="tooltip" tabindex="0" aria-label="Kalıp cevaplar hakkında bilgi">i
                                 <span class="tooltiptext">Cevap önerilerinde ⭐ ile kaydettiğin hazır cümleler. AI beklemeden anında okunuşuyla kullan.</span>
                             </span>
-                            <span id="favoritesCount" style="font-size: 11px; color: var(--text-muted); font-weight: normal;"></span>
+                            <span class="panel-count" id="favoritesCount"></span>
                         </span>
-                        <span style="font-size: 12px; transition: transform 0.3s;">▼</span>
+                        <span class="panel-toggle-arrow">▼</span>
                     </h3>
                     <div class="ai-settings-content">
-                        <input type="search" id="favoritesSearch" aria-label="Kalıp cevaplarda ara"
-                            placeholder="Cümle, anlam veya okunuş ara…" data-on-input="renderFavorites()"
-                            style="width:100%; margin-bottom:10px;">
-                        <div id="favoritesEmpty" role="status" style="font-size: 12px; color: var(--text-muted); padding: 4px 0;">
+                        <input class="full-width settings-field-after" type="search" id="favoritesSearch" aria-label="Kalıp cevaplarda ara"
+                            placeholder="Cümle, anlam veya okunuş ara…" data-on-input="renderFavorites()">
+                        <div class="field-hint" id="favoritesEmpty" role="status">
                             Henüz kalıp yok. Cevap önerilerinin yanındaki ⭐ butonuyla sık kullandığın cümleleri buraya kaydet.
                         </div>
-                        <div id="favoritesList" style="max-height: 340px; overflow-y: auto;"></div>
+                        <div class="scroll-list" id="favoritesList"></div>
                     </div>
                 </div>
 
                 <!-- Terim, ceviri ve okunus sozlugu -->
                 <div class="ai-response-settings" id="glossaryPanel">
-                    <h3 role="button" tabindex="0" aria-expanded="true"
-                        style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
+                    <h3 class="panel-toggle" role="button" tabindex="0" aria-expanded="true"
                         data-on-click="toggleAIResponseSettings(this)"
                         data-on-keydown="activateOnKey(event, this)">
                         <span>
@@ -2133,24 +2123,23 @@
                             <span class="tooltip" tabindex="0" aria-label="Terim sözlüğü hakkında bilgi">i
                                 <span class="tooltiptext">Özel adları yazıya dökümde tanıtır; çeviri karşılığını ve okunuşu AI cevaplarında korur.</span>
                             </span>
-                            <span id="glossaryCount" style="font-size: 11px; color: var(--text-muted); font-weight: normal;"></span>
+                            <span class="panel-count" id="glossaryCount"></span>
                         </span>
-                        <span style="font-size: 12px; transition: transform 0.3s;">▼</span>
+                        <span class="panel-toggle-arrow">▼</span>
                     </h3>
                     <div class="ai-settings-content">
-                        <textarea id="glossaryEditor" rows="6"
-                            placeholder="OpenAI | OpenAI | open ey ay | en&#10;渋谷 | Şibuya | şibuya | ja"
-                            style="width:100%; resize:none; min-height:150px; box-sizing:border-box; font-size:12px; line-height:1.5;"></textarea>
-                        <div style="font-size:11px; color:var(--text-muted); margin:5px 0 8px;">
+                        <textarea class="full-width glossary-editor" id="glossaryEditor" rows="6"
+                            placeholder="OpenAI | OpenAI | open ey ay | en&#10;渋谷 | Şibuya | şibuya | ja"></textarea>
+                        <div class="field-hint">
                             Her satır: kaynak | tercih edilen çeviri | Türkçe okunuş | hedef dil. Yalnız kaynak alanı zorunlu; en fazla 100 satır.
                         </div>
-                        <button class="btn btn-secondary" data-on-click="saveGlossary(true)"
-                            style="width:100%; font-size:12px;">Sözlüğü Kaydet</button>
-                        <div id="glossaryStatus" style="font-size:11px; color:var(--text-muted); margin-top:6px;" aria-live="polite"></div>
+                        <button class="btn btn-secondary full-width btn-small" data-on-click="saveGlossary(true)">Sözlüğü Kaydet</button>
+                        <div class="field-hint" id="glossaryStatus" aria-live="polite"></div>
                     </div>
                 </div>
 
                 <!-- Model Seçimi -->
+                <h3 class="settings-group-title settings-group-audio">Ses ve model</h3>
                 <div class="model-selector">
                     <h3>
                         Model Seçimi
@@ -2196,15 +2185,13 @@
                             <div class="progress-fill indeterminate" id="progressFill"></div>
                         </div>
                     </div>
-                    <label for="useCpuToggle"
-                        style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; cursor:pointer;">
+                    <label class="check-row" for="useCpuToggle">
                         <input type="checkbox" id="useCpuToggle"
                             data-on-change="saveCpuPreference(this.checked)">
                         CPU kullan (GPU yoğunken / oyun oynarken önerilir)
                     </label>
                     <script nonce="{{ csp_nonce }}">try { document.getElementById('useCpuToggle').checked = whisperStorage.getItem('whisper_use_cpu') === '1'; } catch (e) {}</script>
-                    <button class="btn btn-primary" id="modelLoadBtn" data-on-click="loadSelectedModel()"
-                        style="width: 100%; margin-top: 10px;">
+                    <button class="btn btn-primary full-width settings-field-sm" id="modelLoadBtn" data-on-click="loadSelectedModel()">
                         Model Yükle
                     </button>
                 </div>
@@ -2224,14 +2211,14 @@
                         <option value="system" selected>🖥️ Karşı tarafı dinle (sistem sesi)</option>
                         <option value="mic">🎤 Kendi sesim (mikrofon dikte)</option>
                     </select>
-                    <div id="captureModeHint" style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+                    <div class="field-hint" id="captureModeHint">
                         Karşı tarafın sesini yakalar; AI cevap önerileri bu mod için çalışır.
                     </div>
                 </div>
 
                 <!-- Ses Cihazı Seçimi -->
-                <div class="device-selector" style="margin-top: 12px;">
-                    <label for="deviceSelect" style="display: flex; justify-content: space-between; align-items: center;">
+                <div class="device-selector settings-field">
+                    <label class="toggle-row" for="deviceSelect">
                         <span id="deviceSelectLabel">Ses Kaynağı:</span>
                         <button data-on-click="loadDevices()" class="copy-btn" title="Cihaz listesini yenile">Yenile</button>
                     </label>
@@ -2241,7 +2228,7 @@
                 </div>
 
                 <!-- Bas-Konuş Mikrofonu Seçimi -->
-                <div class="device-selector" style="margin-top: 12px;">
+                <div class="device-selector settings-field">
                     <label for="pttMicSelect">
                         <span>Bas-Konuş (Alt) Mikrofonu:</span>
                     </label>
@@ -2253,26 +2240,27 @@
 
 
                 <!-- Ayarlar -->
+                <h3 class="settings-group-title settings-group-advanced">Bağlantı ve ince ayar</h3>
                 <div class="settings-panel">
                     <h4>Sistem ve AI Ayarları</h4>
                     
                     <!-- Anthropic ve OpenAI API ve Model Ayarları -->
-                    <div style="margin-bottom: 15px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px;">
+                    <div class="settings-subsection">
                         <div class="setting-item">
-                            <label for="aiProviderSelect" style="font-weight: bold; color: var(--text-main);">AI Sağlayıcısı</label>
-                            <select id="aiProviderSelect" data-on-change="changeAIProvider()" style="margin-top: 4px;">
+                            <label class="field-label" for="aiProviderSelect">AI Sağlayıcısı</label>
+                            <select id="aiProviderSelect" data-on-change="changeAIProvider()">
                                 <option value="anthropic">Claude (Anthropic)</option>
                                 <option value="openai_official" selected>OpenAI (Resmi)</option>
                             </select>
                         </div>
                         <div class="setting-item">
-                            <label for="openaiApiKeyAI" id="aiApiKeyLabel" style="font-weight: bold; color: var(--text-main);">Resmi OpenAI API Key</label>
-                            <input type="password" id="openaiApiKeyAI" placeholder="sk-..." style="margin-top: 4px;">
+                            <label class="field-label" for="openaiApiKeyAI" id="aiApiKeyLabel">Resmi OpenAI API Key</label>
+                            <input type="password" id="openaiApiKeyAI" placeholder="sk-...">
                         </div>
 
                         <div class="setting-item">
-                            <label for="aiTranslationModelSelect" style="font-weight: bold; color: var(--text-main);">AI Çeviri Modeli</label>
-                            <select id="aiTranslationModelSelect" data-on-change="changeAITranslationModel()" style="margin-top: 4px;">
+                            <label class="field-label" for="aiTranslationModelSelect">AI Çeviri Modeli</label>
+                            <select id="aiTranslationModelSelect" data-on-change="changeAITranslationModel()">
                                 <optgroup label="--- Claude (Anthropic) ---">
                                     <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 - Fast</option>
                                     <option value="claude-sonnet-4-6">Claude Sonnet 4.6 - Balanced</option>
@@ -2310,8 +2298,8 @@
                         </div>
 
                         <div class="setting-item">
-                            <label for="aiModelSelect" style="font-weight: bold; color: var(--text-main);">AI Cevap & Okunuş Modeli</label>
-                            <select id="aiModelSelect" data-on-change="changeAIModel()" style="margin-top: 4px;">
+                            <label class="field-label" for="aiModelSelect">AI Cevap & Okunuş Modeli</label>
+                            <select id="aiModelSelect" data-on-change="changeAIModel()">
                                 <optgroup label="--- Claude (Anthropic) ---">
                                     <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 - Fast</option>
                                     <option value="claude-sonnet-4-6">Claude Sonnet 4.6 - Balanced</option>
@@ -2348,11 +2336,11 @@
                             </select>
                         </div>
 
-                        <button data-on-click="saveAIConfig()" class="btn btn-primary" style="width: 100%; font-size: 13px; font-weight: bold; padding: 10px; margin-top: 8px;">
+                        <button data-on-click="saveAIConfig()" class="btn btn-primary full-width settings-save-btn">
                             API ve Model Ayarlarını Kaydet
                         </button>
                         
-                        <div id="aiResponseStatus" style="margin-top: 10px; padding: 8px; background: rgba(255,255,255,0.05); border: 1px solid var(--border-color); border-radius: 6px; font-size: 11px; text-align: center; color: var(--text-muted);">
+                        <div class="status-box" id="aiResponseStatus">
                             AI servisi hazır değil
                         </div>
                     </div>
@@ -2365,7 +2353,7 @@
                         </label>
                         <input type="range" id="silenceDuration" min="0.65" max="2" step="0.1" value="1.2"
                             data-on-change="updateSetting('silence', this.value)">
-                        <small id="silenceHint" style="font-size:11px; color:var(--text-muted); font-weight:400;">"Konuşmaya göre bekleme" açıkken etkin aralık 0,65–2,0 sn; konuşma uzadıkça otomatik ayarlanır.</small>
+                        <small class="field-hint" id="silenceHint">"Konuşmaya göre bekleme" açıkken etkin aralık 0,65–2,0 sn; konuşma uzadıkça otomatik ayarlanır.</small>
                     </div>
                     <div class="setting-item">
                         <label>
@@ -2376,19 +2364,17 @@
                             data-on-change="updateSetting('vad', this.value)">
                     </div>
                     <div class="setting-item">
-                        <label style="display:flex; align-items:center; justify-content:space-between;">
+                        <label class="toggle-row">
                             <span>Canlı önizleme
-                                <span style="display:block; font-size:11px; color:var(--text-muted); font-weight:400;">Karşı taraf konuşurken metni anlık göster (yavaş donanımda kapatın)</span>
+                                <span class="toggle-row-hint">Karşı taraf konuşurken metni anlık göster (yavaş donanımda kapatın)</span>
                             </span>
-                            <input type="checkbox" id="partialEnabled" checked data-on-change="togglePartial()"
-                                style="width:20px; height:20px; flex-shrink:0;">
+                            <input class="toggle-row-check" type="checkbox" id="partialEnabled" checked data-on-change="togglePartial()">
                         </label>
                     </div>
                 </div>
 
                 <!-- Temizle Butonu -->
-                <button class="btn btn-secondary" data-on-click="clearTranscriptions()"
-                    style="width: 100%; margin-bottom: 20px;">
+                <button class="btn btn-secondary full-width" data-on-click="clearTranscriptions()">
                     Temizle
                 </button>
 
@@ -2422,8 +2408,8 @@
             <div class="card transcription-area">
                 <div class="transcription-controls">
                     <div><span class="section-kicker">KARŞI TARAF</span><h2>Konuşma akışı</h2></div>
-                    <div style="display: flex; gap: 8px;">
-                        <button class="btn btn-secondary" data-on-click="quickReset()" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border-color: rgba(239, 68, 68, 0.25);" title="Sistem hafızasını ve takılan transkripsiyon döngülerini temizler.">
+                    <div class="toolbar-actions">
+                        <button class="btn btn-secondary btn-danger-soft" data-on-click="quickReset()" title="Sistem hafızasını ve takılan transkripsiyon döngülerini temizler.">
                             Sıfırla
                         </button>
                         <label class="sr-only" for="exportFormat">İndirme biçimi</label>
@@ -2438,11 +2424,10 @@
                     </div>
                 </div>
 
-                <div style="margin-bottom: 8px; position: relative;">
-                    <div class="transcript-search-field"><input type="text" id="transcriptSearchInput" aria-label="Konuşmalarda ara" placeholder="Konuşmalarda ara…"
+                <div class="transcript-search">
+                    <div class="transcript-search-field"><input class="full-width" type="text" id="transcriptSearchInput" aria-label="Konuşmalarda ara" placeholder="Konuşmalarda ara…"
                         data-on-input="onTranscriptSearchInput(this.value)"
-                        data-on-keydown="searchHistoryOnEnter(event)"
-                        style="width: 100%; padding: 8px 10px; font-size: 13px; box-sizing: border-box;"><button type="button" id="transcriptSearchClear" aria-label="Konuşma aramasını temizle" data-on-click="clearTranscriptSearch()" hidden>×</button></div>
+                        data-on-keydown="searchHistoryOnEnter(event)"><button type="button" id="transcriptSearchClear" aria-label="Konuşma aramasını temizle" data-on-click="clearTranscriptSearch()" hidden>×</button></div>
                     <details class="history-disclosure"><summary>Geçmişte ayrıntılı ara</summary><div class="transcript-history-filters">
                         <label class="sr-only" for="transcriptDateFilter">Tarih filtresi</label>
                         <input type="date" id="transcriptDateFilter" aria-label="Tarih filtresi" data-on-input="invalidateTranscriptSearch()">
@@ -2452,7 +2437,7 @@
                         <button type="button" class="btn btn-secondary"
                             data-on-click="searchHistoryFromInput()">Tüm geçmişte ara</button>
                     </div></details>
-                    <div id="transcriptSearchResults" style="display:none; margin-top:6px; max-height:260px; overflow-y:auto;"></div>
+                    <div class="search-results" id="transcriptSearchResults" style="display:none;"></div>
                 </div>
 
                 <div class="live-flow-strip"><span id="liveAudioState" role="status">Ses ölçümü bekleniyor</span><button type="button" id="backToLive" hidden data-on-click="backToLiveTranscript()">Canlıya dön ↑</button></div>
@@ -2525,7 +2510,7 @@
                     <details id="replyComposerPanel" class="composer-panel"><summary>Kendi cevabını yaz veya söyle <span>Türkçeden çevir</span></summary>
                     <form class="reply-composer" novalidate data-on-submit="translateOwnReply()" data-prevent>
                         <label for="ownReplyText">Söylemek istediğimi çevir</label>
-                        <textarea style="resize: none" id="ownReplyText" maxlength="2000" rows="2" placeholder="Türkçe yaz: Biraz gecikeceğim, beni bekler misin?" aria-describedby="ownReplyStatus" data-on-input="autoSizeReplyInput(this)" data-on-keydown="translateReplyOnShortcut(event)"></textarea>
+                        <textarea id="ownReplyText" maxlength="2000" rows="2" placeholder="Türkçe yaz: Biraz gecikeceğim, beni bekler misin?" aria-describedby="ownReplyStatus" data-on-input="autoSizeReplyInput(this)" data-on-keydown="translateReplyOnShortcut(event)"></textarea>
                         <div class="composer-actions"><button type="submit" id="ownReplyTranslate">Çevir ve okunuşu göster</button><button type="button" id="ownReplyMic" aria-pressed="false" data-on-click="toggleOwnReplyMic()">Mikrofonla söyle</button></div>
                         <p id="ownReplyStatus" role="status">Türkçe yaz veya Alt tuşunu basılı tutarak konuş.</p>
                     </form></details>

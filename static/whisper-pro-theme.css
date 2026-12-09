@@ -2189,3 +2189,1427 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .difficulty-badge[data-level="medium"] { color: var(--wp-warning); }
 .difficulty-badge[data-level="hard"] { color: var(--wp-danger); }
 .reading-rehearse-btn[aria-pressed="true"] { outline: 2px solid var(--wp-accent); }
+
+/* ==========================================================================
+ * Tasarım düzeltme katmanı
+ *
+ * Ölçüt: Türkçe okunuş bir bakışta ve uzaktan okunur; karşı tarafın cümlesi,
+ * cevap seçenekleri ve seçili okunuş ekranda en baskın öğelerdir. Bu katman
+ * yalnız sunumu değiştirir; DOM kimlikleri, eylemler ve JS akışı aynı kalır.
+ * Yeni kurallar renk, boşluk ve yazı değerlerini aşağıdaki değişkenlerden alır.
+ * ========================================================================== */
+:root {
+    /* Boşluk ölçeği */
+    --wp-space-1: 4px;
+    --wp-space-2: 8px;
+    --wp-space-3: 12px;
+    --wp-space-4: 16px;
+    --wp-space-5: 20px;
+    --wp-space-6: 24px;
+    /* Yazı ölçeği: 11 px altı kullanılmaz. */
+    --wp-font-2xs: 11px;
+    --wp-font-xs: 12px;
+    --wp-font-sm: 13px;
+    --wp-font-md: 14px;
+    --wp-font-lg: 17px;
+    --wp-font-xl: 19px;
+    --wp-font-reading: clamp(32px, 2.9vw, 44px);
+    --wp-font-family-reading: Arial, "Segoe UI", sans-serif;
+    /* Kontrol yükseklikleri: küçük ikincil, orta varsayılan, büyük birincil. */
+    --wp-control-sm: 32px;
+    --wp-control-md: 36px;
+    --wp-control-lg: 44px;
+    /* Vurgu zemini üstündeki yazı. */
+    --wp-on-accent: var(--wp-canvas);
+    --wp-danger-soft: color-mix(in srgb, var(--wp-danger) 16%, transparent);
+    --wp-warning-soft: color-mix(in srgb, var(--wp-warning) 14%, transparent);
+    --wp-success-soft: color-mix(in srgb, var(--wp-success) 14%, transparent);
+    /* Açık okuma yüzeyi: iki temada da aynı kalır. */
+    --wp-reader-border: #d3dced;
+    --wp-reader-control: #b8c5dc;
+    --wp-reader-hover: #dce5f8;
+    --wp-reader-accent: #355ed5;
+    --wp-reader-accent-hover: #2449aa;
+    --wp-reader-on-accent: #ffffff;
+    --wp-reader-success: #1f6b45;
+    --wp-reader-warning: #8a5a12;
+    --wp-reader-danger: #a13a33;
+}
+body.light-mode { --wp-on-accent: #ffffff; }
+
+/* --- Odak halkası: her etkileşimli öğede aynı ve görünür. --- */
+summary:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+/* Açık okuma yüzeyinde koyu vurgu: açık mavi halka orada seçilmez. */
+.reply-option-card :focus-visible { outline-color: var(--wp-reader-accent-hover); }
+
+/* --- Sayfa yerleşimi: geniş pencerede her şey tek ekrana sığar. ---
+ * Üst şeritlerin yüksekliği değişse de konuşma ve cevap panelleri kalan
+ * alanı doldurur; durum çubuğu hep altta görünür. */
+@media (min-width: 981px) and (min-height: 720px) {
+    .container { height: 100vh; height: 100dvh; min-height: 0; overflow-y: auto; }
+    .main-grid, body.controls-collapsed .main-grid {
+        flex: 1 0 460px;
+        min-height: 0;
+        grid-template-rows: minmax(0, 1fr);
+        padding: var(--wp-space-3) var(--wp-space-6);
+    }
+    .transcription-area, .reply-cockpit { height: 100%; min-height: 0; }
+    /* Cevap paneli okunuş için daha geniş: okunuş daha az satıra bölünür. */
+    .main-grid, body.controls-collapsed .main-grid { grid-template-columns: minmax(380px, .9fr) minmax(0, 1.1fr); }
+}
+
+/* --- Üst şeritler: tek satır, kompakt. --- */
+.readiness-panel { margin: var(--wp-space-2) var(--wp-space-6) 0; padding: var(--wp-space-2) var(--wp-space-3); font-size: var(--wp-font-xs); }
+.discord-mode-panel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wp-space-2) var(--wp-space-3); color: var(--wp-text-secondary); }
+.discord-mode-panel .btn { flex: 0 0 auto; width: auto; min-height: var(--wp-control-sm); padding: var(--wp-space-1) var(--wp-space-3); font-size: var(--wp-font-xs); }
+.discord-mode-panel .btn[aria-pressed="true"] { color: var(--wp-text); border-color: var(--wp-accent); background: var(--wp-accent-soft); }
+#audioPressureMetrics:empty { display: none; }
+#audioPressureAdvice { color: var(--wp-warning); }
+.readiness-panel summary { min-height: var(--wp-space-6); }
+
+/* --- Durum çubuğu: altta tek satır; etiket solda, değer yanında. --- */
+.cockpit-status {
+    order: 3;
+    flex-shrink: 0;
+    width: 100%;
+    margin: 0;
+    padding: var(--wp-space-1) var(--wp-space-6);
+    grid-template-columns: 1.3fr .8fr 1fr .8fr 1.3fr;
+    background: var(--wp-base);
+    border: 0;
+    border-top: 1px solid var(--wp-border);
+    border-radius: 0;
+}
+.cockpit-status-item {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    gap: var(--wp-space-2);
+    min-width: 0;
+    padding: var(--wp-space-1) var(--wp-space-3);
+}
+.cockpit-status-item:first-child { padding-left: 0; border-left: 0; }
+.cockpit-status-label { flex-shrink: 0; font-size: var(--wp-font-2xs); font-weight: 600; letter-spacing: .05em; color: var(--wp-text-muted); }
+.cockpit-status-value { min-width: 0; font-size: var(--wp-font-xs); font-weight: 600; color: var(--wp-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cockpit-latency-trigger { min-height: var(--wp-space-6); padding: 0 var(--wp-space-1); background: transparent; border: 0; border-radius: var(--wp-radius-sm); font: inherit; font-size: var(--wp-font-xs); font-weight: 600; color: var(--wp-text); text-decoration: underline dotted; text-underline-offset: 3px; }
+.cockpit-latency-trigger:hover { color: var(--wp-accent-hover); }
+.latency-badge { flex-shrink: 0; margin-left: 0; font-size: var(--wp-font-2xs); border-radius: var(--wp-radius-sm); }
+.latency-details { top: auto; bottom: calc(100% + var(--wp-space-1)); right: 0; left: auto; max-width: min(360px, 90vw); font-size: var(--wp-font-xs); }
+
+/* --- Cevap paneli: önce cevap, sonra araçlar. ---
+ * Görsel sıra: başlık (karşı tarafın cümlesi) → seçenekler ve okunuş kartı →
+ * "Söylemek istediğim şu" → diğer araçlar. DOM sırası değişmez. */
+.reply-cockpit { display: flex; flex-direction: column; overflow-y: auto; }
+.reply-cockpit > * { flex-shrink: 0; }
+.reply-cockpit-header { order: 0; padding: var(--wp-space-4) var(--wp-space-5) var(--wp-space-3); gap: var(--wp-space-3); }
+.reply-cockpit-options { order: 1; padding: var(--wp-space-3) var(--wp-space-5) var(--wp-space-4); gap: var(--wp-space-3); }
+.say-this-form { order: 2; margin: 0; padding: var(--wp-space-3) var(--wp-space-5); border-top: 1px solid var(--wp-border); }
+.conversation-tools { order: 3; padding: 0 var(--wp-space-5) var(--wp-space-3); }
+.reply-cockpit-footer { order: 4; margin-top: auto; padding: var(--wp-space-2) var(--wp-space-5); font-size: var(--wp-font-2xs); color: var(--wp-text-muted); border-top: 1px solid var(--wp-border); }
+
+/* Karşı tarafın cümlesi: cevabın neye verildiği hep okunur. */
+.reply-cockpit-header > div { min-width: 0; }
+.reply-cockpit-header p {
+    margin-top: var(--wp-space-2);
+    max-width: none;
+    padding-left: var(--wp-space-3);
+    border-left: 2px solid var(--wp-translation);
+    color: var(--wp-text);
+    font-size: var(--wp-font-md);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+}
+.reply-cockpit-progress { flex-shrink: 0; padding: var(--wp-space-1) var(--wp-space-2); border: 1px solid var(--wp-border); border-radius: var(--wp-radius-sm); color: var(--wp-text-secondary); font-size: var(--wp-font-2xs); white-space: nowrap; }
+.reply-cockpit-progress[data-state="error"] { color: var(--wp-danger); border-color: var(--wp-danger); white-space: normal; }
+
+/* Boş durum: yer kaplamaz, araçlar görünür kalır. */
+.reply-cockpit-empty { flex: none; min-height: 0; gap: var(--wp-space-2); padding: var(--wp-space-5) var(--wp-space-4); border: 1px dashed var(--wp-border-control); border-radius: var(--wp-radius-md); color: var(--wp-text-secondary); font-size: var(--wp-font-xs); text-align: center; }
+.reply-cockpit-empty strong { font-size: var(--wp-font-md); font-weight: 600; color: var(--wp-text); }
+.reply-empty-symbol { font-size: 28px; line-height: 1; }
+
+/* Seçenek düğmeleri: numara klavye kısayoluyla aynı. */
+.reply-choice { min-height: var(--wp-control-lg); padding: var(--wp-space-2) var(--wp-space-3); gap: var(--wp-space-2); border-color: var(--wp-border-control); border-radius: var(--wp-radius-sm); font-size: var(--wp-font-sm); line-height: 1.35; overflow-wrap: anywhere; }
+.reply-choice-number { flex: 0 0 var(--wp-space-6); height: var(--wp-space-6); border-radius: var(--wp-radius-sm); font-size: var(--wp-font-xs); font-weight: 700; }
+.reply-choice[aria-pressed="true"] { font-weight: 600; box-shadow: inset 0 0 0 1px var(--wp-accent); }
+.reply-choice[aria-pressed="true"] .reply-choice-number { color: var(--wp-on-accent); }
+
+/* Okunuş kartı: ekrandaki en baskın öğe. */
+.reply-option-card { padding: var(--wp-space-5); border-radius: var(--wp-radius-md); }
+.reply-option-topline { display: flex; align-items: center; gap: var(--wp-space-2); margin-bottom: var(--wp-space-2); }
+.reply-option-number, .reply-option-language { font-size: var(--wp-font-2xs); font-weight: 600; }
+.reply-option-language { margin-left: auto; }
+.reply-reading-label { font-size: var(--wp-font-xs); font-weight: 700; }
+.reply-reading-label span { font-size: var(--wp-font-2xs); }
+.reply-option-pronunciation {
+    padding: var(--wp-space-2) 0 var(--wp-space-4);
+    font-family: var(--wp-font-family-reading);
+    font-size: var(--wp-font-reading);
+    font-weight: 600;
+    line-height: 1.28;
+    letter-spacing: -.015em;
+    overflow-wrap: anywhere;
+}
+.reply-option-pronunciation-missing { padding: var(--wp-space-3); margin: var(--wp-space-2) 0 var(--wp-space-4); border-left: 3px solid var(--wp-reader-warning); background: var(--wp-reader-hover); color: var(--wp-reader-text); font-size: var(--wp-font-md); font-weight: 600; letter-spacing: 0; line-height: 1.5; }
+.reply-detail-grid { gap: var(--wp-space-4); }
+.reply-detail-label { font-size: var(--wp-font-2xs); font-weight: 600; }
+.reply-option-native, .reply-option-meaning { padding: var(--wp-space-3) 0; border-top-color: var(--wp-reader-border); font-size: var(--wp-font-md); line-height: 1.5; overflow-wrap: anywhere; }
+/* Zorluk rozeti açık zeminde okunur renkler alır. */
+.reply-option-card .difficulty-badge { margin: 0; border-radius: var(--wp-radius-sm); font-size: var(--wp-font-2xs); }
+.reply-option-card .difficulty-badge[data-level="easy"] { color: var(--wp-reader-success); }
+.reply-option-card .difficulty-badge[data-level="medium"] { color: var(--wp-reader-warning); }
+.reply-option-card .difficulty-badge[data-level="hard"] { color: var(--wp-reader-danger); }
+
+/* Kart eylemleri: üç kademe. Okuma modu birincil (tam satır); kopyala,
+ * Söyledim, Anlamadı konuşma akışının düğmeleri; dinleme ve kaydetme sakin.
+ * DOM sırası korunur; yeni eklenen düğmeler sakin kademeye düşer. */
+.reply-option-actions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--wp-space-2); padding-top: var(--wp-space-3); border-top: 1px solid var(--wp-reader-border); }
+.reply-option-actions button {
+    grid-column: span 2;
+    min-height: var(--wp-control-sm);
+    padding: var(--wp-space-1) var(--wp-space-2);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--wp-radius-sm);
+    color: var(--wp-reader-muted);
+    font-size: var(--wp-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: normal;
+}
+.reply-option-actions button:hover:not(:disabled) { background: var(--wp-reader-hover); border-color: var(--wp-reader-control); color: var(--wp-reader-text); }
+.reply-option-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.reply-option-actions [data-reply-action="read"] { grid-column: 1 / -1; min-height: calc(var(--wp-control-md) + var(--wp-space-1)); background: var(--wp-reader-accent); border-color: var(--wp-reader-accent); color: var(--wp-reader-on-accent); font-size: var(--wp-font-md); }
+.reply-option-actions [data-reply-action="read"]:hover:not(:disabled) { background: var(--wp-reader-accent-hover); border-color: var(--wp-reader-accent-hover); color: var(--wp-reader-on-accent); }
+.reply-option-actions [data-reply-action="copy"],
+.reply-option-actions [data-reply-action="said"],
+.reply-option-actions [data-reply-action="rephrase"] { min-height: var(--wp-control-md); border-color: var(--wp-reader-control); color: var(--wp-reader-text); }
+.reply-option-actions [data-reply-action="said"] { border-color: var(--wp-reader-success); color: var(--wp-reader-success); }
+body.light-mode .reply-read-button { color: var(--wp-reader-on-accent); }
+
+/* "Söylemek istediğim şu": tek satır giriş + net gönder düğmesi. */
+.say-this-form label { margin-bottom: var(--wp-space-2); font-size: var(--wp-font-sm); font-weight: 600; color: var(--wp-text); }
+.say-this-row { gap: var(--wp-space-2); }
+.say-this-row input { min-height: var(--wp-control-md); padding: var(--wp-space-1) var(--wp-space-3); border-radius: var(--wp-radius-sm); font-size: var(--wp-font-md); }
+.say-this-row button { flex-shrink: 0; min-height: var(--wp-control-md); padding: 0 var(--wp-space-4); background: var(--wp-accent); border: 1px solid var(--wp-accent); border-radius: var(--wp-radius-sm); color: var(--wp-on-accent); font: inherit; font-size: var(--wp-font-sm); font-weight: 600; white-space: nowrap; }
+.say-this-row button:hover:not(:disabled) { background: var(--wp-accent-hover); border-color: var(--wp-accent-hover); }
+.say-this-row button:disabled { opacity: .5; cursor: wait; }
+.say-this-status { font-size: var(--wp-font-xs); }
+.say-this-romanization-warning { border-left-color: var(--wp-warning); border-radius: 0 var(--wp-radius-sm) var(--wp-radius-sm) 0; font-size: var(--wp-font-sm); }
+.say-this-romanization-warning.is-approximate { font-size: var(--wp-font-xs); }
+
+/* Araçlar: öneri uzunluğu ve açılır bölümler aynı ritimde. */
+.answer-length { margin: 0; padding: var(--wp-space-2) 0; font-size: var(--wp-font-sm); }
+.answer-length select { min-height: var(--wp-control-sm); }
+
+/* --- Görüşme şeridi ve konuşma paneli: liste için yer açılır. --- */
+.session-toolbar { padding: var(--wp-space-2) var(--wp-space-6); }
+.transcription-controls { min-height: 0; padding: var(--wp-space-3) var(--wp-space-5); }
+.transcription-controls + div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wp-space-1) var(--wp-space-3); padding: var(--wp-space-2) var(--wp-space-5); }
+.transcript-search-field { flex: 1 1 220px; }
+.history-disclosure { margin-top: 0; }
+.history-disclosure[open], .search-results { flex: 1 1 100%; }
+.live-flow-strip { min-height: var(--wp-control-sm); padding: var(--wp-space-1) var(--wp-space-5); }
+.pipeline-details { padding: var(--wp-space-1) var(--wp-space-5); }
+.transcription-list { padding: var(--wp-space-3) var(--wp-space-4); }
+.ai-chat-container { padding: var(--wp-space-2) var(--wp-space-4) var(--wp-space-3); }
+.ai-chat-header { margin-bottom: var(--wp-space-2); }
+.ai-chat-header .summary-btn { min-height: var(--wp-control-sm); padding: var(--wp-space-1) var(--wp-space-3); font-size: var(--wp-font-xs); }
+.toolbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--wp-space-2); }
+.transcription-controls .btn { min-height: var(--wp-control-sm); padding: var(--wp-space-1) var(--wp-space-3); font-size: var(--wp-font-xs); }
+.btn.btn-danger-soft { background: var(--wp-danger-soft); border-color: color-mix(in srgb, var(--wp-danger) 40%, transparent); color: var(--wp-danger); }
+.btn.btn-danger-soft:hover:not(:disabled) { background: color-mix(in srgb, var(--wp-danger) 26%, transparent); border-color: var(--wp-danger); color: var(--wp-text); }
+.transcript-search { position: relative; margin-bottom: 0; }
+.transcript-search-field input { width: 100%; box-sizing: border-box; min-height: var(--wp-control-md); padding: var(--wp-space-2) var(--wp-space-3); font-size: var(--wp-font-sm); }
+#transcriptSearchClear { top: 50%; transform: translateY(-50%); width: var(--wp-control-sm); height: var(--wp-control-sm); border-radius: var(--wp-radius-sm); }
+.search-results { margin-top: var(--wp-space-2); max-height: 260px; overflow-y: auto; }
+.history-disclosure { font-size: var(--wp-font-2xs); }
+.section-kicker { font-size: var(--wp-font-2xs); }
+.ai-chat-header h3 { font-size: var(--wp-font-xs); }
+
+/* --- Üst başlık ve görüşme şeridi: okunabilir en küçük yazı. --- */
+.header .btn, .header .theme-toggle { font-size: var(--wp-font-xs); }
+.header .brand-subtitle { font-size: var(--wp-font-2xs); }
+.session-own-language span, .session-target-language label { font-size: var(--wp-font-2xs); }
+.session-recording .btn { font-size: var(--wp-font-sm); }
+
+/* --- Dar pencere --- */
+@media (max-width: 980px) {
+    .cockpit-status { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 0; padding: var(--wp-space-2) var(--wp-space-4); }
+    .cockpit-status-item:nth-child(3n + 1) { padding-left: 0; border-left: 0; }
+    /* Dar pencerede cevap paneli konuşmanın üstünde: okunuş kaydırmadan görünür. */
+    .main-grid, body.controls-collapsed .main-grid { grid-template-areas: "reply" "transcript"; }
+    .reply-cockpit { order: 1; }
+    .transcription-area { order: 2; }
+    .readiness-panel { margin: var(--wp-space-2) var(--wp-space-4) 0; }
+}
+@media (max-width: 640px) {
+    .cockpit-status { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cockpit-status-item:nth-child(n) { padding-left: var(--wp-space-3); border-left: 1px solid var(--wp-border); }
+    .cockpit-status-item:nth-child(odd) { padding-left: 0; border-left: 0; }
+    .reply-cockpit-header, .reply-cockpit-options, .say-this-form { padding-left: var(--wp-space-3); padding-right: var(--wp-space-3); }
+    .conversation-tools { padding-left: var(--wp-space-3); padding-right: var(--wp-space-3); }
+    .reply-option-card { padding: var(--wp-space-4); }
+    .reply-option-pronunciation { font-size: 30px; }
+    .reply-choice { font-size: var(--wp-font-xs); }
+    .say-this-row { flex-wrap: wrap; }
+    .say-this-row button { flex: 1 1 auto; }
+    .transcription-controls { flex-wrap: wrap; }
+}
+@media (max-width: 420px) {
+    .reply-choice-list { grid-template-columns: minmax(0, 1fr); }
+    .reply-option-actions button { grid-column: span 3; }
+    .reply-option-actions [data-reply-action="read"] { grid-column: 1 / -1; }
+}
+/* Dar pencerede başlık: marka yazısı düğmelerin altında kalmaz. */
+@media (max-width: 640px) {
+    .header { flex-wrap: wrap; height: auto; row-gap: var(--wp-space-2); }
+    .header .brand-subtitle { display: none; }
+    .header-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+}
+
+/* ==========================================================================
+   Ayarlar paneli katmanı (#controlPanel)
+   - Grup başlıkları ve görsel sıra (order)
+   - Satır içi stillerden taşınan yardımcı sınıflar
+   - AI Cevap Önerisi bloğunun iç düzeni
+   - Panel içi tutarlılık ve erişilebilirlik
+   Not: Bu dosya whisper-pro-theme.css sonuna taşınmak üzere yazıldı.
+   ========================================================================== */
+
+/* --- 1. Görsel sıra -------------------------------------------------------
+   DOM sırası değişmez; gruplar yalnız order ile dizilir.
+   Onluk basamak = grup, birlik basamak = grup içi sıra. */
+body .control-panel > .settings-heading { order: 0; }
+body .control-panel > .quick-setup { order: 10; }
+
+body .control-panel > .settings-group-audio { order: 20; }
+body .control-panel > .model-selector { order: 21; }
+body .control-panel > .status-indicator { order: 22; }
+body .control-panel > .device-selector { order: 23; }
+body .control-panel > .device-selector:has(#deviceSelect) { order: 24; }
+body .control-panel > .device-selector:has(#pttMicSelect) { order: 25; }
+body .control-panel > .voice-indicator { order: 26; }
+
+body .control-panel > .settings-group-language { order: 30; }
+body .control-panel > .model-language-settings { order: 31; }
+body .control-panel > .model-language-settings.quick-setup { order: 10; }
+body .control-panel > .translation-settings { order: 32; }
+
+body .control-panel > .settings-group-replies { order: 40; }
+body .control-panel > .ai-response-settings { order: 41; }
+body .control-panel > #favoritesPanel { order: 42; }
+body .control-panel > #glossaryPanel { order: 43; }
+
+body .control-panel > .settings-group-speakers { order: 50; }
+body .control-panel > .speaker-settings { order: 51; }
+
+body .control-panel > .settings-group-advanced { order: 60; }
+body .control-panel > .settings-panel { order: 61; }
+
+body .control-panel > .settings-group-session { order: 70; }
+body .control-panel > .stats-grid { order: 71; }
+body .control-panel > .context-indicator { order: 72; }
+body .control-panel > .btn { order: 73; }
+
+/* --- 2. Grup başlığı ------------------------------------------------------
+   Küçük, aralıklı başlık; üstünde ince ayırıcı. Kaydırırken panel başlığının
+   hemen altına yapışır, böylece hangi grupta olunduğu hep okunur. */
+body .control-panel > .settings-group-title {
+    position: sticky;
+    /* Panel başlığı 71px yüksek ve top:-16px ile yapışır; görünen alt kenarı 55px */
+    top: var(--wp-settings-sticky-top, 55px);
+    z-index: 1;
+    margin: var(--wp-space-2) 0 0;
+    padding: var(--wp-space-3) 0 var(--wp-space-2);
+    color: var(--wp-text-muted);
+    background: var(--wp-base);
+    border-top: 1px solid var(--wp-border);
+    font-size: var(--wp-font-2xs);
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+body .control-panel > .settings-group-title::after { content: none; }
+
+/* Yapışan başlıklar görsel sırayla üst üste biner: sonraki grup öncekini örter
+   (DOM sırası görsel sıradan farklı olduğu için z-index açıkça verilir) */
+body .control-panel > .settings-group-audio { z-index: 1; }
+body .control-panel > .settings-group-language { z-index: 2; }
+body .control-panel > .settings-group-replies { z-index: 3; }
+body .control-panel > .settings-group-speakers { z-index: 4; }
+body .control-panel > .settings-group-advanced { z-index: 5; }
+body .control-panel > .settings-group-session { z-index: 6; }
+body .control-panel > .settings-heading { z-index: 7; }
+
+/* Hızlı kurulum: eski .model-language-settings[style] görünümü */
+body .control-panel > .quick-setup {
+    margin: 0;
+    padding: var(--wp-space-4);
+    background: var(--wp-surface);
+    border: 1px solid var(--wp-border-control);
+    border: 1px solid color-mix(in srgb, var(--wp-accent) 48%, transparent);
+    border-left: 3px solid var(--wp-accent);
+    border-radius: var(--wp-radius-lg);
+}
+
+.control-panel > .quick-setup .session-settings-note { margin-bottom: var(--wp-space-1); }
+
+/* .settings-field sınıfı taşıyan kartlarda boşluğu panelin gap değeri verir */
+body .control-panel > .settings-field { margin-top: 0; }
+
+/* --- 3. Yardımcı sınıflar (eski satır içi stiller) ------------------------ */
+.settings-field { margin-top: var(--wp-space-3); }
+.settings-field-sm { margin-top: var(--wp-space-2); }
+.settings-field-after { margin-bottom: var(--wp-space-2); }
+
+.settings-subsection {
+    margin-bottom: var(--wp-space-4);
+    padding-bottom: var(--wp-space-4);
+    border-bottom: 1px solid var(--wp-border);
+}
+
+.full-width { width: 100%; box-sizing: border-box; }
+.resize-vertical { resize: vertical; }
+
+.field-label,
+.control-panel .field-label,
+.control-panel .setting-item > label:not(.toggle-row),
+.control-panel .device-selector > label:not(.toggle-row) {
+    display: block;
+    margin: 0 0 var(--wp-space-1);
+    color: var(--wp-text);
+    font-size: var(--wp-font-sm);
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.field-hint,
+.control-panel .field-hint {
+    display: block;
+    margin-top: var(--wp-space-1);
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-2xs);
+    line-height: 1.45;
+}
+
+.field-hint a { color: var(--wp-accent); text-underline-offset: 2px; }
+.field-hint a:hover { color: var(--wp-accent-hover); }
+.field-hint b { color: var(--wp-text-secondary); font-weight: 600; }
+.field-hint-warning,
+.control-panel .field-hint-warning { color: var(--wp-warning); }
+
+.field-status { margin-top: var(--wp-space-2); font-size: var(--wp-font-xs); }
+
+/* Boş durum satırları yer kaplamasın */
+.field-hint:empty,
+.field-status:empty { margin: 0; }
+
+.status-box {
+    margin-top: var(--wp-space-2);
+    padding: var(--wp-space-2);
+    color: var(--wp-text-secondary);
+    background: var(--wp-subtle);
+    border: 1px solid var(--wp-border);
+    border-radius: var(--wp-radius-sm);
+    font-size: var(--wp-font-2xs);
+    line-height: 1.45;
+    text-align: center;
+}
+
+.empty-note {
+    padding: var(--wp-space-5);
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-xs);
+    text-align: center;
+}
+
+.scroll-list { max-height: 340px; overflow-y: auto; }
+
+/* Açılır blok başlığı */
+.panel-toggle,
+.control-panel .panel-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wp-space-2);
+    min-height: var(--wp-control-sm);
+    cursor: pointer;
+    user-select: none;
+}
+
+/* Açılır başlıkta süs çizgisi okun yanında kalmasın */
+.control-panel .panel-toggle::after { content: none; }
+
+/* Kapalı blokta başlığın altındaki boşluk kalksın */
+.control-panel .panel-toggle[aria-expanded="false"] { margin-bottom: 0; }
+
+.panel-toggle-arrow {
+    flex-shrink: 0;
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-xs);
+    transition: transform 0.2s ease;
+}
+
+.panel-count {
+    margin-left: var(--wp-space-1);
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-2xs);
+    font-weight: 500;
+}
+
+/* Açma/kapama satırı: metin solda, onay kutusu sağda */
+.toggle-row,
+.control-panel .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wp-space-3);
+    min-height: var(--wp-control-md);
+    margin: 0;
+    padding: var(--wp-space-2) 0;
+    color: var(--wp-text-secondary);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    font-size: var(--wp-font-sm);
+    font-weight: 500;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.toggle-row > span:first-child { min-width: 0; }
+
+.toggle-row-title { font-size: var(--wp-font-sm); font-weight: 500; }
+.toggle-row-title-strong { color: var(--wp-text); font-weight: 700; }
+
+.toggle-row-hint {
+    display: block;
+    margin-top: 2px;
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-2xs);
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+.toggle-row-check,
+.check-row > input[type="checkbox"] {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--wp-accent);
+    cursor: pointer;
+}
+
+.check-row,
+.control-panel .check-row {
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-2);
+    min-height: var(--wp-control-md);
+    margin-top: var(--wp-space-3);
+    color: var(--wp-text);
+    font-size: var(--wp-font-sm);
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+/* Onay satırının açıklaması metinle hizalı dursun (20px kutu + 8px boşluk) */
+.check-row + .field-hint { margin-top: 0; padding-left: 28px; }
+
+.token-counter {
+    margin-top: var(--wp-space-2);
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-2xs);
+    line-height: 1.45;
+}
+
+.token-counter-label { color: var(--wp-text-secondary); }
+.token-counter-total { color: var(--wp-warning); font-weight: 700; }
+.token-counter-detail { margin-left: var(--wp-space-1); color: var(--wp-text-muted); }
+
+.inline-field {
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-2);
+    margin-top: var(--wp-space-2);
+}
+
+.inline-field-label {
+    flex-shrink: 0;
+    min-width: 86px;
+    color: var(--wp-text-muted);
+    font-size: var(--wp-font-xs);
+    font-weight: 600;
+}
+
+.inline-field-control { flex: 1; min-width: 0; }
+
+/* Hugging Face token kutusu: tema uyarı tonu.
+   index.html içindeki eski #hfTokenContainer kuralı !important kullandığı için
+   burada da !important gerekir. */
+.hf-token-box,
+#hfTokenContainer.hf-token-box {
+    margin-top: var(--wp-space-4);
+    padding: var(--wp-space-3);
+    background: var(--wp-warning-soft) !important;
+    border: 1px solid var(--wp-warning) !important;
+    border: 1px solid color-mix(in srgb, var(--wp-warning) 45%, transparent) !important;
+    border-radius: var(--wp-radius-md);
+}
+
+#hfStatus {
+    padding: 6px var(--wp-space-2);
+    border-radius: var(--wp-radius-sm);
+}
+
+/* Çeviri sonucu: tema yüzeyi + vurgu kenarlığı */
+.translation-result {
+    margin-top: var(--wp-space-3);
+    padding: var(--wp-space-3);
+    color: var(--wp-text);
+    /* Zemin ve kenarlığı temadaki #translationResult kuralı (çeviri tonu) belirler;
+       aşağıdakiler o kural kalkarsa geçerli olacak yedek değerlerdir. */
+    background: var(--wp-subtle);
+    border: 1px solid var(--wp-accent);
+    border-radius: var(--wp-radius-md);
+    font-size: var(--wp-font-sm);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.control-panel .translation-result h4 {
+    margin: 0 0 var(--wp-space-1);
+    color: var(--wp-text-secondary);
+    font-size: var(--wp-font-md);
+    font-weight: 600;
+}
+
+.control-panel .translation-result h4::after { content: none; }
+
+.glossary-editor,
+.control-panel textarea.glossary-editor {
+    min-height: 150px;
+    resize: none;
+    font-size: var(--wp-font-xs);
+    line-height: 1.5;
+}
+
+.btn-small { font-size: var(--wp-font-xs); }
+
+.settings-save-btn {
+    margin-top: var(--wp-space-2);
+    font-size: var(--wp-font-sm);
+    font-weight: 700;
+}
+
+/* --- 4. AI Cevap Önerisi bloğunun içi ------------------------------------
+   Genel sınıflar üzerinden çalışır; sonradan eklenen .toggle-row,
+   .settings-field, .check-row, .inline-field satırları da aynı görünür. */
+.control-panel .ai-response-toggle {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+
+/* Açma/kapama satırları: kutu yerine ince çizgiyle ayrılan liste */
+.control-panel .toggle-row + .toggle-row,
+.control-panel .ai-response-toggle > .toggle-row ~ .inline-field,
+.control-panel .ai-response-toggle > .toggle-row ~ .token-counter {
+    border-top: 1px solid var(--wp-border);
+}
+
+.control-panel .ai-response-toggle > .inline-field,
+.control-panel .ai-response-toggle > .token-counter {
+    margin-top: 0;
+    padding: var(--wp-space-2) 0;
+}
+
+/* Alan grupları (dil, ton, kimlik notu, yeni eklenecekler): üstte ayırıcı */
+.control-panel .ai-settings-content > .settings-field,
+.control-panel .ai-settings-content > .check-row {
+    margin-top: var(--wp-space-4);
+    padding-top: var(--wp-space-4);
+    border-top: 1px solid var(--wp-border);
+}
+
+.control-panel .ai-settings-content > .check-row {
+    padding-top: var(--wp-space-3);
+    min-height: calc(var(--wp-control-md) + var(--wp-space-3));
+}
+
+/* Kimlik notu: çok satırlı alan, okunaklı satır aralığı */
+.control-panel #userProfileNote {
+    min-height: 76px;
+    line-height: 1.45;
+}
+
+/* --- 5. Panel içi tutarlılık ---------------------------------------------- */
+.control-panel select,
+.control-panel input[type="text"],
+.control-panel input[type="password"],
+.control-panel input[type="search"],
+.control-panel textarea {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: var(--wp-control-md);
+    box-sizing: border-box;
+    margin-left: 0;
+    margin-right: 0;
+    font-size: var(--wp-font-sm);
+    line-height: 1.4;
+}
+
+.control-panel select,
+.control-panel input[type="text"],
+.control-panel input[type="password"],
+.control-panel input[type="search"] {
+    height: var(--wp-control-md);
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+.control-panel select { text-overflow: ellipsis; }
+.control-panel textarea { padding: var(--wp-space-2) var(--wp-space-3); }
+.control-panel .inline-field > select { width: auto; }
+
+.control-panel .setting-item { margin-bottom: var(--wp-space-3); }
+.control-panel .setting-item:last-child { margin-bottom: 0; }
+.control-panel .setting-value { font-size: var(--wp-font-xs); }
+
+/* Uzun metinler dar panelde taşmasın */
+.control-panel .field-hint,
+.control-panel .field-status,
+.control-panel .status-box,
+.control-panel .toggle-row-title,
+.control-panel .translation-status { overflow-wrap: anywhere; }
+
+/* En küçük yazı 11px */
+.control-panel .tooltip,
+.control-panel .stat-label,
+.control-panel .model-size,
+.control-panel .model-speed { font-size: var(--wp-font-2xs); }
+
+/* Kart içi düğmeler en az 32px tıklama hedefi */
+.control-panel .btn,
+.control-panel .copy-btn { min-height: var(--wp-control-sm); }
+
+/* --- 6. Odak halkası ------------------------------------------------------ */
+.control-panel .panel-toggle:focus-visible,
+.control-panel summary:focus-visible,
+.control-panel .tooltip[tabindex]:focus-visible,
+.control-panel .toggle-switch:focus-visible,
+.control-panel button:focus-visible,
+.control-panel a:focus-visible,
+.control-panel input[type="range"]:focus-visible,
+.control-panel input[type="checkbox"]:focus-visible,
+.control-panel input[type="radio"]:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+    border-radius: var(--wp-radius-sm);
+}
+
+.control-panel .tooltip[tabindex]:focus-visible { border-radius: 50%; }
+.control-panel .toggle-switch:focus-visible { border-radius: 999px; }
+
+.control-panel .language-radio:has(input:focus-visible) {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+
+/* --- 7. Dar ekran --------------------------------------------------------- */
+@media (max-width: 400px) {
+    .control-panel .inline-field { flex-wrap: wrap; }
+    .control-panel .inline-field-label { min-width: 0; }
+    .control-panel .language-radio-group,
+    .control-panel .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ==========================================================================
+ * Okuma katmanı: okuma modu, hızlı kalıplar / "Benim cümlelerim" ve konuşma
+ * akışındaki satır içi öneri kutusu.
+ *
+ * Yalnız sunum: DOM, sınıflar ve JS akışı aynı kalır. Tüm renk, boşluk ve
+ * yazı değerleri tema değişkenlerinden gelir. Sıra: okunuş en baskın öğedir;
+ * ardından gezinme, ses düğmeleri, orijinal cümle/anlam ve ipucu gelir.
+ * ========================================================================== */
+
+/* --------------------------------------------------------------------------
+ * 1. Okuma modu
+ * -------------------------------------------------------------------------- */
+.reading-overlay.visible {
+    padding: clamp(var(--wp-space-3), 3vw, 40px);
+    justify-content: center;
+}
+
+/* Satır sarmalı düzen: her öğe tam satır kaplar; iki ses satırı aynı satırda
+   yan yana durur, sığmazsa alt satıra iner. */
+.reading-overlay .reading-dialog {
+    flex-flow: row wrap;
+    align-items: center;
+    align-content: flex-start;
+    justify-content: center;
+    gap: var(--wp-space-4) var(--wp-space-2);
+    scrollbar-gutter: stable both-edges;
+}
+.reading-overlay .reading-dialog > * { flex: 0 0 100%; min-width: 0; margin: 0; }
+.reading-overlay .reading-dialog > .reading-audio-actions { flex: 0 1 auto; }
+
+/* Araç çubuğu */
+.reading-overlay .reading-toolbar {
+    flex-wrap: wrap;
+    gap: var(--wp-space-2) var(--wp-space-3);
+    padding-bottom: var(--wp-space-2);
+    border-bottom: 1px solid var(--wp-border);
+}
+.reading-overlay .reading-toolbar h2 {
+    font-size: var(--wp-font-md);
+    font-weight: 600;
+    letter-spacing: 0;
+}
+.reading-overlay .reading-toolbar > div {
+    flex-wrap: wrap;
+    gap: var(--wp-space-2);
+    margin-left: auto;
+}
+.reading-overlay .reading-toolbar button,
+.reading-overlay .reading-speak-btn,
+.reading-overlay .reading-group-nav button {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    font: inherit;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    color: var(--wp-text);
+    background: var(--wp-surface);
+    border: 1px solid var(--wp-border-control);
+    border-radius: var(--wp-radius-sm);
+    cursor: pointer;
+    transition: background-color var(--wp-motion-fast) var(--wp-ease),
+        border-color var(--wp-motion-fast) var(--wp-ease),
+        color var(--wp-motion-fast) var(--wp-ease);
+}
+.reading-overlay .reading-toolbar button {
+    min-width: var(--wp-control-lg);
+    min-height: var(--wp-control-lg);
+    padding: 0 var(--wp-space-4);
+    font-size: var(--wp-font-md);
+}
+.reading-overlay .reading-toolbar button:hover,
+.reading-overlay .reading-speak-btn:hover,
+.reading-overlay .reading-group-nav button:hover {
+    background: var(--wp-raised);
+    border-color: var(--wp-border-strong);
+}
+.reading-overlay button:active { transform: translateY(1px); }
+.reading-overlay button:focus-visible,
+.reading-overlay .reading-okunus:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+
+/* Açık durum (Tek grup, Prova): dolgu + kenar + iç çizgi ile belirgin. */
+.reading-overlay .reading-view-toggle[aria-pressed="true"],
+.reading-overlay .reading-rehearse-btn[aria-pressed="true"] {
+    color: var(--wp-text);
+    background: color-mix(in srgb, var(--wp-accent) 24%, var(--wp-surface));
+    border-color: var(--wp-accent);
+    box-shadow: inset 0 0 0 1px var(--wp-accent);
+    outline: none;
+}
+.reading-overlay .reading-view-toggle[aria-pressed="true"]:focus-visible,
+.reading-overlay .reading-rehearse-btn[aria-pressed="true"]:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+
+/* Okunuş: ekrandaki en baskın öğe. Yükseklik de hesaba katılır ki kısa
+   pencerede taşmasın. */
+.reading-overlay .reading-okunus {
+    max-width: 100%;
+    padding: var(--wp-space-2) 0;
+    font-size: calc(clamp(26px, min(6.5vw, 9vh), 76px) * var(--reading-scale, 1));
+    line-height: 1.24;
+    border-radius: var(--wp-radius-md);
+}
+.reading-overlay .reading-okunus.single-group {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* Gruplar arasında gezinirken düğmeler yer değiştirmesin: iki satırlık yer. */
+    min-height: calc(1.35em * 1.24 * 2);
+}
+.reading-overlay .reading-group {
+    padding: 0 0.12em;
+    border-radius: var(--wp-radius-sm);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+/* Karaoke: konuşulan grup dolu vurgu zemini üstünde; okunuş renginden net ayrışır. */
+.reading-overlay .reading-group.speaking {
+    color: var(--wp-on-accent);
+    background: var(--wp-accent);
+    box-shadow: none;
+}
+
+/* Grup gezinme: tek grup modunda en çok basılan düğmeler. */
+.reading-overlay .reading-group-nav {
+    gap: var(--wp-space-3);
+    margin: 0;
+}
+.reading-overlay .reading-group-nav button {
+    flex: 0 1 220px;
+    min-width: 120px;
+    min-height: 56px;
+    padding: 0 var(--wp-space-5);
+    font-size: var(--wp-font-lg);
+}
+/* "Sonraki" birincil eylem (Boşluk/→ ile aynı). */
+.reading-overlay .reading-group-nav button:last-of-type {
+    color: var(--wp-on-accent);
+    background: var(--wp-accent);
+    border-color: var(--wp-accent);
+}
+.reading-overlay .reading-group-nav button:last-of-type:hover {
+    background: var(--wp-accent-hover);
+    border-color: var(--wp-accent-hover);
+}
+.reading-overlay .reading-group-position {
+    min-width: 4.5em;
+    color: var(--wp-text);
+    font-size: var(--wp-font-lg);
+    font-weight: 600;
+}
+
+/* Orijinal cümle ve anlam: okunuşun altında, ikincil. */
+.reading-overlay .reading-translation,
+.reading-overlay .reading-meaning {
+    max-width: 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.reading-overlay .reading-translation {
+    font-size: clamp(16px, 2vw, 24px);
+    line-height: 1.4;
+    color: var(--wp-text);
+}
+.reading-overlay .reading-meaning {
+    margin-top: calc(-1 * var(--wp-space-2));
+    font-size: clamp(14px, 1.5vw, 18px);
+    line-height: 1.4;
+    color: var(--wp-text-secondary);
+}
+
+/* Ses düğmeleri: tek küme gibi görünür. */
+.reading-overlay .reading-audio-actions {
+    gap: var(--wp-space-2);
+    justify-content: center;
+}
+.reading-overlay .reading-speak-btn {
+    min-height: var(--wp-control-lg);
+    padding: 0 var(--wp-space-4);
+    font-size: var(--wp-font-md);
+}
+
+/* İpucu: en düşük öncelik; okunur boyutta ve dengeli iki satıra bölünür. */
+.reading-overlay .reading-dialog .reading-hint {
+    box-sizing: border-box;
+    padding-inline: max(0px, calc((100% - 62ch) / 2));
+    font-size: var(--wp-font-xs);
+    line-height: 1.6;
+    text-align: center;
+    text-wrap: balance;
+    color: var(--wp-text-muted);
+}
+
+/* Dar pencere */
+@media (max-width: 600px) {
+    .reading-overlay .reading-okunus {
+        font-size: calc(clamp(26px, min(9vw, 7.5vh), 50px) * var(--reading-scale, 1));
+    }
+    .reading-overlay .reading-toolbar { align-items: center; }
+    .reading-overlay .reading-toolbar button { padding: 0 var(--wp-space-3); }
+    .reading-overlay .reading-group-nav button { flex: 1 1 0; min-width: 0; padding: 0 var(--wp-space-3); }
+    .reading-overlay .reading-speak-btn { padding: 0 var(--wp-space-3); }
+}
+
+/* Kısa pencere: boşluklar sıkışır, okunuş baskın kalır, ipucu gizlenir. */
+@media (max-height: 620px) {
+    .reading-overlay.visible { padding: var(--wp-space-3); }
+    .reading-overlay .reading-dialog { gap: var(--wp-space-2); }
+    .reading-overlay .reading-toolbar { padding-bottom: var(--wp-space-1); }
+    .reading-overlay .reading-toolbar button,
+    .reading-overlay .reading-speak-btn {
+        min-height: var(--wp-control-md);
+        font-size: var(--wp-font-sm);
+    }
+    .reading-overlay .reading-toolbar button { min-width: var(--wp-control-md); }
+    .reading-overlay .reading-okunus { padding: 0; }
+    .reading-overlay .reading-group-nav button { min-height: var(--wp-control-lg); }
+    .reading-overlay .reading-meaning { margin-top: 0; }
+    .reading-overlay .reading-dialog .reading-hint { display: none; }
+}
+
+/* --------------------------------------------------------------------------
+ * 2. Hızlı kalıplar, "Benim cümlelerim" ve kendi cevabını yaz paneli
+ * -------------------------------------------------------------------------- */
+/* İki açılır panel aynı satır ritmini kullanır. */
+.conversation-tools .composer-panel,
+.conversation-tools .main-quick-phrases {
+    margin: 0;
+    padding: 0;
+    font-size: var(--wp-font-sm);
+    border-top: 1px solid var(--wp-border);
+}
+.conversation-tools .composer-panel > summary,
+.conversation-tools .main-quick-phrases > summary {
+    min-height: var(--wp-control-md);
+    box-sizing: border-box;
+    padding: var(--wp-space-2) 0;
+    font-size: var(--wp-font-sm);
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--wp-text);
+    cursor: pointer;
+    border-radius: var(--wp-radius-sm);
+}
+.conversation-tools .composer-panel > summary:hover,
+.conversation-tools .main-quick-phrases > summary:hover { color: var(--wp-accent-hover); }
+.conversation-tools .composer-panel > summary:focus-visible,
+.conversation-tools .main-quick-phrases > summary:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+.conversation-tools .composer-panel > summary span,
+.conversation-tools .main-quick-phrases > summary span {
+    display: inline;
+    margin: 0 0 0 var(--wp-space-2);
+    font-size: var(--wp-font-2xs);
+    font-weight: 400;
+    color: var(--wp-text-muted);
+}
+.conversation-tools .main-quick-phrases > summary #quickPhrasesLang:empty { display: none; }
+/* Örnek ipucu yalnız panel kapalıyken yol gösterir. */
+.conversation-tools .main-quick-phrases[open] > summary .quick-hint { display: none; }
+.conversation-tools .composer-panel[open],
+.conversation-tools .main-quick-phrases[open] { padding-bottom: var(--wp-space-3); }
+
+/* Kendi cevabını yaz */
+.conversation-tools .reply-composer {
+    padding: var(--wp-space-3);
+    border-radius: var(--wp-radius-md);
+}
+.conversation-tools .reply-composer label {
+    margin-bottom: var(--wp-space-2);
+    font-size: var(--wp-font-sm);
+}
+.conversation-tools .reply-composer textarea {
+    padding: var(--wp-space-2) var(--wp-space-3);
+    font-size: var(--wp-font-md);
+    border-radius: var(--wp-radius-sm);
+}
+.conversation-tools .reply-composer textarea:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+.conversation-tools #ownReplyStatus {
+    min-height: 0;
+    margin-top: var(--wp-space-2);
+    font-size: var(--wp-font-xs);
+}
+
+/* Ortak düğme ölçüsü: kalıp, panel eylemi ve araç düğmeleri. */
+.conversation-tools .composer-actions button,
+.conversation-tools .quick-phrase-choice,
+.conversation-tools .user-phrase-remove,
+.conversation-tools .said-phrase-forget,
+.conversation-tools .said-phrases-forget-all {
+    appearance: none;
+    box-sizing: border-box;
+    min-height: var(--wp-control-md);
+    margin: 0;
+    padding: var(--wp-space-1) var(--wp-space-3);
+    font: inherit;
+    font-size: var(--wp-font-sm);
+    font-weight: 500;
+    line-height: 1.35;
+    border-radius: var(--wp-radius-sm);
+    cursor: pointer;
+    transition: background-color var(--wp-motion-fast) var(--wp-ease),
+        border-color var(--wp-motion-fast) var(--wp-ease),
+        color var(--wp-motion-fast) var(--wp-ease);
+}
+.conversation-tools .composer-actions button:focus-visible,
+.conversation-tools .quick-phrase-choice:focus-visible,
+.conversation-tools .user-phrase-remove:focus-visible,
+.conversation-tools .said-phrase-forget:focus-visible,
+.conversation-tools .said-phrases-forget-all:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+    position: relative;
+    z-index: 1;
+}
+.conversation-tools .quick-phrase-choice:disabled {
+    opacity: 0.6;
+    cursor: default;
+    transform: none;
+    border-color: var(--wp-border);
+    background: transparent;
+}
+.conversation-tools #ownReplyTranslate {
+    font-weight: 600;
+    color: var(--wp-on-accent);
+    background: var(--wp-accent);
+    border-color: var(--wp-accent);
+}
+.conversation-tools #ownReplyTranslate:hover:not(:disabled) {
+    background: var(--wp-accent-hover);
+    border-color: var(--wp-accent-hover);
+}
+.conversation-tools #ownReplyMic[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wp-accent) 24%, var(--wp-surface));
+    border-color: var(--wp-accent);
+    box-shadow: inset 0 0 0 1px var(--wp-accent);
+    outline: none;
+}
+
+/* Kalıp listesi */
+.conversation-tools #quickPhrasesList {
+    gap: var(--wp-space-2);
+    padding-top: var(--wp-space-1);
+}
+.conversation-tools #quickPhrasesList:empty { display: none; }
+/* Kullanıcı kalıbı + kaldır düğmesi tek parça gibi görünür. */
+.conversation-tools .user-phrase { gap: 0; max-width: 100%; }
+.conversation-tools .user-phrase .quick-phrase-choice {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+.conversation-tools .user-phrase-remove {
+    min-width: var(--wp-control-md);
+    margin-left: -1px;
+    padding: 0 var(--wp-space-2);
+    color: var(--wp-text-secondary);
+    background: var(--wp-raised);
+    border: 1px solid var(--wp-border-control);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+}
+
+/* Yıkıcı eylemler: sakin tehlike tonu; dolgu yalnız üstüne gelince. */
+.conversation-tools .said-phrase-forget,
+.conversation-tools .said-phrases-forget-all {
+    color: var(--wp-danger);
+    background: transparent;
+    border: 1px solid transparent;
+}
+.conversation-tools .said-phrases-forget-all {
+    border-color: color-mix(in srgb, var(--wp-danger) 45%, transparent);
+}
+.conversation-tools .user-phrase-remove:hover,
+.conversation-tools .user-phrase-remove:focus-visible,
+.conversation-tools .said-phrase-forget:hover,
+.conversation-tools .said-phrase-forget:focus-visible,
+.conversation-tools .said-phrases-forget-all:hover,
+.conversation-tools .said-phrases-forget-all:focus-visible {
+    color: var(--wp-danger);
+    background: var(--wp-danger-soft);
+    border-color: var(--wp-danger);
+}
+
+/* "Benim cümlelerim" */
+.conversation-tools .said-phrases {
+    margin-top: var(--wp-space-4);
+    padding-top: var(--wp-space-3);
+    border-top: 1px solid var(--wp-border);
+}
+.conversation-tools .said-phrases h3 {
+    margin: 0 0 var(--wp-space-1);
+    font-size: var(--wp-font-sm);
+    font-weight: 600;
+    color: var(--wp-text);
+}
+.conversation-tools .said-phrases-note {
+    margin: 0 0 var(--wp-space-2);
+    font-size: var(--wp-font-xs);
+    line-height: 1.5;
+    color: var(--wp-text-muted);
+}
+.conversation-tools #saidPhrasesList {
+    gap: var(--wp-space-2);
+    font-size: var(--wp-font-xs);
+}
+.conversation-tools .said-phrase-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--wp-space-1) var(--wp-space-2);
+    padding: var(--wp-space-3);
+    border-radius: var(--wp-radius-md);
+}
+.conversation-tools .said-phrase-card > div { flex: 0 0 100%; min-width: 0; margin: 0; }
+/* Kartta önce okunuş görünür (sesli okunan satır); yabancı yazı ikincil. */
+.conversation-tools .said-phrase-text {
+    font-size: var(--wp-font-sm);
+    font-weight: 500;
+    line-height: 1.45;
+    color: var(--wp-text-secondary);
+    overflow-wrap: anywhere;
+}
+.conversation-tools .said-phrase-card .okunus-text {
+    font-size: var(--wp-font-lg);
+    font-weight: 650;
+    line-height: 1.4;
+    letter-spacing: 0.01em;
+    word-spacing: 0.08em;
+    color: var(--wp-accent-hover);
+    overflow-wrap: anywhere;
+}
+.conversation-tools .said-phrase-meaning {
+    margin: 0 0 var(--wp-space-1);
+    font-size: var(--wp-font-xs);
+    line-height: 1.45;
+    color: var(--wp-text-muted);
+}
+.conversation-tools .said-phrase-card .quick-phrase-choice,
+.conversation-tools .said-phrase-card .said-phrase-forget {
+    min-height: var(--wp-control-sm);
+    font-size: var(--wp-font-xs);
+}
+.conversation-tools .said-phrase-card .said-phrase-forget { margin-left: auto; }
+.conversation-tools .said-phrases-forget-all {
+    min-height: var(--wp-control-sm);
+    margin-top: var(--wp-space-3);
+    font-size: var(--wp-font-xs);
+}
+.conversation-tools .user-phrases-tools {
+    gap: var(--wp-space-2);
+    margin-top: var(--wp-space-3);
+    padding-top: var(--wp-space-3);
+    border-top: 1px solid var(--wp-border);
+}
+.conversation-tools .user-phrases-tools .quick-phrase-choice {
+    min-height: var(--wp-control-sm);
+    font-size: var(--wp-font-xs);
+    color: var(--wp-text-secondary);
+}
+
+/* --------------------------------------------------------------------------
+ * 3. Konuşma akışı: satır içi öneri kutusu ve satır eylemleri
+ * -------------------------------------------------------------------------- */
+.ai-suggestion-box {
+    padding: var(--wp-space-3);
+    border-radius: var(--wp-radius-md);
+    box-shadow: none;
+}
+.ai-suggestion-box .suggestion-toggle {
+    min-height: var(--wp-control-md);
+    padding: 0;
+    gap: var(--wp-space-2);
+    font-size: var(--wp-font-sm);
+}
+.ai-suggestion-box .suggestion-content { margin-top: var(--wp-space-2); }
+.ai-suggestion-box .response-section {
+    margin: var(--wp-space-2) 0 0;
+    padding: var(--wp-space-3);
+}
+.ai-suggestion-box .response-label {
+    margin-bottom: var(--wp-space-1);
+    font-size: var(--wp-font-2xs);
+    line-height: 1.45;
+}
+
+/* Satır eylemleri ve kutu içi küçük düğmeler: tek boy, köşeli. */
+.transcription-item .copy-btn,
+.ai-suggestion-box .copy-btn {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: var(--wp-control-sm);
+    padding: var(--wp-space-1) 10px !important;
+    font-size: var(--wp-font-xs) !important;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    border-radius: var(--wp-radius-sm);
+}
+.transcription-item .copy-btn:hover:not(:disabled),
+.ai-suggestion-box .copy-btn:hover:not(:disabled) {
+    color: var(--wp-text) !important;
+    background: var(--wp-raised) !important;
+    border-color: var(--wp-border-strong) !important;
+    transform: none;
+}
+.transcription-item .copy-btn:focus-visible,
+.ai-suggestion-box .copy-btn:focus-visible,
+.ai-suggestion-box .answer-option-toggle:focus-visible,
+.ai-suggestion-box .suggestion-toggle:focus-visible {
+    outline: 2px solid var(--wp-accent);
+    outline-offset: 2px;
+}
+.transcription-item .copy-btn[aria-pressed="true"],
+.ai-suggestion-box .copy-btn[aria-pressed="true"] {
+    color: var(--wp-text) !important;
+    background: color-mix(in srgb, var(--wp-accent) 24%, var(--wp-surface)) !important;
+    border-color: var(--wp-accent) !important;
+}
+
+/* "Cevap öner" birincil, "Çevir" ikincil. Şablondaki satır içi renkleri ezer. */
+.transcription-item .copy-btn.ai-answer-btn {
+    padding: var(--wp-space-1) var(--wp-space-3) !important;
+    color: var(--wp-on-accent) !important;
+    background: var(--wp-accent) !important;
+    border-color: var(--wp-accent) !important;
+}
+.transcription-item .copy-btn.ai-answer-btn:hover:not(:disabled) {
+    color: var(--wp-on-accent) !important;
+    background: var(--wp-accent-hover) !important;
+    border-color: var(--wp-accent-hover) !important;
+}
+.transcription-item .copy-btn.ai-translate-btn {
+    color: var(--wp-text-secondary) !important;
+    background: transparent !important;
+}
+.transcription-item .copy-btn.ai-translate-btn:hover:not(:disabled) {
+    background: var(--wp-raised) !important;
+}
+
+/* Cevap seçeneği */
+.ai-suggestion-box .answer-option {
+    margin-top: var(--wp-space-2);
+    padding: var(--wp-space-2) var(--wp-space-3) var(--wp-space-3);
+    cursor: default;
+    border-left-width: 1px;
+    border-left-color: var(--wp-border);
+}
+.ai-suggestion-box .answer-option:hover,
+.ai-suggestion-box .answer-option:focus-within {
+    background: var(--wp-surface);
+    border-color: var(--wp-border-strong);
+}
+/* Üst satır: önce tam genişlikte cümle, altında sarılan eylemler. */
+.ai-suggestion-box .answer-option > div:has(> .answer-option-toggle) {
+    flex-wrap: wrap;
+    align-items: center !important;
+    gap: 6px !important;
+}
+/* Cümle düğmesi: metin gibi görünür, tam genişlikte; üstüne gelince belli olur. */
+.ai-suggestion-box .answer-option-toggle {
+    appearance: none;
+    flex: 1 1 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--wp-space-2);
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: var(--wp-control-md);
+    margin: 0 calc(-1 * var(--wp-space-2));
+    padding: 6px var(--wp-space-2);
+    font: inherit;
+    text-align: left;
+    color: var(--wp-text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--wp-radius-sm);
+    cursor: pointer;
+    transition: background-color var(--wp-motion-fast) var(--wp-ease),
+        border-color var(--wp-motion-fast) var(--wp-ease);
+}
+.ai-suggestion-box .answer-option-toggle:hover {
+    background: var(--wp-accent-soft);
+    border-color: color-mix(in srgb, var(--wp-accent) 40%, transparent);
+}
+.ai-suggestion-box .answer-option-toggle:active { background: var(--wp-raised); }
+.ai-suggestion-box .answer-option-toggle .shortcut-chip {
+    flex: 0 0 auto;
+    margin: 0;
+    border-radius: var(--wp-radius-sm);
+    font-size: var(--wp-font-xs);
+}
+.ai-suggestion-box .answer-option-toggle[aria-expanded="true"] .shortcut-chip {
+    color: var(--wp-on-accent);
+    background: var(--wp-accent);
+    border-color: var(--wp-accent);
+}
+.ai-suggestion-box .answer-option-toggle .answer-native-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    opacity: 1;
+    font-size: var(--wp-font-md);
+    line-height: 22px;
+    color: var(--wp-text);
+    overflow-wrap: anywhere;
+}
+.ai-suggestion-box .answer-option .difficulty-badge {
+    margin: 0 var(--wp-space-1) 0 0;
+    padding: 0 var(--wp-space-2);
+    line-height: 20px;
+}
+/* Türkçe anlam satırı (şablonda satır içi stil var). */
+.ai-suggestion-box .answer-option > .response-text {
+    margin-top: var(--wp-space-2) !important;
+    opacity: 1 !important;
+    font-size: var(--wp-font-xs) !important;
+    line-height: 1.5;
+    color: var(--wp-text-secondary);
+}
+
+/* Okunuş bölümü */
+.ai-suggestion-box .answer-option > div[id^="ans-"] {
+    margin-top: var(--wp-space-3) !important;
+    padding-top: var(--wp-space-2) !important;
+    border-top-color: var(--wp-border) !important;
+}
+.ai-suggestion-box .okunus-capsule {
+    margin-top: var(--wp-space-1);
+    padding: 10px var(--wp-space-3);
+    background: var(--wp-accent-soft);
+    border: 1px solid color-mix(in srgb, var(--wp-accent) 38%, transparent);
+    border-radius: var(--wp-radius-md);
+}
+.ai-suggestion-box .okunus-text {
+    font-size: clamp(19px, 1.6vw, 23px);
+    font-weight: 650;
+    line-height: 1.5;
+    letter-spacing: 0.01em;
+    word-spacing: 0.08em;
+    color: var(--wp-accent-hover);
+}
+/* Okunuşun altındaki düğmeler (tema kenar boşluğunu !important ile sıfırlıyor). */
+.ai-suggestion-box .answer-option > div[id^="ans-"] .copy-btn,
+.ai-suggestion-box .response-section.okunus-capsule > .copy-btn {
+    margin-top: var(--wp-space-2) !important;
+}
+.ai-suggestion-box .pronunciation-feedback {
+    gap: var(--wp-space-1);
+    margin-left: var(--wp-space-2);
+    vertical-align: top;
+}
+.ai-suggestion-box .pronunciation-feedback .copy-btn {
+    min-width: 0;
+    min-height: var(--wp-control-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reading-overlay button,
+    .reading-overlay .reading-group,
+    .conversation-tools button,
+    .ai-suggestion-box .answer-option-toggle { transition: none; }
+}

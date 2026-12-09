@@ -128,12 +128,51 @@
         ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; }
         @media (max-width: 360px) {
             .hud-brand { gap: 7px; }
-            #hudConnection { font-size: 9px; }
+            #hudConnection { font-size: 10px; }
             #body { padding: 12px 16px; }
             body.game-locked .translation-text { font-size: min(var(--hud-font), 18px); }
             body.game-locked .hud-brand strong { font-size: 10px; }
-            body.game-locked .hud-footer { font-size: 8px; padding-inline: 12px; }
-            body.game-locked #lockBtn { font-size: 8px; }
+            body.game-locked .hud-footer { font-size: 10px; padding-inline: 12px; }
+            body.game-locked #lockBtn { font-size: 10px; }
+        }
+        /* Okunabilirlik ve yer kullanimi duzeltmeleri (yalniz gorunum; ustteki kurallari ezer).
+           En kucuk yazi 11px, tiklama hedefi en az 26px, kontrol kosesi tema yaricapi. */
+        .hud-live, #aiBtn, .hud-settings, .hud-settings p, .hud-footer, #lockBtn, .said-note, .group-meta, .cockpit-head, #phraseStrip button, body.game-locked .hud-footer, body.game-locked #lockBtn { font-size: var(--wp-font-2xs); }
+        #lockBtn { min-height: 26px; border-radius: var(--wp-radius-sm); }
+        .option-actions button, .cockpit-head button, #sayForm button { min-height: 26px; padding: 2px 10px; font-size: var(--wp-font-2xs); }
+        #phraseStrip button { min-height: 26px; }
+        #sayForm input { min-height: 32px; }
+        .okunus-label, .okunus-text, .reply-text, .cockpit-okunus { overflow-wrap: anywhere; }
+        /* Secenek buyutulmusken (kilitsiz) alt krom gizlenir ki buyuk okunus sigsin; Esc ile geri gelir. */
+        body.option-zoom:not(.game-locked) #sayForm, body.option-zoom:not(.game-locked) #phraseStrip, body.option-zoom:not(.game-locked) .hud-settings:not([open]) { display: none; }
+        /* Kilitte dikey bosluk ceviriye kalsin. */
+        body.game-locked #dragHeader { min-height: 26px; padding: 6px 16px 0; }
+        body.game-locked #body { padding: 6px 18px; }
+        body.game-locked .hud-footer { padding: 2px 12px 6px 16px; }
+        body.game-locked #lockBtn { padding: 3px 8px; }
+        /* Alcak pencere (varsayilan 520x240): baslik/form/altbilgi kompakt. */
+        @media (max-height: 300px) {
+            #dragHeader { min-height: 30px; padding: 4px 12px 0 16px; }
+            #body { padding: 8px 18px; gap: var(--wp-space-2); }
+            #cockpitCard { margin: 2px 12px 0; padding: 6px 10px; }
+            #sayForm, #phraseStrip { padding: 0 16px 4px; }
+            #sayForm input { min-height: 28px; padding-block: 3px; }
+            .hud-settings { padding: 0 16px 3px; }
+            .hud-settings[open] { max-height: 55%; overflow-y: auto; }
+            .hud-footer { padding: 3px 12px 4px 16px; }
+            #lockBtn { padding: 3px 10px; }
+            body.game-locked #dragHeader { min-height: 22px; padding: 4px 14px 0; }
+            body.game-locked #body { padding: 4px 16px; }
+            body.game-locked .hud-footer { padding: 1px 10px 4px 14px; }
+            /* Kart acikken (kilitsiz) altbilgi pencere disina tasmasin: kart kuculebilir, ikincil krom gizlenir. */
+            body:not(.game-locked):has(#cockpitCard:not([hidden])) #phraseStrip, body:not(.game-locked):has(#cockpitCard:not([hidden])) .hud-settings:not([open]) { display: none; }
+            body:not(.game-locked):has(#cockpitCard:not([hidden])) #cockpitCard { flex-shrink: 1; min-height: 0; max-height: none; margin-bottom: var(--wp-space-1); }
+            body:not(.game-locked):has(#cockpitCard:not([hidden])) #body { padding-block: 0; }
+        }
+        /* Cok dar pencere: 10px kabul; buyuk okunus iki satiri gecmesin diye sinirlanir. */
+        @media (max-width: 360px) {
+            #hudConnection, body.game-locked .hud-brand strong, body.game-locked .hud-footer, body.game-locked #lockBtn { font-size: 10px; }
+            .group-current, .okunus-box.zoomed .okunus-text, .cockpit-okunus { font-size: min(calc(var(--hud-font) + 2px), 26px); }
         }
         @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style>
