@@ -55,7 +55,7 @@
         .hud-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
         .hud-mark { width: 19px; height: 19px; color: var(--primary); flex-shrink: 0; }
         .hud-brand strong { font-size: 11px; font-weight: 650; letter-spacing: .035em; }
-        .hud-live { display: flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 10px; }
+        .hud-live { display: flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 11px; }
         .status-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--wp-text-muted); flex-shrink: 0; }
         .status-dot.connected { background: var(--wp-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wp-success) 10%, transparent); }
         #closeBtn { display: grid; place-items: center; width: 25px; height: 25px; padding: 5px; border: 0; border-radius: 7px; color: var(--text-secondary); background: transparent; }
@@ -65,14 +65,14 @@
         .translation-text { order: -1; color: var(--text-main); font-size: var(--hud-font); font-weight: 550; line-height: 1.35; letter-spacing: -.02em; overflow-wrap: anywhere; }
         .transcript-text { color: var(--text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--wp-accent) 50%, transparent); }
         .translation-pending { color: var(--text-secondary); font-size: 16px; font-weight: 400; }
-        #aiBtn { align-self: flex-start; border: 0; background: transparent; padding: 2px 0; color: var(--text-secondary); font-size: 10px; }
+        #aiBtn { align-self: flex-start; border: 0; background: transparent; padding: 2px 0; color: var(--text-secondary); font-size: 11px; }
         #aiBtn:hover:not(:disabled) { color: var(--primary); }
         .okunus-box { padding: 10px 12px; background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 10px; }
         .okunus-label, .reply-text { font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
         .okunus-text { font-size: 18px; line-height: 1.5; color: var(--primary); margin: 5px 0; }
         .empty-hint { margin: auto 0; font-size: 12px; line-height: 1.65; color: var(--text-secondary); }
         .empty-hint strong { display: block; margin-bottom: 7px; font-size: 21px; font-weight: 550; letter-spacing: -.02em; color: var(--text-main); }
-        .hud-settings { flex-shrink: 0; padding: 0 20px 8px; font-size: 10px; color: var(--text-secondary); }
+        .hud-settings { flex-shrink: 0; padding: 0 20px 8px; font-size: 11px; color: var(--text-secondary); }
         .hud-settings summary { cursor: pointer; width: fit-content; }
         .hud-settings[open] { padding-top: 8px; background: color-mix(in srgb, var(--wp-raised) 50%, transparent); border-top: 1px solid var(--border-color); }
         .hud-settings .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 12px 0; }
@@ -81,26 +81,26 @@
         .hud-settings input[type=range] { appearance: none; width: 84px; height: 18px; min-height: 18px; padding: 0; border: 0; background: transparent; box-shadow: none; }
         .hud-settings input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: var(--border-strong); }
         .hud-settings input[type=range]::-webkit-slider-thumb { appearance: none; width: 11px; height: 11px; margin-top: -4px; background: var(--primary); border: 2px solid var(--wp-text); border-radius: 50%; }
-        .hud-settings p { margin: 8px 0 4px; font-size: 10px; line-height: 1.5; }
-        .hud-footer { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 8px 20px; border-top: 1px solid color-mix(in srgb, var(--wp-text) 7%, transparent); font-size: 10px; color: var(--text-secondary); }
-        #lockBtn { padding: 6px 11px; color: var(--wp-text); border: 1px solid color-mix(in srgb, var(--wp-accent) 35%, transparent); border-radius: 20px; background: color-mix(in srgb, var(--wp-accent) 12%, transparent); font-size: 10px; font-weight: 600; white-space: nowrap; }
+        .hud-settings p { margin: 8px 0 4px; font-size: 11px; line-height: 1.5; }
+        .hud-footer { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 8px 20px; border-top: 1px solid color-mix(in srgb, var(--wp-text) 7%, transparent); font-size: 11px; color: var(--text-secondary); }
+        #lockBtn { padding: 6px 11px; color: var(--wp-text); border: 1px solid color-mix(in srgb, var(--wp-accent) 35%, transparent); border-radius: 20px; background: color-mix(in srgb, var(--wp-accent) 12%, transparent); font-size: 11px; font-weight: 600; white-space: nowrap; }
         #lockBtn:hover:not(:disabled) { background: color-mix(in srgb, var(--wp-accent) 23%, transparent); }
         body.hide-original .transcript-text { display: none; }
         body.game-locked .hud-settings, body.game-locked #closeBtn, body.game-locked #aiBtn, body.game-locked .transcript-text, body.game-locked #answerArea { display: none; }
         body.game-locked #dragHeader { -webkit-app-region: no-drag; min-height: 32px; padding: 8px 16px 2px; }
         body.game-locked #body { padding: 12px 18px; justify-content: safe center; }
-        body.game-locked .hud-footer { border-color: transparent; padding: 3px 16px 9px; font-size: 9px; }
-        body.game-locked #lockBtn { border: 0; padding: 3px 6px; background: color-mix(in srgb, var(--wp-text) 5%, transparent); color: var(--text-secondary); font-size: 9px; font-weight: 400; }
+        body.game-locked .hud-footer { border-color: transparent; padding: 3px 16px 9px; font-size: 11px; }
+        body.game-locked #lockBtn { border: 0; padding: 3px 6px; background: color-mix(in srgb, var(--wp-text) 5%, transparent); color: var(--text-secondary); font-size: 11px; font-weight: 400; }
         /* Konusma kokpiti: canli onizleme, secenek eylemleri, buyuk okunus karti. */
         .partial-preview { order: -2; color: var(--text-muted); font-size: 12px; font-style: italic; line-height: 1.5; overflow-wrap: anywhere; }
         body.hide-original .partial-preview, body.game-locked .partial-preview { display: none; }
         /* Suzulen (halusinasyon sanilan) metin: soluk tek satir; tiklaninca geri alinir. */
-        #filteredLine { display: block; width: 100%; padding: 1px 16px; border: 0; background: transparent; color: var(--text-muted); font-size: 10px; text-align: left; opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+        #filteredLine { display: block; width: 100%; padding: 1px 16px; border: 0; background: transparent; color: var(--text-muted); font-size: 11px; text-align: left; opacity: .7; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
         #filteredLine[hidden], body.game-locked #filteredLine { display: none; }
         .opt-num { margin-right: 6px; color: var(--text-muted); font-weight: 650; }
         .okunus-box.partial { opacity: .8; }
         .option-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-        .option-actions button, .cockpit-head button, #sayForm button { padding: 2px 9px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 10px; }
+        .option-actions button, .cockpit-head button, #sayForm button { padding: 2px 9px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 11px; }
         .option-actions button:hover:not(:disabled), .cockpit-head button:hover, #sayForm button:hover:not(:disabled) { color: var(--text-main); background: var(--bg-raised); }
         body.option-zoom .transcript-text, body.option-zoom .translation-text, body.option-zoom .partial-preview, body.option-zoom #aiBtn, body.option-zoom .okunus-box:not(.zoomed) { display: none; }
         .okunus-box.zoomed .okunus-text { font-size: calc(var(--hud-font) + 6px); line-height: 1.3; }
@@ -114,13 +114,13 @@
         /* Sik soylenen cumleler: kucuk, sabit serit (AI/kredi yok). */
         #phraseStrip { flex-shrink: 0; display: flex; gap: 6px; padding: 0 20px 6px; }
         #phraseStrip[hidden], body.game-locked #phraseStrip { display: none; }
-        #phraseStrip button { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 10px; text-align: left; }
+        #phraseStrip button { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 11px; text-align: left; }
         #phraseStrip button:hover { color: var(--text-main); background: var(--bg-raised); }
-        .said-note { margin-top: 4px; font-size: 10px; color: var(--text-muted); overflow-wrap: anywhere; }
-        .group-meta { margin-top: 2px; font-size: 10px; font-weight: 400; color: var(--text-muted); }
+        .said-note { margin-top: 4px; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+        .group-meta { margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--text-muted); }
         #cockpitCard { flex-shrink: 0; max-height: 60%; overflow-y: auto; margin: 4px 16px 0; padding: 10px 12px; background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 10px; }
         #cockpitCard[hidden] { display: none; }
-        .cockpit-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 10px; color: var(--text-secondary); }
+        .cockpit-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
         .cockpit-okunus { margin: 4px 0; font-size: calc(var(--hud-font) + 4px); font-weight: 600; line-height: 1.3; color: var(--primary); overflow-wrap: anywhere; }
         #sayForm { flex-shrink: 0; display: flex; gap: 6px; padding: 0 20px 6px; }
         #sayForm input { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; font-size: 11px; color: var(--text-main); background: var(--wp-surface); border: 1px solid var(--border-color); border-radius: 7px; }
@@ -133,12 +133,51 @@
         ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; }
         @media (max-width: 360px) {
             .hud-brand { gap: 7px; }
-            #hudConnection { font-size: 9px; }
+            #hudConnection { font-size: 11px; }
             #body { padding: 12px 16px; }
             body.game-locked .translation-text { font-size: min(var(--hud-font), 18px); }
-            body.game-locked .hud-brand strong { font-size: 10px; }
-            body.game-locked .hud-footer { font-size: 8px; padding-inline: 12px; }
-            body.game-locked #lockBtn { font-size: 8px; }
+            body.game-locked .hud-brand strong { font-size: 11px; }
+            body.game-locked .hud-footer { font-size: 11px; padding-inline: 12px; }
+            body.game-locked #lockBtn { font-size: 11px; }
+        }
+        /* Okunabilirlik ve yer kullanimi duzeltmeleri (yalniz gorunum; ustteki kurallari ezer).
+           En kucuk yazi 11px, tiklama hedefi en az 26px, kontrol kosesi tema yaricapi. */
+        .hud-live, #aiBtn, .hud-settings, .hud-settings p, .hud-footer, #lockBtn, .said-note, .group-meta, .cockpit-head, #phraseStrip button, body.game-locked .hud-footer, body.game-locked #lockBtn { font-size: var(--wp-font-2xs); }
+        #lockBtn { min-height: 26px; border-radius: var(--wp-radius-sm); }
+        .option-actions button, .cockpit-head button, #sayForm button { min-height: 26px; padding: 2px 10px; font-size: var(--wp-font-2xs); }
+        #phraseStrip button { min-height: 26px; }
+        #sayForm input { min-height: 32px; }
+        .okunus-label, .okunus-text, .reply-text, .cockpit-okunus { overflow-wrap: anywhere; }
+        /* Secenek buyutulmusken (kilitsiz) alt krom gizlenir ki buyuk okunus sigsin; Esc ile geri gelir. */
+        body.option-zoom:not(.game-locked) #sayForm, body.option-zoom:not(.game-locked) #phraseStrip, body.option-zoom:not(.game-locked) .hud-settings:not([open]) { display: none; }
+        /* Kilitte dikey bosluk ceviriye kalsin. */
+        body.game-locked #dragHeader { min-height: 26px; padding: 6px 16px 0; }
+        body.game-locked #body { padding: 6px 18px; }
+        body.game-locked .hud-footer { padding: 2px 12px 6px 16px; }
+        body.game-locked #lockBtn { padding: 3px 8px; }
+        /* Alcak pencere (varsayilan 520x240): baslik/form/altbilgi kompakt. */
+        @media (max-height: 300px) {
+            #dragHeader { min-height: 30px; padding: 4px 12px 0 16px; }
+            #body { padding: 8px 18px; gap: var(--wp-space-2); }
+            #cockpitCard { margin: 2px 12px 0; padding: 6px 10px; }
+            #sayForm, #phraseStrip { padding: 0 16px 4px; }
+            #sayForm input { min-height: 28px; padding-block: 3px; }
+            .hud-settings { padding: 0 16px 3px; }
+            .hud-settings[open] { max-height: 55%; overflow-y: auto; }
+            .hud-footer { padding: 3px 12px 4px 16px; }
+            #lockBtn { padding: 3px 10px; }
+            body.game-locked #dragHeader { min-height: 22px; padding: 4px 14px 0; }
+            body.game-locked #body { padding: 4px 16px; }
+            body.game-locked .hud-footer { padding: 1px 10px 4px 14px; }
+            /* Kart acikken (kilitsiz) altbilgi pencere disina tasmasin: kart kuculebilir, ikincil krom gizlenir. */
+            body:not(.game-locked):has(#cockpitCard:not([hidden])) #phraseStrip, body:not(.game-locked):has(#cockpitCard:not([hidden])) .hud-settings:not([open]) { display: none; }
+            body:not(.game-locked):has(#cockpitCard:not([hidden])) #cockpitCard { flex-shrink: 1; min-height: 0; max-height: none; margin-bottom: var(--wp-space-1); }
+            body:not(.game-locked):has(#cockpitCard:not([hidden])) #body { padding-block: 0; }
+        }
+        /* Cok dar pencere: en kucuk yazi yine 11px; buyuk okunus iki satiri gecmesin diye sinirlanir. */
+        @media (max-width: 360px) {
+            #hudConnection, body.game-locked .hud-brand strong, body.game-locked .hud-footer, body.game-locked #lockBtn { font-size: 11px; }
+            .group-current, .okunus-box.zoomed .okunus-text, .cockpit-okunus { font-size: min(calc(var(--hud-font) + 2px), 26px); }
         }
         @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style>
