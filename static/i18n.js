@@ -167,6 +167,10 @@
         'Akıl Yürütme': 'Reasoning', 'En Son Sohbet': 'Latest chat', 'Büyük Kodlama': 'Large coding',
         'Gelişmiş Kodlama': 'Advanced coding', 'Sessizlik Süresi (saniye)': 'Silence duration (seconds)',
         'VAD Hassasiyeti': 'VAD sensitivity', 'Canlı önizleme': 'Live preview',
+        'Kısa cümlede erken kes (daha hızlı cevap)': 'Cut short sentences early (faster reply)',
+        'Cümle sonu işaretiyle biten kısa cümlelerde 1,2 sn sessizliği beklemez. Canlı önizleme açıkken çalışır.': 'Does not wait for the 1.2 s silence after short sentences that end with sentence punctuation. Works while live preview is on.',
+        'Canlı önizleme kapalı olduğu için erken kesim çalışmıyor.': 'Early cut is inactive because live preview is off.',
+        'Erken kesim ayarı kaydedilemedi': 'Could not save the early cut setting',
         'Karşı taraf konuşurken metni anlık göster (yavaş donanımda kapatın)': 'Show text while the other party is speaking (disable on slow hardware)',
         'Temizle': 'Clear', 'Toplam Kayıt': 'Total records', 'Süre': 'Duration',
         'ASR p95': 'ASR p95', 'Çeviri p95': 'Translation p95', 'KARŞI TARAF': 'OTHER PARTY',
@@ -803,7 +807,55 @@
         'Önce ana pencerede cevap dilini seç': 'First choose the reply language in the main window',
         'Çeviri zaman aşımına uğradı': 'Translation timed out',
         'Çeviri isteği başarısız; tekrar dene': 'Translation request failed; try again',
-        'Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 9 Söyledim. Seçenek yokken 1–3 sık cümleyi açar. Kenarlıksız pencere modu önerilir.': 'Drag by the title bar, resize from the edges. Ctrl+Shift+O: show/hide. Ctrl+Shift+L: game lock; only the translation is visible. Ctrl+Shift+F1: “I don’t understand” phrase. 1–4: enlarge an option, Space/←→: pronunciation groups, Esc: close. In game (when opened from the tray): Ctrl+Shift+1–4 enlarge, 5 next group, 0 request a reply, 9 I said it. With no options, 1–3 opens a frequent sentence. Borderless window mode is recommended.'
+        'Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 9 Söyledim. Seçenek yokken 1–3 sık cümleyi açar. Kenarlıksız pencere modu önerilir.': 'Drag by the title bar, resize from the edges. Ctrl+Shift+O: show/hide. Ctrl+Shift+L: game lock; only the translation is visible. Ctrl+Shift+F1: “I don’t understand” phrase. 1–4: enlarge an option, Space/←→: pronunciation groups, Esc: close. In game (when opened from the tray): Ctrl+Shift+1–4 enlarge, 5 next group, 0 request a reply, 9 I said it. With no options, 1–3 opens a frequent sentence. Borderless window mode is recommended.',
+        'Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle. 7–9: sık cümleyi aç. Kenarlıksız pencere modu önerilir.': 'Drag by the title bar, resize from the edges. Ctrl+Shift+O: show/hide. Ctrl+Shift+L: game lock; only the translation is visible. Ctrl+Shift+F1: “I don’t understand” phrase. 1–4: enlarge an option, Space/←→: pronunciation groups, Esc: close. In game (when opened from the tray): Ctrl+Shift+1–4 enlarge, 5 next group, 0 request a reply, 6 I said it, 7–9 frequent sentence. 7–9: open a frequent sentence. Borderless window mode is recommended.',
+
+        // --- Tur 7-9 metinleri ---
+        // Ortam ve seçenek sayısı
+        'Ortam': 'Setting',
+        'Yok': 'None',
+        'Restoran': 'Restaurant',
+        'Otel': 'Hotel',
+        'Doktor': 'Doctor',
+        'Alışveriş': 'Shopping',
+        'Yolculuk': 'Travel',
+        'İş': 'Work',
+        'Oyun sohbeti': 'Game chat',
+        'Cevap önerileri bu ortama uygun hazırlanır.': 'Reply suggestions are tailored to this setting.',
+        'Seçenek sayısı': 'Number of options',
+        '2 (daha hızlı)': '2 (faster)',
+        '2 seçenek daha az bekletir ve daha az AI kredisi harcar.': '2 options mean less waiting and fewer AI credits.',
+        // Durum ve kredi göstergesi
+        'Geçersiz durum yanıtı': 'Invalid status response',
+        'Sunucu durumu alınamadı. Bağlantıyı kontrol edip sayfayı yenileyin.': 'Could not get the server status. Check the connection and reload the page.',
+        'Sayaçlar yeni yakalama oturumunda sıfırlanır.': 'Counters reset with each new capture session.',
+        // Okunuş düzeltme ve oturum özeti
+        'düzelt': 'edit',
+        '✎ düzelt': '✎ edit',
+        'Okunuşu düzelt': 'Correct pronunciation',
+        'Okunuşu elle düzelt; düzeltme terim sözlüğüne eklenir': 'Correct the pronunciation manually; the correction is added to the glossary',
+        'Bu seçeneğin çeviri metni yok; okunuş kaydedilemez.': 'This option has no translated text; the pronunciation cannot be saved.',
+        'Okunuş boş olamaz.': 'Pronunciation cannot be empty.',
+        'Sözlük kaydı kabul edilmedi (sınır ya da yinelenen kaynak olabilir).': 'The glossary entry was rejected (limit reached or duplicate source).',
+        'Okunuş düzeltmesi sözlüğe eklendi; editördeki kaydedilmemiş değişiklikleri kaydederseniz o kaydın üzerine yazılır.': 'The pronunciation correction was added to the glossary; saving unsaved changes in the editor will overwrite that entry.',
+        'Okunuş düzeltildi ve sözlüğe eklendi': 'Pronunciation corrected and added to the glossary',
+        'Özeti kapat': 'Close summary',
+        'Dışa aktar (JSON)': 'Export (JSON)',
+        // Süzülen metin, çeviri servisi, dil kilidi
+        'geri al': 'undo',
+        'Geri al': 'Undo',
+        '↩ geri al': '↩ undo',
+        'Tıkla: geri al': 'Click: undo',
+        'Geri alınıyor…': 'Restoring…',
+        'Geri alınamadı': 'Could not restore',
+        'Süzülen metin geri alınamadı': 'Could not restore the filtered text',
+        'Halüsinasyon filtresi henüz metin süzmedi': 'The hallucination filter has not filtered any text yet',
+        'Çeviri servisi': 'Translation service',
+        'Kilitle': 'Lock',
+        'Dil kilidi önerisini kapat': 'Dismiss language lock suggestion',
+        // Prova ve overlay
+        "Prova için Türkçe ses bulunamadı (Windows Ayarlar → Zaman ve Dil → Konuşma'dan Türkçe ses ekleyin)": 'No Turkish voice found for rehearsal (add a Turkish voice under Windows Settings → Time & Language → Speech)',
+        'Bu numarada sık cümle yok': 'No frequent sentence on this number'
     });
 
     const ATTRIBUTE_NAMES = ['placeholder', 'title', 'aria-label'];
@@ -949,7 +1001,43 @@
             [/^ASR (.+?) · AI (ilk )?(.+)$/u, (match, asr, first, ai) => `ASR ${seconds(asr)} · AI ${first ? 'first ' : ''}${seconds(ai)}`],
             [/^Gecikme p50\/p95 · Transkripsiyon (.+?)(?: · AI ilk seçenek (.+?))? · AI toplam (.+)$/u,
                 (match, asr, first, total) => `Latency p50/p95 · Transcription ${seconds(asr)}${first ? ` · AI first option ${seconds(first)}` : ''} · AI total ${seconds(total)}`],
-            [/^Akış: kapalı \(≈(\d+) dk sonra yeniden denenecek\)$/u, 'Streaming: off (retrying in ≈$1 min)']
+            [/^Akış: kapalı \(≈(\d+) dk sonra yeniden denenecek\)$/u, 'Streaming: off (retrying in ≈$1 min)'],
+            // --- Tur 7-9: kredi göstergesi, süzülen metin, DeepL durumu, dil kilidi ---
+            [/^AI: (\d+) çağrı · (\d+) ücretsiz$/u, 'AI: $1 calls · $2 free'],
+            [/^((?:AI: \d+ çağrı · \d+ ücretsiz)|(?:Süzülen: \d+))\. ([\s\S]+)$/u,
+                (match, head, rest) => `${inner(head)}. ${rest.split('. ').map(inner).join('. ')}`],
+            [/^Ücretli AI çağrısı: (\d+) · Önbellek: (\d+) · Tekrar kullanım: (\d+)$/u, 'Paid AI calls: $1 · Cache: $2 · Reused: $3'],
+            [/^Token: giriş (\S+) · çıkış (\S+)( \(tahmini\))?$/u,
+                (match, input, output, estimated) => `Tokens: input ${input} · output ${output}${estimated ? ' (estimated)' : ''}`],
+            [/^Süzülen: (\d+)$/u, 'Filtered: $1'],
+            [/^Halüsinasyon filtresi · (.+)$/u, 'Hallucination filter · $1'],
+            [/^süzüldü: ([\s\S]*)$/u, 'filtered: $1'],
+            [/^Süzülen metni geri al: ([\s\S]+)$/u, 'Restore filtered text: $1'],
+            [/^Süzülen metin geri alınamadı: ([\s\S]+)$/u, (match, detail) => `Could not restore the filtered text: ${inner(detail)}`],
+            [/^Tıkla: geri al \((.+)\)$/u, 'Click: undo ($1)'],
+            [/^(.+) kotası doldu; çeviriler kota yenilenene ya da servis değişene kadar gelmeyecek\.$/u,
+                (match, name) => `${inner(name)} quota exhausted; translations will not arrive until the quota renews or the service changes.`],
+            [/^(.+) anahtarı geçersiz; Ayarlar → Çeviri Servisi'nden anahtarı kontrol et\.$/u,
+                (match, name) => `${inner(name)} key is invalid; check the key under Settings → Translation Service.`],
+            [/^(.+) kısa süreliğine hız sınırında; (?:≈(\d+) sn sonra|biraz sonra) yeniden denenecek\.$/u,
+                (match, name, wait) => `${inner(name)} is briefly rate-limited; retrying ${wait ? `in ≈${wait} s` : 'shortly'}.`],
+            [/^Kalan kota: (.+) \/ (.+) karakter \(%(\d+)\)$/u, 'Remaining quota: $1 / $2 characters ($3%)'],
+            [/^Erken kesim ayarı kaydedilemedi: (.+)$/u, (match, detail) => `Could not save the early cut setting: ${inner(detail)}`],
+            [/^Erken kesim: (\d+)$/u, 'Early cuts: $1'],
+            [/^Giriş dilini (.+) olarak kilitle \(daha hızlı ve isabetli\)$/u,
+                (match, label) => `Lock the input language to ${inner(label)} (faster and more accurate)`],
+            // --- Okunuş düzeltme, oturum özeti, seçenek sayısı ---
+            [/^(\d+)\. seçeneğin okunuşunu düzelt$/u, 'Correct the pronunciation of option $1'],
+            [/^Bu oturumda söylediklerin \((\d+)\)$/u, 'What you said this session ($1)'],
+            [/^Okunuş en fazla (\d+) karakter olabilir\.$/u, 'Pronunciation can be at most $1 characters.'],
+            [/^Bu cümle sözlük için çok uzun \(en fazla (\d+) karakter\); düzeltme yalnız bu ekranda kalır\.$/u,
+                'This sentence is too long for the glossary (max $1 characters); the correction stays on this screen only.'],
+            [/^Terim sözlüğü dolu \(en fazla (\d+) satır\)\. Ayarlar → Terim Sözlüğü'nden birkaç satır silip tekrar dene\.$/u,
+                'The glossary is full (max $1 lines). Delete a few lines under Settings → Glossary and try again.'],
+            [/^1–(\d+) ile okuma modunu aç · Esc ile kapat$/u, 'Press 1–$1 to open reading mode · Esc to close'],
+            [/^1–(\d+) ile seçenek değiştir · Tek grupta Boşluk\/→ sonraki, ← önceki · Prova sırasında Esc provayı durdurur · Esc ile kapat$/u,
+                'Switch options with 1–$1 · In single group, Space/→ next, ← previous · During rehearsal Esc stops it · Esc to close'],
+            [/^(\d+) seçenek hazır · (Ctrl\+Shift\+[\d–]+)$/u, '$1 suggestions ready · $2']
         ];
         for (const [pattern, replacement] of patterns) {
             if (pattern.test(value)) return value.replace(pattern, replacement);

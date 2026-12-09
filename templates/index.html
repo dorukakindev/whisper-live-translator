@@ -2424,6 +2424,17 @@
                                 style="width:20px; height:20px; flex-shrink:0;">
                         </label>
                     </div>
+                    <div class="setting-item" id="earlyCutSetting">
+                        <label style="display:flex; align-items:center; justify-content:space-between;">
+                            <span>Kısa cümlede erken kes (daha hızlı cevap)
+                                <span style="display:block; font-size:11px; color:var(--text-muted); font-weight:400;">Cümle sonu işaretiyle biten kısa cümlelerde 1,2 sn sessizliği beklemez. Canlı önizleme açıkken çalışır.</span>
+                                <span id="earlyCutWarning" role="status" hidden style="display:block; font-size:11px; color:var(--warning, #d97706); font-weight:400;">Canlı önizleme kapalı olduğu için erken kesim çalışmıyor.</span>
+                            </span>
+                            <input type="checkbox" id="earlyCutEnabled" data-on-change="toggleEarlyCut()"
+                                aria-describedby="earlyCutWarning"
+                                style="width:20px; height:20px; flex-shrink:0;">
+                        </label>
+                    </div>
                 </div>
 
                 <!-- Temizle Butonu -->
@@ -2572,7 +2583,7 @@
                     </form></details>
                     <details id="quickPhrasesPanel" class="main-quick-phrases" data-on-toggle="loadSaidPhrasesWhenOpen(this)"><summary>Hızlı kalıplar <span id="quickPhrasesLang"></span><span class="quick-hint">Tekrar eder misin? · Daha yavaş lütfen</span></summary><div id="quickPhrasesList"></div>
                         <section class="said-phrases" aria-labelledby="saidPhrasesTitle"><h3 id="saidPhrasesTitle">Benim cümlelerim</h3><p class="said-phrases-note">Söylediğin cümleler bu bilgisayarda saklanır; Temizle bunları silmez.</p><div id="saidPhrasesList" aria-live="polite"></div><button type="button" class="said-phrases-forget-all" data-on-click="forgetAllSaidPhrases(this)">Tüm cümlelerimi sil</button></section>
-                        <div class="user-phrases-tools"><button type="button" class="quick-phrase-choice" data-on-click="exportUserPhrases()">Kalıplarımı dışa aktar</button><button type="button" class="quick-phrase-choice" data-on-click="openUserPhrasesImport()">İçe aktar</button><input type="file" id="userPhrasesImport" accept="application/json,.json" hidden data-on-change="importUserPhrases(this)"></div></details>
+                        <div class="user-phrases-tools"><button type="button" class="quick-phrase-action" data-on-click="exportUserPhrases()">Kalıplarımı dışa aktar</button><button type="button" class="quick-phrase-action" data-on-click="openUserPhrasesImport()">İçe aktar</button><input type="file" id="userPhrasesImport" accept="application/json,.json" hidden data-on-change="importUserPhrases(this)"></div></details>
                 </div>
                 <div class="reply-cockpit-options" id="replyCockpitOptions">
                     <div class="reply-cockpit-empty"><span class="reply-empty-symbol" aria-hidden="true">Aa</span><strong>Cevabın burada hazırlanacak</strong><span>Gelen konuşmada Cevap öner düğmesine bas.<br>Yabancı dil bilmeden, okunuşu takip ederek yanıt ver.</span></div>
@@ -2674,6 +2685,11 @@
             if (typeof snapshot.partial_enabled === 'boolean') {
                 const partial = document.getElementById('partialEnabled');
                 if (partial) partial.checked = snapshot.partial_enabled;
+                if (typeof renderEarlyCutAvailability === 'function') renderEarlyCutAvailability(snapshot.partial_enabled);
+            }
+            if (typeof snapshot.early_cut_enabled === 'boolean') {
+                const earlyCut = document.getElementById('earlyCutEnabled');
+                if (earlyCut) earlyCut.checked = snapshot.early_cut_enabled;
             }
             syncSilenceSlider();
         }
@@ -3110,7 +3126,7 @@
         // Konuşmacıları sıfırla
         async function resetSpeakers() {
             if (_speakerResetInFlight) return false;
-            if (!confirm('Tüm konuşmacı bilgileri sıfırlanacak. Emin misiniz?')) {
+            if (!confirm(typeof uiText === 'function' ? uiText('Tüm konuşmacı bilgileri sıfırlanacak. Emin misiniz?') : 'Tüm konuşmacı bilgileri sıfırlanacak. Emin misiniz?')) {
                 return false;
             }
 
@@ -4043,9 +4059,6 @@
             socket.on('transcription_filtered', data => {
                 if (typeof showFilteredTranscript === 'function') showFilteredTranscript(data);
             });
-            socket.on('transcriptions_cleared', () => {
-                if (typeof clearFilteredTranscripts === 'function') clearFilteredTranscripts();
-            });
             // Ceviri saglayici durumu (DeepL kota/anahtar/hiz siniri).
             socket.on('translation_provider_status', data => {
                 if (typeof renderTranslationProviderStatus === 'function') renderTranslationProviderStatus(data);
@@ -4083,6 +4096,8 @@
                 if (data.instance_id && _backendInstanceId
                         && data.instance_id !== _backendInstanceId) return;
                 invalidateTranscriptSearch();
+                // Suzulen (soluk) satirlar da temizlenen listeyle gider.
+                if (typeof clearFilteredTranscripts === 'function') clearFilteredTranscripts();
                 _clearedThroughId = Math.max(_clearedThroughId, Number(data.cleared_through) || 0);
                 if (Number.isInteger(data.conversation_generation)) {
                     _conversationGeneration = data.conversation_generation;
@@ -4318,6 +4333,11 @@
             saveGlossary(false);
             const partialCb = document.getElementById('partialEnabled');
             if (partialCb && whisperStorage.getItem('partialEnabled') !== null) togglePartial();
+            const earlyCutCb = document.getElementById('earlyCutEnabled');
+            if (earlyCutCb && whisperStorage.getItem('earlyCutEnabled') !== null) {
+                earlyCutCb.checked = whisperStorage.getItem('earlyCutEnabled') === 'true';
+                toggleEarlyCut();
+            }
             const cheapCb = document.getElementById('cheapModeEnabled');
             if (cheapCb && whisperStorage.getItem('cheapModeEnabled') !== null) toggleCheapMode();
             const aiResponseCb = document.getElementById('aiResponseEnabled');
@@ -5280,7 +5300,7 @@
 
         // Transcription'ları temizle
         async function clearTranscriptions() {
-            if (!confirm('Listedeki kayıtlar temizlenecek ve geri yüklenmeyecek. Eski metinler diskteki transkript dosyalarından silinmez. Emin misiniz?')) {
+            if (!confirm(typeof uiText === 'function' ? uiText('Listedeki kayıtlar temizlenecek ve geri yüklenmeyecek. Eski metinler diskteki transkript dosyalarından silinmez. Emin misiniz?') : 'Listedeki kayıtlar temizlenecek ve geri yüklenmeyecek. Eski metinler diskteki transkript dosyalarından silinmez. Emin misiniz?')) {
                 return;
             }
 
@@ -5645,7 +5665,7 @@
         // Durum cubugu gecikme rozeti: transkripsiyon (ASR) ve AI icin p50/p95.
         let _latencyPollTick = 0;
         let _latencyPollBusy = false;
-        function renderLatencyBadge(latency, aiEndpoint = null) {
+        function renderLatencyBadge(latency, aiEndpoint = null, performance = null) {
             const badge = document.getElementById('latencyBadge');
             if (!badge) return;
             // Kayit durduysa ya da baglanti koptuysa (gec donen yoklama dahil)
@@ -5673,6 +5693,11 @@
                 badge.title += '\n' + (aiEndpoint.stream ? 'Akış: açık'
                     : 'Akış: kapalı' + (Number.isFinite(retryS) && retryS > 0
                         ? ` (≈${Math.max(1, Math.ceil(retryS / 60))} dk sonra yeniden denenecek)` : ''));
+            }
+            // Erken kesim sayaci (backend performance.early_cuts verirse).
+            const earlyCuts = Number(performance && performance.early_cuts);
+            if (performance && performance.early_cuts != null && Number.isFinite(earlyCuts)) {
+                badge.title += `\nErken kesim: ${Math.max(0, Math.round(earlyCuts))}`;
             }
             badge.hidden = false;
         }
@@ -5708,7 +5733,7 @@
                 const response = await fetch('/api/stats', typeof AbortSignal !== 'undefined' && AbortSignal.timeout
                     ? {signal: AbortSignal.timeout(5000)} : {});
                 const stats = response.ok ? await response.json() : null;
-                renderLatencyBadge(stats && stats.latency, stats && stats.ai_endpoint);
+                renderLatencyBadge(stats && stats.latency, stats && stats.ai_endpoint, stats && stats.performance);
                 if (stats) renderAiUsageBadge(stats.ai_usage);
                 if (stats && typeof renderFilterCountBadge === 'function') renderFilterCountBadge(stats.hallucination_filter);
             } catch (error) {
@@ -5753,7 +5778,7 @@
                     ),
                     queue: Number.isFinite(queueValue) ? queueValue : 0
                 };
-                renderLatencyBadge(latency, stats.ai_endpoint);
+                renderLatencyBadge(latency, stats.ai_endpoint, stats.performance);
                 renderAiUsageBadge(stats.ai_usage);
                 if (typeof renderFilterCountBadge === 'function') renderFilterCountBadge(stats.hallucination_filter);
                 updateCockpitStatus();
@@ -5987,11 +6012,47 @@
             const enabled = document.getElementById('partialEnabled').checked;
             whisperStorage.setItem('partialEnabled', enabled ? 'true' : 'false');
             if (!enabled) clearPartialPreview();
+            if (typeof renderEarlyCutAvailability === 'function') renderEarlyCutAvailability(enabled);
             fetch('/api/partial_toggle', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: enabled })
             }).catch(err => console.error('partial toggle hatasi:', err));
+        }
+
+        // Erken kesim (kisa cumlede 1,2 sn sessizligi bekleme). Varsayilan
+        // kapali; canli onizleme kapaliyken backend kullanmaz: anahtar pasif
+        // gorunur ve uyari satiri acilir (tercih yine kaydedilebilir).
+        function renderEarlyCutAvailability(partialEnabled) {
+            const box = document.getElementById('earlyCutEnabled');
+            const warning = document.getElementById('earlyCutWarning');
+            const setting = document.getElementById('earlyCutSetting');
+            const inactive = partialEnabled === false;
+            if (warning) warning.hidden = !inactive;
+            if (setting) setting.style.opacity = inactive ? '0.6' : '';
+            if (box) box.setAttribute('aria-disabled', inactive ? 'true' : 'false');
+        }
+        async function toggleEarlyCut() {
+            const box = document.getElementById('earlyCutEnabled');
+            if (!box) return;
+            const enabled = box.checked === true;
+            whisperStorage.setItem('earlyCutEnabled', enabled ? 'true' : 'false');
+            try {
+                const response = await fetch('/api/early_cut_toggle', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.success) throw new Error(data.error || 'Erken kesim ayarı kaydedilemedi');
+                if (typeof data.enabled === 'boolean') box.checked = data.enabled;
+                if (typeof data.partial_enabled === 'boolean') renderEarlyCutAvailability(data.partial_enabled);
+            } catch (err) {
+                // Eski backend (rota yok) ya da hata: ekran gercek durumu yansitsin.
+                box.checked = !enabled;
+                whisperStorage.setItem('earlyCutEnabled', box.checked ? 'true' : 'false');
+                showAlert(`Erken kesim ayarı kaydedilemedi: ${err.message}`, 'error');
+            }
         }
 
         function toggleCheapMode() {
@@ -7515,6 +7576,13 @@
                     partialCb.checked = (savedPartial === 'true');
                     togglePartial();  // backend'i tercihle esitle
                 }
+            }
+            // Erken kesim tercihi (varsayilan kapali): kayitli tercih varsa
+            // backend'e uygulanir; yoksa durum /api/settings'ten okunur.
+            const earlyCutCb = document.getElementById('earlyCutEnabled');
+            if (earlyCutCb && whisperStorage.getItem('earlyCutEnabled') !== null) {
+                earlyCutCb.checked = whisperStorage.getItem('earlyCutEnabled') === 'true';
+                toggleEarlyCut();
             }
 
             // Ucuz mod tercihini geri yukle ve backend ile esitle. Backend durumu

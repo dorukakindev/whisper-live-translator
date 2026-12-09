@@ -890,11 +890,3 @@ function editPronunciation(nativeText, currentValue, lang, button) {
     input.focus();
     input.select();
 }
-
-// Sayfa ayarlar paneli acik yuklendiyse DeepL kotasi bir kez sorgulanir
-// (live-notices.js bu betikten sonra yuklenir; DOM hazir olunca cagir).
-window.addEventListener('load', () => {
-    if (!document.body.classList.contains('controls-collapsed') && typeof refreshDeeplUsage === 'function') {
-        refreshDeeplUsage();
-    }
-});

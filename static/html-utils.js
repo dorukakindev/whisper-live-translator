@@ -33,7 +33,7 @@ const UI_ACTIONS = new Set([
     'stopCapture', 'stopSpeech', 'syncAutoTranslateTargetLang', 'toggleAIResponse',
     'toggleAIResponseSettings', 'toggleAnswerOption', 'toggleAutoAnswer', 'toggleAutoTranslate',
     'toggleCheapMode', 'toggleControlPanel', 'toggleDiscordMode', 'toggleGameLock',
-    'toggleGameMode', 'toggleLatencyDetails', 'toggleOwnReplyMic', 'togglePartial', 'toggleReadingView',
+    'toggleGameMode', 'toggleLatencyDetails', 'toggleOwnReplyMic', 'togglePartial', 'toggleEarlyCut', 'toggleReadingView',
     'togglePause', 'toggleSpeakerDiarization', 'toggleSuggestionBox', 'toggleTheme',
     'toggleTranslation', 'translateOwnReply', 'translateReplyOnShortcut',
     'updateLanguageSettings', 'updateSetting', 'updateSpeakerName', 'updateTranscriptFollow',

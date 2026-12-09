@@ -179,3 +179,10 @@ function dismissLanguageLock() {
     _langLockDismissed = true;
     hideLanguageLockSuggestion();
 }
+
+// Sayfa ayarlar paneli acik yuklendiyse DeepL kotasi bir kez sorgulanir
+// (betik govdenin sonunda yuklenir; DOM hazir). Sahte ortamda body yoksa atla.
+if (typeof document !== 'undefined' && document.body?.classList
+        && !document.body.classList.contains('controls-collapsed')) {
+    refreshDeeplUsage();
+}

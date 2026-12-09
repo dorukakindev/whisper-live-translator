@@ -46,7 +46,11 @@ const ALLOWLIST = new Map([
     ['· AI toplam {}', 'index.html: gecikme rozeti title parçası (SAMPLES: "Gecikme ...")'],
     ['(≈{} dk sonra yeniden denenecek)', 'index.html: gecikme rozeti title parçası (SAMPLES: "Gecikme ...")'],
     ['{} geçersiz kayıt atlandı', 'quick-phrases.js: içe aktarma özetinin parçası (SAMPLES: "{} kalıp içe aktarıldı.")'],
-    ['{} kalıp dil başına {} sınırı nedeniyle eklenmedi', 'quick-phrases.js: içe aktarma özetinin parçası (SAMPLES: "{} kalıp içe aktarıldı.")']
+    ['{} kalıp dil başına {} sınırı nedeniyle eklenmedi', 'quick-phrases.js: içe aktarma özetinin parçası (SAMPLES: "{} kalıp içe aktarıldı.")'],
+    ['; ≈{} sn sonra yeniden denenecek.', 'live-notices.js: hız sınırı uyarısının parçası (SAMPLES: "{} kısa süreliğine hız sınırında")'],
+    ['; biraz sonra yeniden denenecek.', 'live-notices.js: hız sınırı uyarısının parçası (SAMPLES: "{} kısa süreliğine hız sınırında")'],
+    ['Halüsinasyon filtresi ·', 'live-notices.js: süzülen sayacı title parçası (SAMPLES: "Süzülen: {}")'],
+    ['aeıioöuüâîû', 'reading-mode.js: hece sayımı için ünlü kümesi (veri)']
 ]);
 
 // '3' ile denenemeyen degiskenli metinler ve '+' ile kurulan tam metinler:
@@ -80,7 +84,29 @@ const SAMPLES = new Map([
     ['💬 Cevap tonu kaydedildi:', ['Cevap tonu kaydedildi: Samimi']],
     ['Cevap', ['Cevap 2']],
     ['Orta', ['◆ Orta · p95 1234 ms']],
-    ['Ses geliyor', ['Ses geliyor · -23 dBFS']]
+    ['Ses geliyor', ['Ses geliyor · -23 dBFS']],
+    ['AI: {} çağrı · {} ücretsiz', [
+        'AI: 3 çağrı · 1 ücretsiz',
+        'AI: 3 çağrı · 1 ücretsiz. Ücretli AI çağrısı: 3 · Önbellek: 1 · Tekrar kullanım: 0. Token: giriş ≈1.234 · çıkış ≈56 (tahmini). Sayaçlar yeni yakalama oturumunda sıfırlanır.']],
+    ['Ücretli AI çağrısı: {} · Önbellek: {} · Tekrar kullanım: {}', [
+        'Ücretli AI çağrısı: 3 · Önbellek: 1 · Tekrar kullanım: 0\nToken: giriş 1.234 · çıkış 56 (tahmini)\nSayaçlar yeni yakalama oturumunda sıfırlanır.']],
+    ['Token: giriş {} · çıkış {}', ['Token: giriş 1.234 · çıkış 56']],
+    ['Süzülen: {}', ['Süzülen: 3', 'Halüsinasyon filtresi · repeat: 2 · short: 1', 'Süzülen: 3. Halüsinasyon filtresi · repeat: 2']],
+    ['süzüldü: {}', ['süzüldü: thanks for watching']],
+    ['Süzülen metni geri al: {}', ['Süzülen metni geri al: thanks for watching']],
+    ['Süzülen metin geri alınamadı: {}', ['Süzülen metin geri alınamadı: Geri alınamadı']],
+    ['Tıkla: geri al ({})', ['Tıkla: geri al (repeat)']],
+    ['{} kotası doldu; çeviriler kota yenilenene ya da servis değişene kadar gelmeyecek.', [
+        'DeepL kotası doldu; çeviriler kota yenilenene ya da servis değişene kadar gelmeyecek.',
+        'Çeviri servisi kotası doldu; çeviriler kota yenilenene ya da servis değişene kadar gelmeyecek.']],
+    ["{} anahtarı geçersiz; Ayarlar → Çeviri Servisi'nden anahtarı kontrol et.", [
+        "DeepL anahtarı geçersiz; Ayarlar → Çeviri Servisi'nden anahtarı kontrol et."]],
+    ['{} kısa süreliğine hız sınırında', [
+        'DeepL kısa süreliğine hız sınırında; ≈5 sn sonra yeniden denenecek.',
+        'DeepL kısa süreliğine hız sınırında; biraz sonra yeniden denenecek.']],
+    ['Kalan kota: {} / {} karakter (%{})', ['Kalan kota: 123.456 / 500.000 karakter (%25)']],
+    ['Giriş dilini {} olarak kilitle (daha hızlı ve isabetli)', ['Giriş dilini 🇯🇵 Japonca olarak kilitle (daha hızlı ve isabetli)']],
+    ['{} seçenek hazır', ['3 seçenek hazır', '3 seçenek hazır · Ctrl+Shift+1–3']]
 ]);
 
 // Turkce harf tasimayan ama Turkce olan sik arayuz kelimeleri (kucuk harf).
@@ -96,7 +122,9 @@ const TR_WORDS = new Set([
     'kalibi', 'grubu', 'seviye', 'modu', 'ile', 'veya', 've', 'bir', 'bu',
     'yok', 'icin', 'daha', 'basit', 'anlamadim', 'otomatik', 'oyun', 'kilidi',
     'pencere', 'penceresi', 'kart', 'karti', 'sesim', 'taraf', 'notu', 'adim',
-    'bekleme', 'saniye', 'dk', 'sn', 'unut', 'cihazi', 'bulunamadi'
+    'bekleme', 'saniye', 'dk', 'sn', 'unut', 'cihazi', 'bulunamadi', 'kalan',
+    'kota', 'karakter', 'kilitle', 'geri', 'restoran', 'otel', 'doktor',
+    'yolculuk', 'ortam'
 ]);
 
 const displayKey = text => text.replace(new RegExp(SENT, 'g'), '{}');

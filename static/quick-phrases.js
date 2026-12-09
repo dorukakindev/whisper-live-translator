@@ -127,7 +127,7 @@ async function loadSaidPhrases() {
             <div class="said-phrase-text" dir="auto">${escapeHtml(p.text)}</div>
             ${p.romanized ? `<div class="okunus-text">${escapeHtml(p.romanized)}</div>` : ''}
             ${p.turkish ? `<div class="said-phrase-meaning">${escapeHtml(p.turkish)}${Number(p.count) > 1 ? ` · ${Math.floor(Number(p.count))}×` : ''}</div>` : ''}
-            <button type="button" class="quick-phrase-choice" ${added ? 'disabled' : ''} data-on-click="addSaidPhrase(${index}, this)">${added ? '✓ Kalıplarda' : '📌 Kalıplara ekle'}</button>
+            <button type="button" class="quick-phrase-action" ${added ? 'disabled' : ''} data-on-click="addSaidPhrase(${index}, this)">${added ? '✓ Kalıplarda' : '📌 Kalıplara ekle'}</button>
             <button type="button" class="said-phrase-forget" aria-label="${escapeHtml(p.text)} cümlesini unut" data-on-click="forgetSaidPhrase(${index}, this)">✕ unut</button>
         </div>`;
     }).join('');
@@ -273,7 +273,7 @@ async function forgetSaidPhrase(index, button) {
 }
 
 async function forgetAllSaidPhrases(button) {
-    if (!confirm('Bu bilgisayarda saklanan tüm "Benim cümlelerim" kayıtları silinecek. Bu işlem geri alınamaz. Emin misiniz?')) return;
+    if (!confirm(typeof uiText === 'function' ? uiText('Bu bilgisayarda saklanan tüm "Benim cümlelerim" kayıtları silinecek. Bu işlem geri alınamaz. Emin misiniz?') : 'Bu bilgisayarda saklanan tüm "Benim cümlelerim" kayıtları silinecek. Bu işlem geri alınamaz. Emin misiniz?')) return;
     if (button) button.disabled = true;
     try {
         const data = await postForgetSaidPhrases({all: true});
