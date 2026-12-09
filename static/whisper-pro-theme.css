@@ -2047,7 +2047,6 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .reply-composer textarea { box-sizing: border-box; width: 100%; min-height: 64px; max-height: 160px; resize: none; padding: 10px; line-height: 1.5; font: inherit; background: var(--wp-input); color: var(--wp-text); border: 1px solid var(--wp-border-control); border-radius: 6px; }
 .composer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .composer-actions button { min-height: 36px; }
-#ownReplyTranslate { background: var(--wp-accent); color: var(--wp-canvas); }
 #ownReplyMic[aria-pressed="true"] { outline: 2px solid var(--wp-accent); }
 #ownReplyStatus { min-height: 32px; margin: 8px 0 0; color: var(--wp-text-secondary); font-size: 12px; line-height: 1.5; }
 .main-quick-phrases { margin-top: 12px; font-size: 12px; }

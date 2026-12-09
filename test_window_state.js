@@ -61,7 +61,7 @@ function harness(saved, displays = [primary], withTray = false) {
         repeatPhraseShortcut: true, REPEAT_PHRASE_ACCELERATOR: 'test', pendingOverlayCommand: null,
         showRepeatPhrase() {},
         registerOverlayGameKeys() {}, unregisterOverlayGameKeys() {}, takePendingOverlayCommand: () => null,
-        isOverlayGameKeysEnabled: () => false, setOverlayGameKeysEnabled() {},
+        isOverlayGameKeysEnabled: () => false, isRepeatPhraseEnabled: () => true, setRepeatPhraseEnabled() {}, setOverlayGameKeysEnabled() {},
         overlayToggleShortcut: true, overlayGameKeysFailed: [], L: (k, ...a) => k.replace(/\{(\d+)\}/g, (m, i) => String(a[i])),
         store: {get: () => saved, set: (key, value) => writes.push([key, JSON.parse(JSON.stringify(value))])},
         screen: {getPrimaryDisplay: () => primary, getAllDisplays: () => displays},

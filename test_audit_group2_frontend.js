@@ -82,12 +82,12 @@ function micCtx() {
     const calls = [];
     const composer = {value: ''};
     const ctx = vm.createContext({
-        altPttRecordingId: 'rid', _ownMicGeneration: 1, _replyGeneration: 1, _replyTargetId: null,
+        SAY_THIS_MAX_CHARS: 500, altPttRecordingId: 'rid', _ownMicGeneration: 1, _replyGeneration: 1, _replyTargetId: null,
         setCockpitValue: (k, v, st) => calls.push(['status', k, v, st]),
         selectReplyTarget: (...a) => calls.push(['target', ...a]),
         renderReplyCockpit: (...a) => calls.push(['cockpit', ...a]),
         getSelectedTargetLanguageLabel: () => 'Japonca',
-        document: {getElementById: id => (id === 'ownReplyText' ? composer : {value: 'ja', open: true})},
+        document: {getElementById: id => (id === 'sayThisText' ? composer : {value: 'ja', open: true})},
     });
     vm.runInContext(fnSource(cockpit, 'showOwnMicResult'), ctx);
     return {ctx, calls, composer};

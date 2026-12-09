@@ -273,21 +273,10 @@ function deviceWorld(deviceLists) {
 
     // 15) stress_marks tum cevap/ceviri isteklerinde gider.
     assert(!html.includes("...(mode === 'translate' ? {} : {stress_marks"), 'ceviri modunda da gitmeli');
-    assert(/mode:'translate_dual', target_lang:lang, request_id:id,\s*stress_marks:/.test(cockpit));
 
-    // 16) Hedef Turkce iken kendi cevabini cevir istek atmaz.
-    const ownStart = cockpit.indexOf('async function translateOwnReply(');
-    const ownEnd = cockpit.indexOf('// "Söylemek istediğim şu"', ownStart);
-    let ownFetches = 0;
-    const ownStatus = [];
-    const ownEls = {ownReplyText: {value: 'Merhaba', setAttribute() {}, removeAttribute() {}, focus() {}},
-        aiTargetLang: {value: 'tr'}, otherPartyLang: {focus() {}}};
-    const octx = vm.createContext({document: {getElementById: id => ownEls[id] || null},
-        setCockpitValue: (id, v) => ownStatus.push(v), fetch: async () => { ownFetches++; return {}; }});
-    vm.runInContext('let _ownReplyBusy = false;\n' + cockpit.slice(ownStart, ownEnd), octx);
-    await octx.translateOwnReply();
-    assert.strictEqual(ownFetches, 0);
-    assert.deepStrictEqual(ownStatus, ['Cevap dili Türkçe; çeviriye gerek yok.']);
+    // 16) Kendi cevabini yazma kutusu kaldirildi; yazili giris yalniz sayThis.
+    assert(!cockpit.includes('translateOwnReply'), 'translateOwnReply kaldirilmali');
+    assert(!html.includes('id="ownReplyText"'), 'composer textarea kaldirilmali');
 
     // 17) Mikrofon sonucu yaklasik okunusta bunu soyler.
     const micStart = cockpit.indexOf('function showOwnMicResult(');

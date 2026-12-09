@@ -4411,6 +4411,21 @@ class SpeakerDiarizer:
                 return False
             return self._setup_pyannote_unlocked(self.hf_token)
 
+    # Otomatik ad ("Konuşmacı N") + oturuma ozel kimlik (session_<uuid>_n): kimlik
+    # her surecte yeni uretildigi icin sonraki acilista asla eslesmez; kalici
+    # yazilirsa dosya her oturumda buyur. Yalniz kullanicinin verdigi adlar kalir.
+    _AUTO_NAME_RE = re.compile(r'^Konuşmacı \d+$')
+    _MAX_PERSISTED_NAMES = 200
+
+    @classmethod
+    def _persistable_names(cls, names):
+        """Kullanicinin ad verdigi profiller (en yeni _MAX_PERSISTED_NAMES tanesi)."""
+        kept = {k: v for k, v in names.items()
+                if v.strip() and not cls._AUTO_NAME_RE.match(v.strip())}
+        if len(kept) > cls._MAX_PERSISTED_NAMES:
+            kept = dict(list(kept.items())[-cls._MAX_PERSISTED_NAMES:])
+        return kept
+
     # Gecici okuma hatasinda gecikmeli yeniden deneme araliklari (saniye).
     _PROFILE_RETRY_DELAYS = (2.0, 5.0, 15.0, 30.0)
 
@@ -4426,12 +4441,17 @@ class SpeakerDiarizer:
                         or any(not isinstance(k, str) or not isinstance(v, str)
                                for k, v in data.get('names', {}).items())):
                     raise ValueError('Gecersiz konusmaci profili yapisi')
-                self.speaker_names = data.get('names', {})
+                loaded_names = data.get('names', {})
+                self.speaker_names = self._persistable_names(loaded_names)
+                shrunk = len(self.speaker_names) != len(loaded_names)
                 legacy_token_present = bool(data.get('hf_token'))
                 self.hf_token = None
                 self._profile_load_failed = False
                 # Eski surumler tokeni bu dosyaya yaziyordu. Degeri bellekte bile
                 # devralma; adlari koruyup gizli alani atomik olarak temizle.
+                if shrunk and not legacy_token_present:
+                    # Buyumus dosya: gecici/otomatik adli kayitlar atilip yeniden yazilir.
+                    self.save_profiles()
                 if legacy_token_present:
                     if self.save_profiles():
                         logger.warning(
@@ -4491,7 +4511,8 @@ class SpeakerDiarizer:
                     if self._profile_load_failed:
                         logger.warning('Konusmaci profili kaydedilmedi: once okunamayan dosya kurtarilmali.')
                         return False
-                    payload = json.dumps({'names': dict(self.speaker_names)}, ensure_ascii=False)
+                    payload = json.dumps({'names': self._persistable_names(self.speaker_names)},
+                                         ensure_ascii=False)
                 # Once ayni klasorde gecici dosyaya yaz, sonra atomik degistir.
                 # Uygulama yazim ortasinda kapanirsa yarim JSON birakilmaz.
                 profile_dir = os.path.dirname(os.path.abspath(self.profile_file))

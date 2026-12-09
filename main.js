@@ -564,6 +564,33 @@ function toggleOverlayWindow() {
 const REPEAT_PHRASE_ACCELERATOR = 'CommandOrControl+Shift+F1';
 const OVERLAY_COMMAND_TTL_MS = 5000;
 let repeatPhraseShortcut = false;
+let repeatPhraseEnabled = null; // null: henuz store'dan okunmadi; varsayilan ACIK
+
+// Tercih diger tepsi tercihleri gibi store'da saklanir (yalniz acikca false ise kapali).
+function isRepeatPhraseEnabled() {
+    if (repeatPhraseEnabled === null) {
+        repeatPhraseEnabled = !(store && store.get('repeatPhraseShortcut') === false);
+    }
+    return repeatPhraseEnabled;
+}
+
+function registerRepeatPhraseShortcut() {
+    repeatPhraseShortcut = globalShortcut.register(REPEAT_PHRASE_ACCELERATOR, showRepeatPhrase);
+    if (!repeatPhraseShortcut) {
+        console.warn(`${REPEAT_PHRASE_ACCELERATOR} kisayolu alinamadi; tepsi menusunden kullanilabilir.`);
+    }
+}
+
+function setRepeatPhraseEnabled(enabled) {
+    repeatPhraseEnabled = Boolean(enabled);
+    if (store) store.set('repeatPhraseShortcut', repeatPhraseEnabled);
+    if (repeatPhraseEnabled) {
+        if (!repeatPhraseShortcut) registerRepeatPhraseShortcut();
+    } else {
+        if (repeatPhraseShortcut) globalShortcut.unregister(REPEAT_PHRASE_ACCELERATOR);
+        repeatPhraseShortcut = false;
+    }
+}
 let pendingOverlayCommand = null;
 
 // Bekleyen komutu al ve sil; ~5 sn'den eskiyse (yavas/basarisiz yukleme)
@@ -1168,10 +1195,19 @@ function trayMenuTemplate(state, actions, t = (key, ...args) => String(key).repl
             click: actions.toggleLock
         },
         {
-            label: state.repeatPhraseShortcut
-                ? t('Anlamadım / tekrar eder misin ({0})', state.repeatAccelerator)
-                : t('Anlamadım / tekrar eder misin (kısayol alınamadı)'),
+            label: state.repeatEnabled === false
+                ? t('Anlamadım / tekrar eder misin')
+                : state.repeatPhraseShortcut
+                    ? t('Anlamadım / tekrar eder misin ({0})', state.repeatAccelerator)
+                    : t('Anlamadım / tekrar eder misin (kısayol alınamadı)'),
             click: actions.repeatPhrase
+        },
+        {
+            id: 'repeat-shortcut',
+            label: t('Ctrl+Shift+F1: tekrar eder misin'),
+            type: 'checkbox',
+            checked: state.repeatEnabled !== false,
+            click: (menuItem) => actions.setRepeatShortcut(menuItem.checked)
         },
         {
             id: 'overlay-game-keys',
@@ -1209,6 +1245,7 @@ function rebuildTrayMenu() {
         overlayLockShortcut,
         overlayShortcut: overlayToggleShortcut,
         repeatPhraseShortcut,
+        repeatEnabled: isRepeatPhraseEnabled(),
         repeatAccelerator: REPEAT_PHRASE_ACCELERATOR,
         gameKeysEnabled: isOverlayGameKeysEnabled(),
         gameKeysFailed: overlayGameKeysFailed,
@@ -1229,6 +1266,10 @@ function rebuildTrayMenu() {
             rebuildTrayMenu(); // basarisizsa yerel checkbox'i geri al
         },
         repeatPhrase: () => showRepeatPhrase(),
+        setRepeatShortcut: (enabled) => {
+            setRepeatPhraseEnabled(enabled);
+            rebuildTrayMenu();
+        },
         setGameKeys: (enabled) => {
             setOverlayGameKeysEnabled(enabled);
             rebuildTrayMenu();
@@ -1270,10 +1311,7 @@ if (!singleInstanceLockHeld) {
     app.on('ready', () => {
         // Tepsi etiketi kisayolun alinip alinmadigini gosterir; tepsi
         // createWindow icinde kuruldugu icin kayit ondan once yapilir.
-        repeatPhraseShortcut = globalShortcut.register(REPEAT_PHRASE_ACCELERATOR, showRepeatPhrase);
-        if (!repeatPhraseShortcut) {
-            console.warn(`${REPEAT_PHRASE_ACCELERATOR} kisayolu alinamadi; tepsi menusunden kullanilabilir.`);
-        }
+        if (isRepeatPhraseEnabled()) registerRepeatPhraseShortcut();
         // Tepsi alinamayan kisayolu gosterebilsin diye kayit createWindow'dan once.
         overlayToggleShortcut = globalShortcut.register('CommandOrControl+Shift+O', toggleOverlayWindow);
         if (!overlayToggleShortcut) {
