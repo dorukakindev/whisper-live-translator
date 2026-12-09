@@ -5361,9 +5361,16 @@
             if (!last || Date.now() - last.at > LAST_SAID_MAX_AGE_MS
                     || typeof window.isNotUnderstoodPhrase !== 'function'
                     || !window.isNotUnderstoodPhrase(text)) return false;
+            // Onizleme (partial) satirinda tetiklenmez.
+            const row = button && button.closest ? button.closest('.transcription-item') : null;
+            if (row && (row.classList.contains('partial-preview') || row.dataset.partial === 'true')) return false;
+            // Yalniz en yeni final satir icin (eski satir sonradan guncellenirse tetiklenmez).
+            const newest = document.querySelector('#transcriptionList .transcription-item[data-transcription-id]:not([data-restored="true"]) .ai-answer-btn');
+            if (newest && newest !== button) return false;
             // Bu satir icin normal otomatik cevap yerine yalniz bu istek gider.
             if (_autoAnswerRequested.has(idKey) || (window._activeAnswerRequests || {})[idKey]) return true;
             _autoAnswerRequested.add(idKey);
+            if (_autoAnswerRequested.size > 500) _autoAnswerRequested.delete(_autoAnswerRequested.values().next().value);
             rephraseAnswer(id, last.text, button);
             return true;
         }

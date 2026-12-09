@@ -792,13 +792,97 @@ TRANSCRIPT_STATE_FILE = (os.environ.get('WHISPER_TRANSCRIPT_STATE_FILE')
                          or "transcriptions.state.jsonl")
 _transcript_file_lock = threading.Lock()
 
+# Surecler arasi tek ornek kilidi: `npm start` ile ayrica `python buyedektir.py`
+# ayni veri klasorune yazarsa dosyalar bozulurdu. Kilit alinamazsa bu surec
+# kisisel veri dosyalarina YAZMAZ (okur, calisir); durum
+# /api/stats'ta `data_lock` olarak gorunur.
+_INSTANCE_LOCK_NAME = '.whisper-data.lock'
+_instance_lock_handle = None
+_data_writes_enabled = True
+_data_lock_notified = False
+
+
+def _acquire_instance_lock(directory):
+    """directory icinde kilit dosyasini al. (handle, ok) doner: ok=False yalniz
+    baska bir surec kilidi tutuyorsa. Klasor acilamiyorsa/kilit desteklenmiyorsa
+    ok=True (emin olamadigimiz icin yazimi kapatmayiz)."""
+    try:
+        handle = open(os.path.join(directory, _INSTANCE_LOCK_NAME), 'a+b')
+    except OSError:
+        return None, True
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            try:
+                import fcntl
+            except ImportError:
+                return handle, True
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None, False
+    return handle, True
+
+
+def _data_writes_allowed():
+    """Kisisel veri dosyalarina yazmadan once cagrilir; kilit baskasindaysa
+    False (bir kez uyari olayi yayilir)."""
+    global _data_lock_notified
+    if _data_writes_enabled:
+        return True
+    if not _data_lock_notified:
+        _data_lock_notified = True
+        try:
+            socketio.emit('error', {'message': (
+                'Uygulamanın başka bir kopyası aynı veri klasörünü kullanıyor; '
+                'bu kopya transkript ve profil dosyalarına yazmayacak.')})
+        except Exception:
+            pass
+    return False
+
+
+def _data_lock_snapshot():
+    return {'writes_enabled': bool(_data_writes_enabled)}
+
+
+if (os.environ.get('WHISPER_SKIP_INSTANCE_LOCK') != '1'
+        and os.environ.get('WHISPER_SKIP_API_VERIFY') != '1'):
+    _instance_lock_handle, _data_writes_enabled = _acquire_instance_lock(
+        os.path.dirname(os.path.abspath(TRANSCRIPT_STATE_FILE)))
+    if not _data_writes_enabled:
+        _record_health_error('data_dir_locked')
+        logger.warning(
+            'UYARI: veri klasoru baska bir Whisper Pro sureci tarafindan kilitli; '
+            'bu surec transkript/durum/profil dosyalarina YAZMAYACAK.')
+
+
+def _rotate_transcript_generations(path, keep=3):
+    """path -> .1, .1 -> .2, .2 -> .3 (en eski kusak silinir). Son adim
+    (path -> .1) hata verirse OSError cagirana gider."""
+    try:
+        os.remove(f"{path}.{keep}")
+    except OSError:
+        pass
+    for n in range(keep - 1, 0, -1):
+        try:
+            os.replace(f"{path}.{n}", f"{path}.{n + 1}")
+        except OSError:
+            pass
+    os.replace(path, path + ".1")
+
+
 def _append_line_locked(path, line):
     """_transcript_file_lock tutulurken cagrilir: boyut kontrolu + rotation +
     append tek kritik bolge olarak path'e satir ekler."""
+    if not _data_writes_allowed():
+        raise OSError('veri klasoru baska surecte kilitli')
     if (os.path.exists(path)
             and os.path.getsize(path) + len(line.encode('utf-8')) > TRANSCRIPT_MAX_BYTES):
         try:
-            os.replace(path, path + ".1")
+            _rotate_transcript_generations(path)
         except OSError:
             # Windows okuyucusu silme/yeniden adlandirmayi engelleyebilir.
             # Once dayanıklı kopya al; ancak sonra asıl dosyayı kisalt.
@@ -1214,7 +1298,9 @@ def _record_said_phrase(text, turkish=None, romanized=None, lang=None,
 
 def _write_said_phrase_store_locked(store):
     """_said_phrases_lock altinda depoyu atomik yaz (tmp + os.replace)."""
-    tmp_path = SAID_PHRASES_FILE + '.tmp'
+    if not _data_writes_allowed():
+        return False
+    tmp_path = f"{SAID_PHRASES_FILE}.{os.getpid()}.tmp"
     try:
         with open(tmp_path, 'w', encoding='utf-8', newline='\n') as f:
             json.dump({'version': 1, 'phrases': store}, f, ensure_ascii=False)
@@ -1317,7 +1403,7 @@ def _compact_transcript_state_locked(pending_line):
     doner; cagiran satiri eski dosyaya ekler — veri kaybi yerine sinir asilir."""
     global _state_compacted_bytes
     path = TRANSCRIPT_STATE_FILE
-    tmp_path = path + '.tmp'
+    tmp_path = f"{path}.{os.getpid()}.tmp"
     try:
         lines = _legacy_state_lines(path) + _read_state_lines(path)
         lines.append(pending_line.encode('utf-8'))
@@ -1359,6 +1445,8 @@ def _append_state_line_locked(line, durable=False):
     """_transcript_file_lock tutulurken durum dosyasina satir ekle. Sinir
     asilirsa once atomik sikistirmayi dene. Hata cagirana firlar.
     durable=True (clear isareti) satiri fsync ile diske indirir."""
+    if not _data_writes_allowed():
+        raise OSError('veri klasoru baska surecte kilitli')
     path = TRANSCRIPT_STATE_FILE
     try:
         size = os.path.getsize(path)
@@ -1384,6 +1472,8 @@ def _append_state_line_locked(line, durable=False):
 def _append_state_lines_locked(lines):
     """_transcript_file_lock altinda birden cok satiri tek append ile ekle.
     Sinir asilacaksa sikistirma satir satir katladigi icin eski yola dus."""
+    if not _data_writes_allowed():
+        raise OSError('veri klasoru baska surecte kilitli')
     if len(lines) == 1:
         _append_state_line_locked(lines[0])
         return
@@ -4221,7 +4311,7 @@ class SpeakerDiarizer:
         """
         profile_dir = os.path.dirname(os.path.abspath(self.profile_file))
         pattern = re.compile(
-            r'^\.{}\.\d+\.tmp$'.format(re.escape(os.path.basename(self.profile_file))))
+            r'^\.{}\.\d+(?:\.\d+)?\.tmp$'.format(re.escape(os.path.basename(self.profile_file))))
         cutoff = time.time() - self._ORPHAN_TMP_MIN_AGE_S
         try:
             names = os.listdir(profile_dir)
@@ -4321,7 +4411,10 @@ class SpeakerDiarizer:
                 return False
             return self._setup_pyannote_unlocked(self.hf_token)
 
-    def load_profiles(self):
+    # Gecici okuma hatasinda gecikmeli yeniden deneme araliklari (saniye).
+    _PROFILE_RETRY_DELAYS = (2.0, 5.0, 15.0, 30.0)
+
+    def load_profiles(self, _attempt=0):
         """Kaydedilmiş konuşmacı profillerini yükle"""
         # JSON kullanilir (pickle DEGIL): guvensiz-deserializasyon/RCE riskini onler.
         if os.path.exists(self.profile_file):
@@ -4359,7 +4452,28 @@ class SpeakerDiarizer:
                 # dosyayi kurtarana kadar bellekte calismaya devam edilebilir.
                 self._profile_load_failed = True
                 logger.warning(f"Konusmaci profili yuklenemedi; dosya korunuyor: {type(e).__name__}")
-    
+                # Gecici kilit/izin hatasi (OSError) birkac kez gecikmeli denenir;
+                # bozuk JSON/yapi (ValueError) yeniden denenmez, dosya korunur.
+                transient = isinstance(e, OSError)
+                delays = self._PROFILE_RETRY_DELAYS
+                last = _attempt >= len(delays)
+                if _attempt in (1, len(delays)) or not transient:
+                    try:
+                        socketio.emit('error', {'message': (
+                            'Konuşmacı profili okunamadı; dosya korunuyor ve bu oturumda '
+                            'konuşmacı adları kaydedilmeyecek.' if (last or not transient)
+                            else 'Konuşmacı profili şu an okunamadı; yeniden denenecek.')})
+                    except Exception:
+                        pass
+                if transient and not last:
+                    timer = threading.Timer(delays[_attempt], self.load_profiles,
+                                            kwargs={'_attempt': _attempt + 1})
+                    timer.daemon = True
+                    timer.start()
+                return
+            if _attempt:
+                logger.info('Konusmaci profili yeniden okundu; kaydetme tekrar acik.')
+
     def save_profiles(self):
         """Konuşmacı profillerini kaydet"""
         tmp_path = None
@@ -4371,6 +4485,8 @@ class SpeakerDiarizer:
             # siralanir: aksi halde geciken eski bir yazici daha yeni
             # guncellemeyi ezer (kayip-guncelleme).
             with self._profile_write_lock:
+                if not _data_writes_allowed():
+                    return False
                 with self._profile_lock:
                     if self._profile_load_failed:
                         logger.warning('Konusmaci profili kaydedilmedi: once okunamayan dosya kurtarilmali.')
@@ -4381,7 +4497,7 @@ class SpeakerDiarizer:
                 profile_dir = os.path.dirname(os.path.abspath(self.profile_file))
                 tmp_path = os.path.join(
                     profile_dir,
-                    f".{os.path.basename(self.profile_file)}.{threading.get_ident()}.tmp"
+                    f".{os.path.basename(self.profile_file)}.{os.getpid()}.{threading.get_ident()}.tmp"
                 )
                 with open(tmp_path, 'w', encoding='utf-8') as f:
                     f.write(payload)
@@ -9425,6 +9541,7 @@ def get_stats():
     stats['ai_usage'] = _ai_usage_snapshot()
     # Saglik paneli: yalniz {code, at} (metin/anahtar icermez), /healthz ile ayni.
     stats['last_error'] = _health_error_snapshot()
+    stats['data_lock'] = _data_lock_snapshot()
     stats['translation_provider'] = transcriber.translator.provider_status_snapshot()
     stats['performance'] = {
         'partial_interval_s': state['partial_interval_s'],

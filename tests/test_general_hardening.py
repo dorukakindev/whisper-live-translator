@@ -41,6 +41,7 @@ class TranscriptDurabilityTests(unittest.TestCase):
                        _TERMINAL_TRANSLATION_STATUSES=('done', 'failed', 'skipped', 'not_needed'),
                        _fold_said_events=lambda lines: [],
                        time=__import__('time'), _record_io_sample=lambda *a: None,
+                       _data_writes_allowed=lambda: True,
                        _state_batch_tls=threading.local())
         for name in ('_append_line_locked', '_append_transcript_state', '_load_transcript_state',
                      '_append_state_line_locked', '_compact_transcript_state_locked',

@@ -12,8 +12,12 @@ const end = html.indexOf('        function scheduleAutoAnswer(', start);
 assert(start >= 0 && end > start, 'otomatik cevap blogu bulunamadi');
 
 const rephrased = [];
+// Sahte DOM: en yeni final satirin cevap butonu.
+let newestButton = null;
+const fakeDocument = {querySelector: () => newestButton};
 const ctx = vm.createContext({
     window: {_activeAnswerRequests: {}},
+    document: fakeDocument,
     Date,
     rephraseAnswer: (id, text) => rephrased.push({id, text}),
 });
@@ -56,6 +60,23 @@ assert.strictEqual(ctx.tryAutoRephrase(3, 'Hello there', {}), false, 'normal met
 assert.strictEqual(ctx.tryAutoRephrase(4, 'Sorry?', {}), true);
 assert.strictEqual(ctx.tryAutoRephrase(4, 'Sorry?', {}), true, 'ayni satir yine normal cevaba dusmez');
 assert.deepStrictEqual(rephrased, [{id: 4, text: 'Nice to meet you'}], 'ayni satir icin tek istek');
+
+// Onizleme satiri ve eski satir tetiklemez; en yeni final satir tetikler.
+{
+    ctx.setLastSaid({text: 'Good morning', at: Date.now()});
+    const btn = row => ({closest: () => row});
+    const partialRow = {classList: {contains: c => c === 'partial-preview'}, dataset: {}};
+    const finalRow = {classList: {contains: () => false}, dataset: {}};
+    const before = rephrased.length;
+    assert.strictEqual(ctx.tryAutoRephrase(20, 'Sorry?', btn(partialRow)), false, 'onizleme satiri tetiklemez');
+    const oldBtn = btn(finalRow), newBtn = btn(finalRow);
+    newestButton = newBtn;
+    assert.strictEqual(ctx.tryAutoRephrase(21, 'Sorry?', oldBtn), false, 'eski satir tetiklemez');
+    assert.strictEqual(rephrased.length, before, 'istek gitmemeli');
+    assert.strictEqual(ctx.tryAutoRephrase(22, 'Sorry?', newBtn), true, 'en yeni satir tetikler');
+    assert.strictEqual(rephrased.length, before + 1);
+    newestButton = null;
+}
 
 // Backend yeniden baslayinca id'ler 1'den baslar: istenmis kimlikler temizlenmeli.
 {

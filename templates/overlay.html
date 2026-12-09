@@ -1311,7 +1311,7 @@
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             if (/^[1-4]$/.test(event.key)) {
                 // 1-4 yalniz AI seceneklerine ait (sik cumleler 7-9'da).
-                if (zoomOption(Number(event.key) - 1, false)) event.preventDefault();
+                if (zoomOption(Number(event.key) - 1, true)) event.preventDefault();
             } else if (/^[7-9]$/.test(event.key)) {
                 if (openSaidPhrase(Number(event.key) - 7)) event.preventDefault();
             } else if (event.key === ' ' || event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
