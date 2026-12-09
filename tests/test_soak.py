@@ -207,7 +207,7 @@ class _FakeResponder:
                 'cheap_mode': False}
 
     def answer_question(self, _prompt, json_mode=False, max_tokens=0,
-                        response_snapshot=None):
+                        response_snapshot=None, on_stream_text=None, **kw):
         self.calls += 1
         time.sleep(0.08)
         return {'response': '{"options":[{"translation":"konnitiwa tesuto",'

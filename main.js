@@ -158,6 +158,7 @@ ipcMain.on('ui-language', (event, table) => {
     const clean = sanitizeUiLanguageTable(table);
     if (!clean) return;
     uiStrings = clean.strings;
+    createMenu(); // uygulama menusu da secilen dilde yeniden kurulur
     if (tray) {
         rebuildTrayMenu();
         tray.setToolTip(trayToolTip());
@@ -1068,10 +1069,10 @@ function checkServerReady(expectedNonce, deadline = Date.now() + 60000) {
 function createMenu() {
     const template = [
         {
-            label: 'File',
+            label: L('Dosya'),
             submenu: [
                 {
-                    label: 'Exit',
+                    label: L('Çıkış'),
                     accelerator: 'CmdOrCtrl+Q',
                     click: () => {
                         isQuitting = true;
@@ -1081,10 +1082,10 @@ function createMenu() {
             ]
         },
         {
-            label: 'View',
+            label: L('Görünüm'),
             submenu: [
                 {
-                    label: 'Toggle Window',
+                    label: L('Pencereyi Göster/Gizle'),
                     accelerator: 'CmdOrCtrl+H',
                     click: () => {
                         if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1096,28 +1097,28 @@ function createMenu() {
                     }
                 },
                 {
-                    label: 'Oyun Çevirisi Göster/Gizle (Ctrl+Shift+O)',
+                    label: L('Oyun Çevirisi Göster/Gizle (Ctrl+Shift+O)'),
                     click: () => toggleOverlayWindow()
                 },
                 { type: 'separator' },
                 {
-                    label: 'Reload',
+                    label: L('Yenile'),
                     accelerator: 'CmdOrCtrl+R',
                     click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.reload(); }
                 },
                 { type: 'separator' },
                 {
-                    label: 'Dev Tools',
+                    label: L('Geliştirici Araçları'),
                     accelerator: isDev ? 'F12' : 'Ctrl+Shift+I',
                     click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.toggleDevTools(); }
                 }
             ]
         },
         {
-            label: 'Help',
+            label: L('Yardım'),
             submenu: [
                 {
-                    label: 'About',
+                    label: L('Hakkında'),
                     click: () => {
                         if (!mainWindow || mainWindow.isDestroyed()) return;
                         dialog.showMessageBox(mainWindow, {

@@ -56,3 +56,5 @@ whisper-pro@1.0.0
 # Eski debug ciktilari (kaynak kod degil, kalici referans degeri yok)
 debug_output.html
 debug_served.html
+
+.whisper-data.lock

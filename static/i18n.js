@@ -8,6 +8,44 @@
     const supported = new Set(['en', 'tr']);
 
     const EN = Object.freeze({
+        // Backend (buyedektir.py) kullaniciya donen sabit hata/mesaj metinleri.
+        'Geçersiz Host': 'Invalid host',
+        'Çeviri sağlayıcısı DeepL değil': 'The translation provider is not DeepL',
+        'DeepL API anahtarı yok': 'No DeepL API key',
+        'Çevrimdışı modda DeepL kullanımı sorgulanmaz': 'DeepL usage is not queried in offline mode',
+        'DeepL kullanım bilgisi alınamadı': 'Could not get DeepL usage information',
+        'DeepL kullanım yanıtı okunamadı': 'Could not read the DeepL usage response',
+        'Ses işlenemedi, yakalama durduruldu.': 'Audio could not be processed; capture stopped.',
+        'token metin olmalı': 'token must be text',
+        'api_key metin olmalı': 'api_key must be text',
+        'filter_id gerekli': 'filter_id is required',
+        'Yakalama durmuşken geri alınamaz; önce dinlemeyi başlatın.': 'Cannot restore while capture is stopped; start listening first.',
+        'Kayıt bulunamadı veya artık geçerli değil': 'Record not found or no longer valid',
+        'entries alanı gerekli': 'entries field is required',
+        'text ve turkish metin olmalı': 'text and turkish must be text',
+        'romanized metin olmalı': 'romanized must be text',
+        'lang metin olmalı': 'lang must be text',
+        'lang geçersiz': 'lang is invalid',
+        'limit tam sayı olmalı': 'limit must be an integer',
+        'text geçersiz': 'text is invalid',
+        'text ya da all: true gerekli': 'text or all: true is required',
+        'Kalıp deposu şu an okunamadı; hiçbir şey silinmedi. Biraz sonra yeniden deneyin.': 'The phrase store could not be read right now; nothing was deleted. Try again shortly.',
+        'Kalıp deposu bozuktu ve kenara alındı; bu cümle silinmedi.': 'The phrase store was corrupt and set aside; this sentence was not deleted.',
+        'Depo diske yazılamadı.': 'The store could not be written to disk.',
+        'Metin 1-500 karakter olmalı': 'Text must be 1-500 characters',
+        'target_lang metin olmalı': 'target_lang must be text',
+        'Somut bir hedef dil seçin.': 'Choose a specific target language.',
+        'Çeviri servisi yapılandırılmamış (API anahtarı yok).': 'The translation service is not configured (no API key).',
+        'Çeviri sırasında hata oluştu.': 'An error occurred during translation.',
+        'API key metin olmalı': 'API key must be text',
+        'rephrase_of 1-500 karakterlik metin olmalı': 'rephrase_of must be text of 1-500 characters',
+        'option_count 2 ya da 4 olmalı': 'option_count must be 2 or 4',
+        'Geçersiz konuşma senaryosu': 'Invalid conversation scenario',
+        'AI 30 saniyede yanıt vermedi. Lütfen tekrar deneyin.': 'The AI did not respond within 30 seconds. Please try again.',
+        'Kalıp deposu bozuktu; kenara alındı ve sayaçlar yeniden başlatıldı.': 'The phrase store was corrupt; it was set aside and counters were reset.',
+        'Kalıp deposu şu an okunamadı (dosya meşgul); sayaç güncellenmedi, sonra tekrar denenecek.': 'The phrase store could not be read right now (file busy); the counter was not updated and will be retried.',
+        'Kalıp sayacı diske yazılamadı.': 'The phrase counter could not be written to disk.',
+
         // Ayarlar paneli grup başlıkları
         'Ses ve model': 'Audio & model',
         'Diller ve çeviri': 'Languages & translation',
@@ -934,6 +972,9 @@
         'Ctrl+Shift+0–9 başka bir uygulama tarafından kullanılıyor olabilir.': 'Ctrl+Shift+0–9 may be in use by another application.',
         '{0} kısayolu başka bir uygulama tarafından kullanılıyor olabilir.': 'The {0} shortcut may be in use by another application.',
         'Yakalama PTT': 'Capture PTT',
+        'Dosya': 'File', 'Çıkış': 'Exit', 'Görünüm': 'View', 'Pencereyi Göster/Gizle': 'Toggle Window',
+        'Yenile': 'Reload',
+        'Geliştirici Araçları': 'Developer Tools', 'Yardım': 'Help', 'Hakkında': 'About',
         'Port Kullanımda': 'Port In Use',
         'Port {0} başka bir uygulama tarafından kullanılıyor. Whisper Pro güvenlik nedeniyle o uygulamaya bağlanmadı.': 'Port {0} is used by another application. For security, Whisper Pro did not connect to it.',
         'Python Bağımlılıkları Bulunamadı': 'Python Dependencies Not Found',
@@ -1010,6 +1051,17 @@
             }
         }
         const patterns = [
+            // Backend degiskenli hata metinleri.
+            [/^(\w+) boolean olmalı$/u, '$1 must be a boolean'],
+            [/^(\w+) gerekli$/u, '$1 is required'],
+            [/^(\w+) geçersiz tip$/u, '$1 has an invalid type'],
+            [/^(\w+) çok uzun$/u, '$1 is too long'],
+            [/^(\w+) geçersiz değer$/u, '$1 has an invalid value'],
+            [/^AI (\d+) saniyede yanıt vermedi\. Lütfen tekrar deneyin\.$/u, 'The AI did not respond within $1 seconds. Please try again.'],
+            [/^DeepL kullanım bilgisi alınamadı \(HTTP (\d+)\)$/u, 'Could not get DeepL usage information (HTTP $1)'],
+            [/^Mikrofon açılamadı: ([\s\S]+)$/u, 'Could not open the microphone: $1'],
+            [/^note en fazla (\d+) karakterlik metin olmalı$/u, 'note must be text of at most $1 characters'],
+            [/^([\s\S]+) — AI çeviri anahtarı ekleyin\.$/u, '$1 — add an AI translation key.'],
             [/^Tamamlanan: (\d+) · Belirsiz: (\d+) · Hata: (\d+) · Meşgul atlama: (\d+)(?: · Son çıkarım: (\d+) ms)?$/u, (match, done, unknown, failed, busy, last) => `Completed: ${done} · Unknown: ${unknown} · Failed: ${failed} · Busy skips: ${busy}${last ? ` · Last inference: ${last} ms` : ''}`],
             [/^· Son çıkarım: (\d+) ms/u, '· Last inference: $1 ms'],
             [/^(.+?) \(Önerilen\)$/, '$1 (Recommended)'],
@@ -1342,6 +1394,8 @@
         notifyMainProcess();
     }
 
+    // Backend'den gelen Turkce hata/mesaj metnini arayuz diline cevirir (sozluk + desen).
+    window.translateServerMessage = value => translateString(String(value == null ? '' : value));
     window.uiText = value => translateString(String(value == null ? '' : value));
     window.whisperI18n = Object.freeze({
         t: value => translateString(String(value == null ? '' : value)),

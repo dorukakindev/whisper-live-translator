@@ -58,14 +58,14 @@ assert.strictEqual(aborts, 1);
 assert.strictEqual(pttCtx.globalPttActive, false);
 assert(pttWarning.includes('5 saniyede'));
 let menu;
-const menuCtx = vm.createContext({mainWindow: null, isDev: false,
+const menuCtx = vm.createContext({mainWindow: null, isDev: false, L: key => key,
     Menu: {buildFromTemplate: t => {menu = t; return t;}, setApplicationMenu() {}}});
 vm.runInContext(extract(main, 'function createMenu()', 'function createTray()'), menuCtx);
 menuCtx.createMenu();
 for (const window of [null, {isDestroyed: () => true}]) {
     menuCtx.mainWindow = window;
     for (const section of menu) for (const item of section.submenu || []) {
-        if (['Toggle Window', 'Reload', 'Dev Tools', 'About'].includes(item.label)) item.click();
+        if (['Pencereyi Göster/Gizle', 'Yenile', 'Geliştirici Araçları', 'Hakkında'].includes(item.label)) item.click();
     }
 }
 

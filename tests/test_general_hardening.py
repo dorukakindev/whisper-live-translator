@@ -94,9 +94,13 @@ class ApiInputTests(unittest.TestCase):
         self.app = Flask(__name__)
         self.app.testing = True
         self.ns = dict(app=self.app, request=request, jsonify=jsonify, hmac=hmac,
+                       time=__import__('time'),
+                       _BOOL_FIELD_MISSING=object(),
+                       _request_host_allowed=lambda host: True,  # Host denetimi bu testin konusu degil
                        APP_TOKEN='synthetic-ascii-token', transcriber=SimpleNamespace(
                            _LANG_INITIAL_PROMPTS={'ja': ''}))
         load_function('_app_token_matches', self.ns)
+        load_function('_bool_field', self.ns)
         self.app.before_request(load_function('require_local_app_token', self.ns))
         self.app.add_url_rule('/api/generate_ai_response', view_func=load_function(
             'generate_ai_response', self.ns), methods=['POST'])

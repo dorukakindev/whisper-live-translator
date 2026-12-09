@@ -15,8 +15,8 @@ from unittest.mock import patch
 SOURCE = Path(__file__).resolve().parents[1] / 'buyedektir.py'
 TREE = ast.parse(SOURCE.read_text(encoding='utf-8'))
 CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == 'WhisperWebTranscriber')
-NAMES = {'get_capture_profile', 'get_settings_snapshot', '_enqueue_audio_unlocked', '_drain_audio_queue', 'get_pressure_snapshot', '_partial_under_pressure', '_capture_audio', '_find_quiet_split_index', '_transcribe_audio', '_flush_deferred_segments'}
-NS = dict(INSTANCE_ID='discord-test-instance', np=np, deque=deque, queue=queue, time=time, logger=logging.getLogger(__name__), socketio=types.SimpleNamespace(emit=lambda *a: None))
+NAMES = {'get_capture_profile', 'get_settings_snapshot', '_enqueue_audio_unlocked', '_drain_audio_queue', 'get_pressure_snapshot', '_partial_under_pressure', '_capture_audio', '_find_quiet_split_index', '_transcribe_audio', '_commit_final_unlocked', '_note_filtered_final', '_flush_deferred_segments'}
+NS = dict(INSTANCE_ID='discord-test-instance', np=np, deque=deque, queue=queue, time=time, logger=logging.getLogger(__name__), socketio=types.SimpleNamespace(emit=lambda *a: None), _rewarm_ai_if_idle=lambda *a, **k: None)
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(name='Subject', bases=[], keywords=[], body=[n for n in CLASS.body if isinstance(n, ast.FunctionDef) and n.name in NAMES], decorator_list=[])], type_ignores=[])), str(SOURCE), 'exec'), NS)
 # Canli yol ve restore ayni modul duzeyi tur eslemesini kullanir.
 MODULE_FUNCS = {'_conversation_turn_for_record'}
@@ -43,6 +43,10 @@ class DiscordLiveTests(unittest.TestCase):
         self.t.last_lag_warn_time = 0
         self.t.LAG_WARN_INTERVAL = 5
         self.t._asr_active = False
+        self.t.openai_responder = None
+        self.t._final_filter_verdict = lambda *a, **k: None
+        self.t._hallucination_counts = __import__('collections').Counter()
+        self.t._filtered_finals = __import__('collections').OrderedDict()
     def test_profile_priority_preserves_normal_and_mic(self):
         self.assertEqual(self.t.get_capture_profile(), dict(silence=.45, adaptive=False, max_utterance=4.0))
         self.assertEqual(self.t.get_settings_snapshot()['silence_duration'], 2.0)
@@ -94,6 +98,10 @@ class DiscordLiveTests(unittest.TestCase):
         self.t._asr_active = True
         self.assertTrue(self.t._partial_under_pressure())
         self.t._asr_active = False
+        self.t.openai_responder = None
+        self.t._final_filter_verdict = lambda *a, **k: None
+        self.t._hallucination_counts = __import__('collections').Counter()
+        self.t._filtered_finals = __import__('collections').OrderedDict()
         self.t._pressure_metrics['asr_rtf'] = 1.2
         self.assertTrue(self.t._partial_under_pressure())
         self.t.discord_mode = False
