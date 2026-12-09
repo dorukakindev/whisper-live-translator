@@ -5,12 +5,13 @@ const between=(text,a,b)=>text.slice(text.indexOf(a),text.indexOf(b,text.indexOf
 const nodes={};const node=id=>nodes[id] ||= {disabled:false,textContent:'',hidden:false};
 const ctx=vm.createContext({console,window:{},document:{getElementById:node},
  _captureLifecycleGeneration:0,_resyncRequestGeneration:0,_backendInstanceId:'fx',_pageInitialized:false,
- _captureSessionId:null,_lastEndedSession:null,isCapturing:false,isPaused:false,timerInterval:null,
+ _socketConnected:true,setTimeout:()=>0,clearTimeout(){},_captureSessionId:null,_lastEndedSession:null,isCapturing:false,isPaused:false,timerInterval:null,
  renderAiKeyStatus(){},updateSetupChecklist(){},renderDiscordCaptureState(){},renderPauseButton(){},
  updateStatus(){},startTimer(){},showAlert(){},endCaptureSession(){ctx.isCapturing=false;},
  hydrateTranscriptions:()=>new Promise(resolve=>ctx.historyResolve=resolve),
- fetch:async()=>({json:async()=>({instance_id:'fx',capturing:true,session_id:8})})});
-vm.runInContext(between(html,'        async function resyncAfterReconnect()', '        function restoreRuntimeSettings()'),ctx);
+ fetch:async()=>({ok:true,json:async()=>({instance_id:'fx',capturing:true,session_id:8})})});
+// Ayiklama yeniden deneme yardimcilarini (fetchResyncStatus/scheduleResyncRetry) da kapsar.
+vm.runInContext(between(html,'        const RESYNC_MAX_RETRIES', '        function restoreRuntimeSettings()'),ctx);
 (async()=>{
  const task=ctx.resyncAfterReconnect();await new Promise(setImmediate);
  assert.equal(ctx.isCapturing,true,'status must apply without waiting for history');
@@ -19,14 +20,14 @@ vm.runInContext(between(html,'        async function resyncAfterReconnect()', ' 
  ctx.hydrateTranscriptions=async()=>{};
  let resolveStatus;ctx.fetch=()=>new Promise(resolve=>resolveStatus=resolve);
  const stale=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=true;ctx._captureSessionId=9;
- resolveStatus({json:async()=>({instance_id:'old',capturing:false})});
- ctx.fetch=async()=>({json:async()=>({instance_id:'fx',capturing:false})});await stale;
+ resolveStatus({ok:true,json:async()=>({instance_id:'old',capturing:false})});
+ ctx.fetch=async()=>({ok:true,json:async()=>({instance_id:'fx',capturing:false})});await stale;
  ctx.fetch=()=>new Promise(resolve=>resolveStatus=resolve);
  assert.equal(ctx._backendInstanceId,'fx','obsolete status cannot clear new backend/list');
  assert.equal(ctx._captureSessionId,9);
  let recovered=0;ctx.hydrateTranscriptions=async()=>{recovered++;};
  const historyRace=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=false;
- resolveStatus({json:async()=>({instance_id:'fx',capturing:true,session_id:9})});await historyRace;
+ resolveStatus({ok:true,json:async()=>({instance_id:'fx',capturing:true,session_id:9})});await historyRace;
  assert.equal(recovered,1,'lifecycle race must still recover missed transcript history');
  assert.equal(ctx.isCapturing,false);
  const disconnected=ctx.resyncAfterReconnect();
@@ -37,7 +38,7 @@ vm.runInContext(between(html,'        async function resyncAfterReconnect()', ' 
  clearPartialPreview(){},invalidateReplyCockpit(){},invalidateAiChat(){},updateCockpitStatus(){},showAlert(){}});
  vm.runInContext(disconnectCode,disconnect);ctx.disconnectHandler();
  ctx._resyncRequestGeneration=disconnect._resyncRequestGeneration;
- resolveStatus({json:async()=>({instance_id:'fx',capturing:true,session_id:10})});await disconnected;
+ resolveStatus({ok:true,json:async()=>({instance_id:'fx',capturing:true,session_id:10})});await disconnected;
  assert.equal(ctx.isCapturing,false,'status after disconnect cannot restart capturing UI');
  assert.equal(recovered,1,'disconnected request cannot initiate history recovery');
  let statusCalls=0,configRestores=0,epochHistory=0;
@@ -45,9 +46,9 @@ vm.runInContext(between(html,'        async function resyncAfterReconnect()', ' 
  _hydrationGeneration:0,seenTranscriptionIds:new Set(),ownMicPendingIds:new Set(),EMPTY_STATE_HTML:'empty',
  invalidateTranscriptSearch(){},resetSpeakerSummary(){},restoreRuntimeSettings(){configRestores++;},
  hydrateTranscriptions:async()=>{assert.equal(ctx._backendInstanceId,'epoch-B');epochHistory++;},
- fetch:()=>{statusCalls++;return statusCalls===1?new Promise(resolve=>resolveStatus=resolve):Promise.resolve({json:async()=>({instance_id:'epoch-B',capturing:false})});}});
+ fetch:()=>{statusCalls++;return statusCalls===1?new Promise(resolve=>resolveStatus=resolve):Promise.resolve({ok:true,json:async()=>({instance_id:'epoch-B',capturing:false})});}});
  const epochRace=ctx.resyncAfterReconnect();ctx._captureLifecycleGeneration++;ctx.isCapturing=true;ctx._captureSessionId=1;
- resolveStatus({json:async()=>({instance_id:'epoch-B',capturing:false})});await epochRace;
+ resolveStatus({ok:true,json:async()=>({instance_id:'epoch-B',capturing:false})});await epochRace;
  assert.equal(ctx._backendInstanceId,'epoch-B');assert.equal(epochHistory,1);assert.equal(configRestores,1);
  assert.equal(ctx._captureSessionId,1);assert.equal(ctx.isCapturing,true);assert(statusCalls<=2);
  console.log('PASS reconnect lifecycle/history/disconnect and restarted epoch ownership');
@@ -71,6 +72,10 @@ assert.equal(row.dataset.speakerVersion,'4');assert.equal(row._speakerAssignment
 w.ctx.applyTranscriptCorrection({id:1,text:'Unknown correction',revision:3,speaker_id:null,speaker_version:5});
 assert.equal(row.dataset.speakerId,undefined);assert.equal(w.ctx.speakers.b.count,0);
 assert.equal(row.querySelector('.speaker-turns'),null);
+// Budanmis satirin gec duzeltme olayi metin haritasini geri doldurmamali.
+w.ctx.applyTranscriptCorrection({id:99,text:'Pruned row',revision:1});
+assert.equal(Object.hasOwn(w.ctx.transcriptionTexts,'99'),false);
+assert.equal(Object.hasOwn(w.ctx.window._transcriptRevisions,'99'),false);
 const pressureNodes={audioPressureMetrics:{},audioPressureAdvice:{}};
 const pressure=vm.createContext({window:{},document:{getElementById:id=>pressureNodes[id]}});
 vm.runInContext(fs.readFileSync('static/live-flow.js','utf8').split('function renderAudioPressure(')[1].replace(/^/, 'function renderAudioPressure('),pressure);

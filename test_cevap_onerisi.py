@@ -21,7 +21,7 @@ kalmış mı. Sonunda TÜM TESTLER GEÇTİ / N SORUN formatında özet + exit co
 Çıkış kodu: hepsi geçerse 0, bir sorun varsa 1.
 """
 import io
-import re
+import os
 import sys
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
@@ -48,39 +48,10 @@ def check(cond, msg):
         print(f"  FARK: {msg}")
 
 
-# ── Türkçe sızıntı sezgisi ──────────────────────────────────────────
-# 'translation' alanı hedef dilde olmalı; model bazen (özellikle meta
-# mesajlarda) yanlışlıkla TÜRKÇE üretiyor (buyedektir.py'deki 'MUTLAK DIL
-# KURALI' yorumunun bahsettiği bilinen hata). Bu kelimeler Türkçeye özgü ve
-# hedef dildeki gerçek bir cümlede rastlantıyla geçmesi son derece
-# olasılık dışı; geçerlerse güçlü bir Türkçe-sızıntı işaretidir.
-_TR_TELLS = (
-    'değil', 'çok', 'teşekkür', 'merhaba', 'nasılsın', 'evet', 'hayır',
-    'iyiyim', 'görüşürüz', 'lütfen', 'tamam mı', 'ne haber',
-)
-
-
-def turkish_leak_words(text):
-    low = str(text or '').lower()
-    return [w for w in _TR_TELLS if w in low]
-
-
-# Yunanca script aralığı: _detect_script_lang bunu KAPSAMIYOR (sadece
-# ja/zh/ko/ar/he/th/hi/ka/cyr taniyor), bu yüzden ayrı kontrol.
-_GREEK_RE = re.compile(r'[Ͱ-Ͽ]')
-
-
-def foreign_script_lang(text):
-    """Metinde baskın yabancı script varsa dil kodu, yoksa None döner.
-    buyedektir'in kendi script-tespit mantığını (_detect_script_lang) yeniden
-    kullanır — ayrı bir tespit tablosu icat etmek yerine üretim kodunun
-    KENDİSİYLE tutarlı kalır."""
-    detected = transcriber._detect_script_lang(text)
-    if detected:
-        return detected
-    if _GREEK_RE.search(str(text or '')):
-        return 'el'
-    return None
+# Otomatik denetimler kredisiz fixture testiyle (tests/test_okunus_fixtures.py)
+# ORTAK modulde durur; iki test ayni kurallarla calisir, birbirinden kaymaz.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tests'))
+import okunus_denetimleri  # noqa: E402
 
 
 # ── Altın küme: her dil için gerçekçi bir "karşı taraf ne dedi" mesajı ──
@@ -140,41 +111,9 @@ def run_case(lang, message, tone):
         print(f"  {i}. {translation}")
         print(f"     Okunuş: {romanized}")
 
-        check(bool(translation.strip()), f"[{label}] seçenek {i}: translation boş")
-        check(bool(romanized.strip()), f"[{label}] seçenek {i}: romanized boş")
-
-        # Tire kuralı: yalnız Japonca'da tire beklenir/serbesttir; diğer TÜM
-        # dillerde ASLA tire olmamalı (buyedektir.py'nin kendi kuralı).
-        if effective_lang != 'ja' and '-' in romanized:
-            check(False, f"[{label}] seçenek {i}: tire kuralı ihlal edildi (ja değil): {romanized!r}")
-
-        # Okunuşta yabancı script kalmamalı (normalizasyon transliterasyonu
-        # tamamlayamamış demektir — kullanıcı okuyamaz).
-        leaked_script = foreign_script_lang(romanized)
-        check(leaked_script is None,
-              f"[{label}] seçenek {i}: okunuşta yabancı script kaldı "
-              f"({leaked_script}): {romanized!r}")
-
-        # Çince ton işareti/oku sızıntısı (ekstra güvenlik ağı).
-        check(not re.search(r'[↗↘→]|[0-9](?=[a-zA-Zçşğıöü])', romanized),
-              f"[{label}] seçenek {i}: okunuşta ton işareti/rakamı kaldı: {romanized!r}")
-
-        # Türkçe sızıntısı: 'translation' hedef dilde olmalı, Türkçe DEĞİL.
-        tr_words = turkish_leak_words(translation)
-        check(not tr_words,
-              f"[{label}] seçenek {i}: translation Türkçe sızıntısı içeriyor "
-              f"{tr_words}: {translation!r}")
-
-        # Script-tabanlı diller icin translation GERÇEKTEN o script'te mi?
-        script_langs = {'ja', 'zh', 'ar', 'ko', 'ru', 'el', 'ka'}
-        if effective_lang in script_langs:
-            detected = foreign_script_lang(translation)
-            # ru/ka gibi bazilari cyr/ka donerken tam kod eslesmeyebilir
-            # (orn. cyr->'ru'); en azindan HERHANGI bir script tespit
-            # edilmis olmasi yeterli (Latin/ASCII kalmamis demektir).
-            check(detected is not None,
-                  f"[{label}] seçenek {i}: translation {effective_lang} script'inde "
-                  f"görünmüyor (Türkçe/İngilizce sızıntısı olabilir): {translation!r}")
+        for problem in okunus_denetimleri.option_problems(
+                transcriber, effective_lang, translation, romanized):
+            check(False, f"[{label}] seçenek {i}: {problem}")
 
 
 def main():

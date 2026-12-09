@@ -54,14 +54,14 @@ DATA = {
         ('Vale', 'Vale'), ('¿Puedes ayudarme?', 'Puedes ayudarme'),
     ],
     'de': [
-        ('Hallo', 'Hallo'), ('Danke schön', 'Danke schoen'), ('Ja', 'Ja'), ('Nein', 'Nein'),
+        ('Hallo', 'Hallo'), ('Danke schön', 'Danke schön'), ('Ja', 'Ja'), ('Nein', 'Nein'),
         ('Ich verstehe nicht', 'Ich verstehe nicht'), ('Kannst du das wiederholen?', 'Kannst du das wiederholen'),
         ('Kannst du langsamer sprechen?', 'Kannst du langsamer sprechen'),
         ('Einen Moment bitte', 'Einen Moment bitte'),
         ('Freut mich', 'Freut mich'), ('Entschuldigung', 'Entschuldigung'),
         ("Wie geht's?", 'Wie gehts'), ('Gut, und dir?', 'Gut und dir'),
-        ('Wie heißt du?', 'Wie heisst du'), ('Woher kommst du?', 'Woher kommst du'),
-        ('Gern geschehen', 'Gern geschehen'), ('Bis später', 'Bis spaeter'),
+        ('Wie heißt du?', 'Wie heißt du'), ('Woher kommst du?', 'Woher kommst du'),
+        ('Gern geschehen', 'Gern geschehen'), ('Bis später', 'Bis später'),
         ('Okay', 'Okay'), ('Kannst du mir helfen?', 'Kannst du mir helfen'),
     ],
     'fr': [

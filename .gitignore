@@ -12,11 +12,15 @@ archive/youtube_cookies.txt
 
 # Loglar ve calisma zamani ciktilari
 *.log
+*.log.*
 transcriptions.txt
 transcriptions.txt.*
 # Bellek-ici transkript listesinin dayanikli kopyasi (konusma icerigi barindirir)
 transcriptions.state.jsonl
 transcriptions.state.jsonl.*
+# "Benim cumlelerim" sayaclari (kullanicinin soyledigi cumleler)
+said_phrases.json
+said_phrases.json.*
 
 # Python
 __pycache__/
@@ -29,6 +33,7 @@ venv/
 
 # Konusmaci profilleri (yerel duruma ozgu)
 speaker_profiles.json
+speaker_profiles.json.*
 speaker_profiles.pkl
 
 # Buyuk / uretilmis dizinler
@@ -51,3 +56,5 @@ whisper-pro@1.0.0
 # Eski debug ciktilari (kaynak kod degil, kalici referans degeri yok)
 debug_output.html
 debug_served.html
+
+.whisper-data.lock

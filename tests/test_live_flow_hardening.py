@@ -60,7 +60,7 @@ class ConsumerOwnershipTests(unittest.TestCase):
         t.context_buffer = deque(); t.conversation_turns = deque(); t.transcriptions = deque()
         t.stats = dict(total_transcriptions=0); t._next_transcription_id = 0
         t._record_latency = Mock(); t.get_context_prompt = lambda: None
-        t._is_likely_hallucination = lambda text: False; t._detect_script_lang = lambda *a: None
+        t._final_filter_verdict = lambda *a, **k: None; t._detect_script_lang = lambda *a: None
         t.get_glossary_prompt = lambda *a, **k: ''; t._translation_context_unlocked = lambda *a: []
         t.translator = types.SimpleNamespace(snapshot_request=lambda: dict(target_lang='TR', source_lang='EN', provider='none', enabled=False))
         t.diarizer = types.SimpleNamespace(enabled=True, _profile_lock=threading.RLock(), _profile_generation=7)
@@ -80,7 +80,7 @@ class ConsumerOwnershipTests(unittest.TestCase):
         if retry_outputs is not None:
             outputs = iter(retry_outputs)
             t.get_context_prompt = lambda: 'Synthetic context'
-            t._is_likely_hallucination = lambda text: text == 'Echo'
+            t._final_filter_verdict = lambda text, *a, **k: ('echo', False) if text == 'Echo' else None
         def transcribe(audio, **kwargs):
             t._test_model_calls.append(audio.copy())
             t._test_model_options.append(kwargs)

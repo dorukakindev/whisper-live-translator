@@ -53,7 +53,7 @@ async function runCase(fetchImpl, timerImpl) {
         statusText:{textContent:''}, statusDot:{className:''}, startBtn:{disabled:true}
     };
     const modelCtx = vm.createContext({
-        selectedModel:'small', _modelLoadInFlight:false, _modelCheckSerial:0, JSON, console,
+        selectedModel:'small', _modelLoadInFlight:false, isCapturing:false, _modelCheckSerial:0, JSON, console,
         updateSetupChecklist:status=>assert.strictEqual(status.model_name,'small'),
         document:{
             querySelector:selector => selector === '[data-model="small"]' ? modelCard : null,

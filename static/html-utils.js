@@ -15,27 +15,27 @@ function escapeHtml(value) {
 // tasir; yalniz izinli eylemler, yalniz sabit argumanlarla cagrilir (kod
 // degerlendirilmez). data-stop: ust ogelere tirmanma; data-prevent: varsayilani iptal.
 const UI_ACTIONS = new Set([
-    'activateOnKey', 'askQuestion', 'askQuestionOnEnter', 'autoSizeReplyInput',
+    'activateOnKey', 'addSaidPhrase', 'closeDeleteAllData', 'confirmDeleteAllData', 'onDeleteAllDataInput', 'openDeleteAllData', 'showDataPaths', 'askQuestion', 'askQuestionOnEnter',
     'backToLiveTranscript', 'changeAIModel', 'changeAIProvider', 'changeAITranslationModel',
     'changeReadingFont', 'changeTranslationProvider', 'chooseQuickPhrase',
-    'clearTranscriptSearch', 'clearTranscriptions', 'closeReadingMode', 'closeTranscriptEditor',
-    'closeWindow', 'copyResponseText', 'deleteFavorite', 'dismissAiKeyWarning',
-    'downloadSpeakerDiagnostics', 'downloadTranscriptions', 'flushNow', 'focusSetupTarget',
-    'getAIResponseById', 'getSummary', 'invalidateTranscriptSearch', 'loadDevices',
-    'loadSelectedModel', 'markAsSaid', 'onCaptureModeChange', 'onTranscriptSearchInput',
-    'openReadingMode', 'openTranscriptEditor', 'quickReset', 'recordPronunciationFeedback',
-    'refreshReadiness', 'refreshReadinessWhenOpen', 'regenerateAnswer', 'renderFavorites',
-    'requestAnswer', 'resetSpeakers', 'runAudioTest', 'saveAIConfig', 'saveCpuPreference',
+    'clearTranscriptSearch', 'clearTranscriptions', 'closeReadingMode', 'closeSessionSaidSummary', 'closeTranscriptEditor',
+    'closeWindow', 'copyResponseText', 'copySessionSaid', 'deleteFavorite', 'dismissAiKeyWarning',
+    'downloadSpeakerDiagnostics', 'downloadTranscriptions', 'exportSessionSaid', 'exportUserPhrases', 'flushNow', 'focusSetupTarget', 'forgetAllSaidPhrases', 'forgetSaidPhrase',
+    'getAIResponseById', 'getSummary', 'importUserPhrases', 'invalidateTranscriptSearch', 'loadDevices',
+    'loadSaidPhrasesWhenOpen', 'loadSelectedModel', 'markAsSaid', 'onCaptureModeChange', 'onTranscriptSearchInput',
+    'openReadingMode', 'openTranscriptEditor', 'openUserPhrasesImport', 'quickReset', 'readingRehearse', 'readingSpeak', 'recordPronunciationFeedback',
+    'readingStep', 'refreshHealthPanel', 'refreshReadiness', 'refreshReadinessWhenOpen', 'regenerateAnswer', 'removeUserPhrase', 'rephraseAnswer', 'renderFavorites',
+    'requestAnswer', 'resetSpeakers', 'runAudioTest', 'saveAIConfig', 'saveConversationScenario', 'saveCpuPreference',
     'saveDeepLKey', 'saveFavorite', 'saveGlossary', 'saveHFToken', 'saveHudAppearance',
-    'saveResponseLength', 'saveResponseTone', 'saveTranscriptCorrection',
+    'saveAnswerOptionCount', 'restoreFilteredTranscript', 'acceptLanguageLock', 'dismissLanguageLock', 'editPronunciation', 'saveResponseLength', 'saveResponseTone', 'saveStressMarks', 'saveUserProfileNote', 'saveTranscriptCorrection', 'sayThis',
     'searchHistoryFromInput', 'searchHistoryOnEnter', 'selectCockpitOption', 'selectModel',
     'setFlowPreference', 'setOtherPartyLanguage', 'setUiLanguage', 'speakText', 'startCapture',
     'stopCapture', 'stopSpeech', 'syncAutoTranslateTargetLang', 'toggleAIResponse',
     'toggleAIResponseSettings', 'toggleAnswerOption', 'toggleAutoAnswer', 'toggleAutoTranslate',
     'toggleCheapMode', 'toggleControlPanel', 'toggleDiscordMode', 'toggleGameLock',
-    'toggleGameMode', 'toggleLatencyDetails', 'toggleOwnReplyMic', 'togglePartial',
+    'toggleGameMode', 'toggleLatencyDetails', 'toggleOwnReplyMic', 'togglePartial', 'toggleEarlyCut', 'toggleReadingView',
     'togglePause', 'toggleSpeakerDiarization', 'toggleSuggestionBox', 'toggleTheme',
-    'toggleTranslation', 'translateOwnReply', 'translateReplyOnShortcut',
+    'toggleTranslation',
     'updateLanguageSettings', 'updateSetting', 'updateSpeakerName', 'updateTranscriptFollow',
 ]);
 const UI_EVENTS = ['click', 'change', 'input', 'keydown', 'keypress', 'submit', 'scroll', 'toggle'];
@@ -98,6 +98,26 @@ function closeWindow() { window.close(); }
 function setUiLanguage(value) { window.whisperI18n.setLanguage(value); }
 function saveResponseLength(value) { whisperStorage.setItem('responseLength', value); }
 function saveCpuPreference(checked) { whisperStorage.setItem('whisper_use_cpu', checked ? '1' : '0'); }
+// Konusma ortami (overlay de ayni anahtari okur); bos deger 'Yok'.
+function saveConversationScenario(value) { whisperStorage.setItem('conversationScenario', String(value || '')); }
+// Vurgu (buyuk harfli hece) tercihi; cevap istegine stress_marks olarak gider.
+function saveStressMarks(checked) { whisperStorage.setItem('stressMarks', checked ? 'true' : 'false'); }
+// Cevap secenegi sayisi (4 ya da 2 = daha hizli); overlay de ayni anahtari okur.
+// Bilinmeyen/eksik deger 4 sayilir; backend yalniz 2 ya da 4 kabul eder.
+function answerOptionCount() {
+    try { return whisperStorage.getItem('answerOptionCount') === '2' ? 2 : 4; } catch (e) { return 4; }
+}
+// "1–4" ipuclarini secenek sayisina uydur (data-option-hint tasiyan ogeler).
+function applyAnswerOptionCountHints() {
+    const count = answerOptionCount();
+    document.querySelectorAll('[data-option-hint="cockpit"]').forEach(el => {
+        el.textContent = `1–${count} ile okuma modunu aç · Esc ile kapat`;
+    });
+}
+function saveAnswerOptionCount(value) {
+    whisperStorage.setItem('answerOptionCount', String(value) === '2' ? '2' : '4');
+    applyAnswerOptionCountHints();
+}
 function searchHistoryFromInput() {
     searchFullTranscriptHistory(document.getElementById('transcriptSearchInput').value);
 }
@@ -107,17 +127,6 @@ function searchHistoryOnEnter(event) {
 function onTranscriptSearchInput(value) {
     filterVisibleTranscriptions(value);
     document.getElementById('transcriptSearchClear').hidden = !value;
-}
-function autoSizeReplyInput(element) {
-    element.style.height = 'auto';
-    element.style.height = Math.min(element.scrollHeight, 160) + 'px';
-    element.removeAttribute('aria-invalid');
-}
-function translateReplyOnShortcut(event) {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
-        event.preventDefault();
-        translateOwnReply();
-    }
 }
 function askQuestionOnEnter(event) {
     if (event.key === 'Enter' && !event.isComposing) askQuestion();

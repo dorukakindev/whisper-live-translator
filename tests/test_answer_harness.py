@@ -98,6 +98,13 @@ _ROMAN_OK = re.compile(r"^[a-zçğıöşüA-ZÇĞIÖŞÜ0-9\s\-'?!:;.,/()]*$")
 
 class TestAnswerHarness(unittest.TestCase):
 
+    def setUp(self):
+        # Ayni metin/ayar sonucu onbellege (cevap + satir bellegi) yazilir;
+        # testler birbirinin sonucunu yeniden kullanmasin.
+        with b._answer_cache_lock:
+            b._answer_cache.clear()
+        b._row_results.clear()
+
     def test_parallel_latency_bound(self):
         """Iki cagri paralel kosar: toplam sure ~tek cagri, ~iki cagri degil.
 

@@ -88,6 +88,7 @@ class TestWatchdogSweep(unittest.TestCase):
                 t.is_running = True
                 t._capture_stalled = False
                 t._last_capture_read = time.monotonic() - t.CAPTURE_STALL_S - 10
+                t._capture_read_started = t._last_capture_read  # suren okuma takildi
                 t.transcriptions.append(
                     {'id': PROBE_IDS[0], 'revision': 0, 'translation_status': 'pending'})
                 t.transcriptions.append(
@@ -113,6 +114,7 @@ class TestWatchdogSweep(unittest.TestCase):
             with t._lifecycle_lock:
                 (t._session_id, t.is_running,
                  t._capture_stalled, t._last_capture_read) = saved
+                t._capture_read_started = None
                 _drop_probe_records(t)
 
 

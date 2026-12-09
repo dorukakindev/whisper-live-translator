@@ -40,7 +40,12 @@ class TranscriptDurabilityTests(unittest.TestCase):
                        _STATE_MAX_RECORDS=1000,
                        _TERMINAL_TRANSLATION_STATUSES=('done', 'failed', 'skipped', 'not_needed'),
                        _fold_said_events=lambda lines: [],
-                       time=__import__('time'), _record_io_sample=lambda *a: None)
+                       time=__import__('time'), _record_io_sample=lambda *a: None,
+                       _data_writes_allowed=lambda: True,
+                       # Izole birim testi: yazici kuyrugu yerine ayni is parcaciginda calistir.
+                       _data_writer=SimpleNamespace(submit=lambda fn, wait=False, timeout=15.0: fn()),
+                       _flush_data_writer=lambda *a, **k: True,
+                       _state_batch_tls=threading.local())
         for name in ('_append_line_locked', '_append_transcript_state', '_load_transcript_state',
                      '_append_state_line_locked', '_compact_transcript_state_locked',
                      '_read_state_lines', '_legacy_state_lines', '_fold_transcript_state_lines'):
@@ -92,9 +97,13 @@ class ApiInputTests(unittest.TestCase):
         self.app = Flask(__name__)
         self.app.testing = True
         self.ns = dict(app=self.app, request=request, jsonify=jsonify, hmac=hmac,
+                       time=__import__('time'),
+                       _BOOL_FIELD_MISSING=object(),
+                       _request_host_allowed=lambda host: True,  # Host denetimi bu testin konusu degil
                        APP_TOKEN='synthetic-ascii-token', transcriber=SimpleNamespace(
                            _LANG_INITIAL_PROMPTS={'ja': ''}))
         load_function('_app_token_matches', self.ns)
+        load_function('_bool_field', self.ns)
         self.app.before_request(load_function('require_local_app_token', self.ns))
         self.app.add_url_rule('/api/generate_ai_response', view_func=load_function(
             'generate_ai_response', self.ns), methods=['POST'])

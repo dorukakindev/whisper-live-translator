@@ -57,8 +57,14 @@ const SUSPECT_PATTERNS = [
   /openai\.txt$/i,
   /\.env(\..*)?$/i,
   /^transcriptions?\.txt/i,
-  /^speaker_profiles\.json$/i,
-  /\.log$/i,
+  /^speaker_profiles\.(?:json|pkl)/i,
+  // Konusmaci profillerinin atomik yazim gecici dosyasi (.speaker_profiles.json.*.tmp).
+  /^\.speaker_profiles\./i,
+  // Kisisel konusma durumu ve 'Söyledim' cumleleri (yedek/tmp halleri dahil).
+  /^transcriptions\.state\.jsonl/i,
+  /^said_phrases\.json/i,
+  // Donmus loglar da (buyedektir.log.1 ...).
+  /\.log(?:\.\d+)?$/i,
   /secret/i,
   /credential/i,
 ];
@@ -83,7 +89,8 @@ function isPlaceholderSecret(value) {
 // hem icerik taramasindan muaf. .env.example BURADA YOK: Git'te takipli ve
 // yayimlanabilir bir sablondur; ad kontrolunden muaf ama ICERIGI taranir.
 const PRIVATE_LOCAL_FILES = new Set([
-  '.env', 'speaker_profiles.json', 'transcriptions.txt', 'buyedektir.log'
+  '.env', 'speaker_profiles.json', 'speaker_profiles.pkl', 'transcriptions.txt', 'buyedektir.log',
+  'transcriptions.state.jsonl', 'said_phrases.json'
 ]);
 const ENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template|dist)$/i;
 
@@ -152,6 +159,9 @@ function scanForLeaks(rootDir, sourceMode = false) {
         if (isThirdParty) continue;
         const privateLocal = sourceMode && (
           PRIVATE_LOCAL_FILES.has(rel) || /^transcriptions\.txt\.\d+$/i.test(rel)
+          // Yerel yedek/tmp halleri (git-ignore'lu): kaynak taramasinda muaf.
+          || /^(?:transcriptions\.state\.jsonl|said_phrases\.json)\..+$/i.test(rel)
+          || /^buyedektir\.log\.\d+$/i.test(rel) || /^\.speaker_profiles\.json\..+\.tmp$/i.test(rel)
         );
         if (privateLocal) continue;
         // Kaynak deposundaki .env.example ad kontrolunden muaf (beklenen
@@ -192,6 +202,29 @@ function warnIfDistStale() {
   }
 }
 
+// Eski paketli surumler kisisel verileri ve modelleri paket klasorune
+// yaziyordu; overwrite:true bunlari sessizce siler. Paketlemeden once bul.
+const PERSONAL_DATA_RE = /^(?:transcriptions.*|.*\.state\.jsonl(?:\..*)?|speaker_profiles.*|said_phrases.*|buyedektir\.log.*|whisper_models)$/i;
+
+function findPersonalDataInPackage(appRoot) {
+  let names;
+  try {
+    names = fs.readdirSync(appRoot);
+  } catch (_) {
+    return [];  // paket yok
+  }
+  return names.filter((name) => PERSONAL_DATA_RE.test(name)).sort();
+}
+
+function stopIfPackageHoldsPersonalData(appRoot) {
+  const found = findPersonalDataInPackage(appRoot);
+  if (!found.length) return false;
+  console.error('DURDU: eski paket klasorunde kisisel veri var; paketleme bunlari silerdi:');
+  found.forEach((name) => console.error('  - ' + path.join(appRoot, name)));
+  console.error('Bu dosyalari/klasoru paket disina (ornegin %APPDATA%\\whisper-pro) tasiyip tekrar deneyin.');
+  return true;
+}
+
 function scanSourceOrFail() {
   const leaks = scanForLeaks(__dirname, true);
   if (!leaks.length) {
@@ -207,6 +240,11 @@ async function build() {
   // Modul olarak (testten) yuklenince electron-packager gerekmesin diye gec yukle.
   const packager = require('electron-packager');
   warnIfDistStale();
+  if (stopIfPackageHoldsPersonalData(
+    path.join(__dirname, 'dist', 'Whisper-Pro-win32-x64', 'resources', 'app'))) {
+    process.exitCode = 1;
+    return;
+  }
   if (!scanSourceOrFail()) {
     process.exitCode = 1;
     return;
@@ -259,7 +297,7 @@ async function build() {
   console.log('Guvenlik taramasi temiz: hassas/kisisel dosya adi bulunamadi.');
 }
 
-module.exports = { scanForLeaks, isKept, isPlaceholderSecret, SECRET_RULES };
+module.exports = { scanForLeaks, isKept, isPlaceholderSecret, SECRET_RULES, findPersonalDataInPackage };
 
 // Yalnizca dogrudan calistirilinca (node build.js) paketle/tara; test
 // require() ettiginde hicbir yan etki olmasin.

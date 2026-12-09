@@ -123,6 +123,7 @@ class TestWritePathWiring:
         t = buyedektir.WhisperWebTranscriber()
         record = _record(9)
         buyedektir._append_transcript_state(record)
+        buyedektir._flush_data_writer()
         assert json.loads(state_path.read_text(encoding='utf-8').strip())['id'] == 9
 
     def test_clear_endpoint_marks_state(self, state_path):
@@ -131,6 +132,7 @@ class TestWritePathWiring:
         transcriber.transcriptions.append(_record(1))
         client = app.test_client()
         client.post('/api/clear', headers={'X-Whisper-Token': buyedektir.APP_TOKEN})
+        buyedektir._flush_data_writer()
         lines = state_path.read_text(encoding='utf-8').strip().splitlines()
         assert lines[-1] == '{"clear": true}'
         assert len(transcriber.transcriptions) == 0

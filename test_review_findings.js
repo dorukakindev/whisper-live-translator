@@ -22,9 +22,30 @@ const classes = (...initial) => {
 
 // Tepsi 'Settings' pencereyi acmakla kalmaz, paneli acan olayi gonderir.
 {
+    // Gercek tepsi sablonu kurulur ve 'Settings' eylemi calistirilir.
     const main = read('main.js');
-    const item = between(main, "label: 'Settings'", "{ type: 'separator' }");
-    assert(item.includes("webContents.send('open-settings')"));
+    const sent = [];
+    let shown = 0;
+    let menu;
+    const mainWindow = {
+        isDestroyed: () => false, isMinimized: () => false, isVisible: () => false,
+        show() { shown += 1; }, focus() {}, restore() {},
+        webContents: {send: channel => sent.push(channel)},
+    };
+    const trayCtx = vm.createContext({
+        mainWindow, tray: {setContextMenu(m) { menu = m; }}, overlayWindow: null,
+        overlayLocked: false, overlayLockShortcut: false, overlayToggleShortcut: true,
+        repeatPhraseShortcut: true, REPEAT_PHRASE_ACCELERATOR: 'X', overlayGameKeysFailed: [],
+        isOverlayGameKeysEnabled: () => false, isRepeatPhraseEnabled: () => true, setRepeatPhraseEnabled() {}, globalPttEnabled: false, GLOBAL_PTT_ACCELERATOR: 'P',
+        Menu: {buildFromTemplate: template => template}, L: (k, ...a) => k.replace(/\{(\d+)\}/g, (m, i) => String(a[i])),
+    });
+    vm.runInContext(between(main, 'function openMainWindow()', '// Tek instance:'), trayCtx);
+    trayCtx.rebuildTrayMenu();
+    const settings = menu.find(i => i.label === 'Settings');
+    assert(settings && typeof settings.click === 'function', 'tepside Settings yok');
+    settings.click(settings);
+    assert.strictEqual(shown, 1, 'Settings ana pencereyi acmadi');
+    assert.deepStrictEqual(sent, ['open-settings'], 'Settings open-settings gondermedi');
     const cockpit = read('static/cockpit.js');
     let toggles = 0;
     let focused = 0;
@@ -48,7 +69,7 @@ const classes = (...initial) => {
 // Olay yonlendirme: satir ici olay yok; yalniz izinli eylem ve sabit arguman.
 {
     const files = ['templates/index.html', 'templates/overlay.html', 'static/cockpit.js',
-        'static/live-flow.js', 'static/reading-mode.js', 'static/quick-phrases.js'];
+        'static/live-flow.js', 'static/reading-mode.js', 'static/quick-phrases.js', 'static/live-notices.js'];
     const calls = [];
     const listeners = {};
     const window = {};

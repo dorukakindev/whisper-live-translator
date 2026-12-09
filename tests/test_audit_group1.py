@@ -79,6 +79,7 @@ class TestStateCompaction:
         for rid in range(1, 701):
             b._append_transcript_state(_record(
                 rid, src, translation=tr, translation_status='done'))
+        b._flush_data_writer()
         assert state_path.stat().st_size <= b.TRANSCRIPT_MAX_BYTES * 2
         assert not os.path.exists(str(state_path) + '.1')
         assert _loaded_ids() == list(range(1, 701))
@@ -94,6 +95,7 @@ class TestStateCompaction:
         assert records[1]['revision'] == 79
         assert records[1]['text'] == 'duzeltme 79'
         # Sikistirma gercekten oldu: dosya her revizyonu tutmuyor.
+        b._flush_data_writer()
         assert state_path.stat().st_size < 4000
 
     def test_clear_before_compaction_not_resurrected(self, state_path, monkeypatch):
@@ -116,6 +118,7 @@ class TestStateCompaction:
 
     def test_truncated_last_line_tolerated(self, state_path):
         b._append_transcript_state(_record(1, 'bir'))
+        b._flush_data_writer()
         with open(state_path, 'ab') as f:
             f.write(b'{"id": 2, "text": "yari')  # crash: satir sonu yok
         b._append_transcript_state(_record(3, 'uc'))
@@ -126,6 +129,7 @@ class TestStateCompaction:
     def test_truncated_line_during_compaction(self, state_path, monkeypatch):
         monkeypatch.setattr(b, 'TRANSCRIPT_MAX_BYTES', 800)
         b._append_transcript_state(_record(1, 'bir'))
+        b._flush_data_writer()
         with open(state_path, 'ab') as f:
             f.write(b'{"id": 2, "text": "yari')
         for rid in range(3, 15):
@@ -170,6 +174,7 @@ class TestStateCompaction:
             f.write(json.dumps(_record(1, 'eski yedek')) + '\n')
         for rid in range(2, 25):
             b._append_transcript_state(_record(rid, 'w' * 40))
+        b._flush_data_writer()
         assert not os.path.exists(legacy)
         assert _loaded_ids() == list(range(1, 25))
 
@@ -199,6 +204,7 @@ class TestStateCompaction:
         monkeypatch.setattr(b, 'TRANSCRIPT_MAX_BYTES', 100)
         b._append_transcript('a' * 80 + '\n')
         b._append_transcript('b' * 80 + '\n')
+        b._flush_data_writer()
         assert os.path.exists(str(path) + '.1')
         assert path.read_text(encoding='utf-8') == 'b' * 80 + '\n'
 
@@ -264,6 +270,7 @@ def _seed_history(t, count=2):
             b._append_transcript_state(rec)
             t.conversation_turns.append({'role': 'other', 'text': rec['text']})
         t.stats['total_transcriptions'] = len(t.transcriptions)
+    b._flush_data_writer()  # tohumlama diske insin (yazici arka planda)
 
 
 class TestDurableClear:

@@ -226,6 +226,84 @@ test('Modeller: zaman asimi gorunur hatayla sonlanir', async () => {
     assert.strictEqual(w.timers.size, 0);
 });
 
+function storageFake(initial = {}) {
+    const map = new Map(Object.entries(initial));
+    return {map, getItem: k => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v))};
+}
+test('Erken kesim: hata yolunda depodaki tercih ters cevrilmez, yalniz ekran geri alinir', async () => {
+    const box = {checked: true};
+    const storage = storageFake();
+    const ctx = vm.createContext({whisperStorage: storage, showAlert() {}, renderEarlyCutAvailability() {},
+        document: {getElementById: id => (id === 'earlyCutEnabled' ? box : null)},
+        fetch: async () => response({success: false, error: 'eski backend'}, false)});
+    vm.runInContext(part('        async function toggleEarlyCut() {', '        function toggleCheapMode() {'), ctx);
+    await ctx.toggleEarlyCut();
+    assert.strictEqual(box.checked, false, 'ekran gercek durumu gostermeli');
+    assert.strictEqual(storage.map.get('earlyCutEnabled'), 'true', 'tercih korunmali');
+});
+test('Konusmaci tanima: token yoksa kayitli tercih ne olursa olsun ekran Kapali', () => {
+    const el = () => ({value: '', textContent: 'Açık', style: {}, attrs: {}, active: true,
+        classList: {toggle(c, on) { this.owner.active = on; }}, setAttribute(k, v) { this.attrs[k] = v; }});
+    const els = {hfToken: el(), hfTokenContainer: el(), speakerToggle: el(), speakerToggleText: el(), speakersListContainer: el()};
+    els.speakerToggle.classList.owner = els.speakerToggle;
+    let verified = 0;
+    const ctx = vm.createContext({whisperStorage: storageFake({speakerDiarizationEnabled: 'true'}),
+        speakerDiarizationEnabled: true, saveHFToken() { verified++; },
+        document: {getElementById: id => els[id]}});
+    vm.runInContext(part('        function loadSpeakerSettings() {', '        // Konuşmacıları sıfırla'), ctx);
+    ctx.loadSpeakerSettings();
+    assert.strictEqual(els.speakerToggleText.textContent, 'Kapalı');
+    assert.strictEqual(els.speakerToggle.active, false);
+    assert.strictEqual(vm.runInContext('speakerDiarizationEnabled', ctx), false);
+    assert.strictEqual(verified, 0);
+    assert(part('        function restoreRuntimeSettings() {', '        // Context buffer').includes('loadSpeakerSettings();'),
+        'yeniden baslatmada konusmaci ayari da basilmali');
+});
+function aiConfigWorld(status, stored, options = ['gpt-4.1-mini']) {
+    const storage = storageFake(stored);
+    const posts = [];
+    const sel = id => ({value: '', options: (id === 'aiModelSelect' || id === 'aiTranslationModelSelect')
+        ? options.map(value => ({value})) : []});
+    const els = {aiProviderSelect: {value: ''}, openaiApiKeyAI: {value: ''}, aiResponseStatus: {style: {}},
+        aiModelSelect: sel('aiModelSelect'), aiTranslationModelSelect: sel('aiTranslationModelSelect'), aiResponseTone: {value: ''}};
+    els.aiModelSelect.value = options[0];
+    els.aiTranslationModelSelect.value = options[0];
+    const ctx = vm.createContext({whisperStorage: storage, console: {error() {}}, Array, JSON,
+        translationSettings: {provider: stored.translationProvider || 'openai_official'},
+        changeAIProvider() {}, aiKeyStorageKey: p => (p === 'anthropic' ? 'anthropicApiKey' : 'openaiApiKey'),
+        document: {getElementById: id => els[id] || null},
+        fetch: async (url, opts) => {
+            if (url === '/api/status') return response(status);
+            posts.push({url, body: JSON.parse(opts.body)});
+            return response({success: true});
+        }});
+    vm.runInContext(part('        async function loadAIConfig() {', '        function togglePartial() {'), ctx);
+    return {ctx, els, storage, posts};
+}
+test('AI saglayici: backend varsayilani kayitli Anthropic secimini ezmez, kayitli anahtar gonderilir', async () => {
+    const w = aiConfigWorld({ai_provider: 'openai_official', ai_key_status: 'valid'},
+        {aiResponseProvider: 'anthropic', anthropicApiKey: 'test-key'});
+    await w.ctx.loadAIConfig();
+    assert.strictEqual(w.els.aiProviderSelect.value, 'anthropic');
+    const cfg = w.posts.find(p => p.url === '/api/ai_response_config');
+    assert(cfg && cfg.body.provider === 'anthropic', 'kayitli saglayici backend e gonderilmeli');
+    // Backend zaten kayitli saglayicidaysa gereksiz istek yok.
+    const same = aiConfigWorld({ai_provider: 'anthropic', ai_key_status: 'valid'},
+        {aiResponseProvider: 'anthropic', anthropicApiKey: 'test-key'});
+    await same.ctx.loadAIConfig();
+    assert(!same.posts.some(p => p.url === '/api/ai_response_config'));
+});
+test('AI modeli: Anthropic iken eskimis kayit anthropic anahtarlarina onarilir', async () => {
+    const w = aiConfigWorld({ai_provider: 'anthropic', ai_key_status: 'valid'},
+        {aiResponseProvider: 'anthropic', anthropicResponseModel: 'eski-model',
+            translationProvider: 'anthropic', anthropicTranslationModel: 'eski-ceviri'});
+    await w.ctx.loadAIConfig();
+    assert.strictEqual(w.storage.map.get('anthropicResponseModel'), 'gpt-4.1-mini');
+    assert.strictEqual(w.storage.map.get('anthropicTranslationModel'), 'gpt-4.1-mini');
+    assert(!w.storage.map.has('aiResponseModel'), 'OpenAI anahtari ezilmemeli');
+    assert(!w.storage.map.has('aiTranslationModel'));
+});
+
 (async () => {
     let failures = 0;
     for (const [name, fn] of cases) {

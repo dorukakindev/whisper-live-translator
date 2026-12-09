@@ -69,7 +69,8 @@ class DiscordDiarizationTests(unittest.TestCase):
                        jsonify=jsonify, request=request, INSTANCE_ID='synthetic-instance',
                        np=np, inspect=inspect, logger=logging.getLogger(__name__),
                        _record_health_error=Mock(), socketio=SimpleNamespace(emit=Mock()),
-                       _append_transcript_state=Mock())
+                       _append_transcript_state=Mock(),
+                       _batched_state_writes=__import__('contextlib').nullcontext)
         # Uygulama modulu import edilmez; yalniz ilgili gercek uretim sinifi.
         import importlib.util
         if importlib.util.find_spec('speaker_identity'):

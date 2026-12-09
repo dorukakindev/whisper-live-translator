@@ -11,6 +11,7 @@
         "dev": "set \"DEBUG=*\" && electron .",
         "build": "node build.js",
         "scan": "node build.js --scan-source",
+        "test": "node scripts/run-node-tests.js",
         "audit:history": "node scripts/audit-git-history.js",
         "demo:media": "electron scripts/generate-public-demo.js",
         "demo:game-media": "electron scripts/generate-public-game-demo.js",

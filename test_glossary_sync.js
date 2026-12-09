@@ -103,6 +103,21 @@ function fireStorage(listeners, key, newValue) {
         assert.strictEqual(nodes.glossaryEditor.value, before, 'ilgisiz/bozuk event editoru bozdu');
     }
 
+    // 5) Yeniden baslatma senkronu kayitli listeyi gonderir; editordeki yarim
+    //    taslak gonderilmez, depoya yazilmaz ve kirli editor yeniden cizilmez.
+    {
+        const { ctx, nodes, storageMap, fetchCalls } = makeCtx();
+        const saved = [{ source: 'kayitli', target: 'saved', pronunciation: '', lang: 'en' }];
+        storageMap.set('whisperGlossaryV1', JSON.stringify(saved));
+        ctx.renderGlossaryEditor(saved);
+        nodes.glossaryEditor.value = 'yarim | tas';
+        await ctx.saveGlossary(false, true);
+        assert.deepStrictEqual(fetchCalls.at(-1).entries, saved, 'kayitli liste gitmeli');
+        assert.strictEqual(nodes.glossaryEditor.value, 'yarim | tas', 'kirli taslak ezilmemeli');
+        assert.deepStrictEqual(JSON.parse(storageMap.get('whisperGlossaryV1')), saved);
+        assert.ok(html.includes('saveGlossary(false, true);'), 'restoreRuntimeSettings kayitli listeyi kullanmali');
+    }
+    console.log('PASS test_restart_sync_sends_saved_list');
     console.log('PASS test_clean_editor_syncs');
     console.log('PASS test_dirty_editor_warns_not_overwritten');
     console.log('PASS test_save_refreshes_sync_baseline');

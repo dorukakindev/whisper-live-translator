@@ -89,8 +89,10 @@ class ReportRegressions(unittest.TestCase):
         with patch.object(b._http_session, 'post') as post:
             post.return_value.status_code = 200
             post.return_value.json.return_value = {'translations': [{'text': 'Hello'}]}
+            # Anahtar degistiyse kuyruktaki is guncel anahtarla ve ONUN ucuyla gider.
             translator.translate('Merhaba', request_snapshot=snapshot)
-            self.assertEqual(post.call_args.args[0], 'https://api-free.deepl.com/v2/translate')
+            self.assertEqual(post.call_args.args[0], 'https://api.deepl.com/v2/translate')
+            self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'DeepL-Auth-Key test-pro')
             translator.translate('Merhaba')
             self.assertEqual(post.call_args.args[0], 'https://api.deepl.com/v2/translate')
 

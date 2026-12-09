@@ -17,6 +17,7 @@ Kapsam:
 
 Not: import ~5-40sn surer (torch yok ama faster-whisper var). Normaldir.
 """
+import atexit
 import io
 import json
 import logging
@@ -42,9 +43,26 @@ os.environ['WHISPER_TRANSCRIPT_FILE'] = os.path.join(
     _import_state.name, 'transcriptions.txt')
 os.environ['WHISPER_TRANSCRIPT_STATE_FILE'] = os.path.join(
     _import_state.name, 'transcriptions.state.jsonl')
+os.environ['WHISPER_SAID_PHRASES_FILE'] = os.path.join(
+    _import_state.name, 'said_phrases.json')
+os.environ['WHISPER_LOG_FILE'] = os.path.join(
+    _import_state.name, 'buyedektir.log')
+# Gercek kalip deposu eski konumdan gecici klasore TASINMASIN.
+os.environ.pop('WHISPER_SAID_PHRASES_DEFAULTED', None)
 
 print("buyedektir import ediliyor (yavas olabilir)...")
 import buyedektir
+
+
+def _close_log_files():
+    # Gecici klasor silinmeden once acik log dosyasini birak (Windows kilidi).
+    for handler in list(buyedektir.logger.handlers):
+        if isinstance(handler, logging.FileHandler):
+            handler.close()
+            buyedektir.logger.removeHandler(handler)
+
+
+atexit.register(_close_log_files)
 
 _failures = []
 
@@ -173,6 +191,7 @@ def test_answer_contract():
             ]
         return {'response': json.dumps({'options': opts, 'detected_lang': 'ja'})}
     responder.answer_question = fake
+    buyedektir._answer_cache_clear()
 
     try:
         # request_id ILE: kismi olaylar gelmeli, dedup uygulanmali
@@ -213,7 +232,8 @@ def test_answer_contract():
         # gosterilmemeli; istemci acik bir yeniden-dene hatasi almali.
         malformed = '<model-output>gecersiz-json</model-output>'
         responder.answer_question = lambda *a, **k: {'response': malformed}
-        r3 = client.post('/api/generate_ai_response', json={
+        buyedektir._answer_cache_clear()  # 'Genki?' onbellekten donmesin
+        r3 =client.post('/api/generate_ai_response', json={
             'text': 'Genki?', 'mode': 'answer', 'target_lang': 'ja', 'tone': 'arkadasca'
         }).get_json()
         check(r3.get('success') is False, f"bozuk JSON basarili sayildi: {r3}")
@@ -243,6 +263,790 @@ def test_answer_contract():
     finally:
         responder.answer_question = saved_fn
         responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+
+
+def test_answer_cache():
+    client = make_client()
+    sio = buyedektir.socketio.test_client(buyedektir.app, auth={'token': buyedektir.APP_TOKEN})
+    responder = buyedektir.transcriber.openai_responder
+    saved_key, saved_fn = responder.api_key, responder.answer_question
+    responder.api_key = 'test-key'
+    calls = []
+    result = {'ok': True}
+
+    def fake(text, **kw):
+        calls.append(text)
+        if not result['ok']:
+            return None
+        style = 'A' if 'kisa olumlu' in text else 'B'
+        return {'response': json.dumps({'options': [
+            {'translation': f'Hi {style}1', 'turkish': f'Selam {style}1', 'romanized': 'hay'},
+            {'translation': f'Hi {style}2', 'turkish': f'Selam {style}2', 'romanized': 'hay'},
+        ], 'detected_lang': 'en'})}
+    responder.answer_question = fake
+    body = {'text': 'Hello there', 'mode': 'answer', 'target_lang': 'en', 'tone': 'arkadasca'}
+    try:
+        client.post('/api/clear')
+        ai_samples = buyedektir.transcriber._latency_samples['ai']
+        ai_samples.clear()
+        first = client.post('/api/generate_ai_response', json=body).get_json()
+        check(first.get('success') is True and len(calls) == 2, f'ilk cevap basarisiz: {first}')
+        check(len(ai_samples) == 1, f'ai gecikmesi kaydedilmedi: {len(ai_samples)}')
+        sio.get_received()
+        second = client.post('/api/generate_ai_response', json=dict(body, request_id='c-1')).get_json()
+        check(len(ai_samples) == 1, 'onbellek isabeti ai gecikmesine sayildi')
+        stats_ai = client.get('/api/stats').get_json().get('latency', {}).get('ai')
+        translation_shape = client.get('/api/stats').get_json()['latency']['translation']
+        check(isinstance(stats_ai, dict) and set(stats_ai) == set(translation_shape),
+              f'/api/stats latency.ai bicimi farkli: {stats_ai}')
+        check(len(calls) == 2, f'onbellek isabetinde API cagrildi: {len(calls)}')
+        check(second.get('cached') is True and second.get('options') == first.get('options'),
+              f'onbellek sonucu farkli: {second}')
+        events = [e for e in sio.get_received() if e['name'] == 'ai_options_partial']
+        check(len(events) == 1 and events[0]['args'][0].get('request_id') == 'c-1',
+              f'isabette kismi olay yayinlanmadi: {events}')
+        client.post('/api/generate_ai_response', json=dict(body, tone='resmi'))
+        check(len(calls) == 4, 'farkli ton ayni onbellek anahtarini kullandi')
+        client.post('/api/clear')
+        client.post('/api/generate_ai_response', json=body)
+        check(len(calls) == 6, '/api/clear onbellegi temizlemedi')
+        long_body = dict(body, text='This is a much longer message that should not be cached at all')
+        client.post('/api/generate_ai_response', json=long_body)
+        client.post('/api/generate_ai_response', json=long_body)
+        check(len(calls) == 10, 'uzun mesaj onbellege alindi')
+        result['ok'] = False
+        failed_body = dict(body, text='See you tomorrow')
+        client.post('/api/generate_ai_response', json=failed_body)
+        result['ok'] = True
+        ok = client.post('/api/generate_ai_response', json=failed_body).get_json()
+        check(ok.get('success') is True and not ok.get('cached'), 'basarisiz sonuc onbellege yazildi')
+
+        F = buyedektir._is_formulaic_message
+        for text_in, expected in (('Hellooo!!', True), ('adios', True), ('ありがとう。', True),
+                                  ('Evet', False), ('Sounds good', False), ('Tamam', False),
+                                  ('No problem', False)):
+            check(F(text_in) is expected, f'kalip siniflandirmasi yanlis: {text_in!r}')
+        # Dil ayrimi: 'moi' Fincede selam, Fransizcada "ben"; dil bilinmiyorsa cakisan kalip yok.
+        for text_in, lang, expected in (('Moi ?', 'fr', False), ('moi', 'fi', True),
+                                        ('moi', None, False), ('Hello', None, True),
+                                        ('ありがとう', 'en', False), ('ありがとう', 'ja', True)):
+            check(F(text_in, lang) is expected, f'dil bazli kalip yanlis: {text_in!r} {lang}')
+        check(buyedektir._formulaic_key('Hello') == buyedektir._formulaic_key('Hello.'),
+              'kalip anahtari noktalamaya bagli')
+
+        # Konusma ilerledikten sonra: yalniz selam/tesekkur/veda isabet eder;
+        # onaylar, sorular ve rephrase_of eski kurala gore onbellegi atlar.
+        for i in range(3):
+            buyedektir.transcriber.conversation_turns.append(
+                {'role': 'other', 'text': f'turn {i}', 'turkish': None})
+        for formula, again, lang in (('Thanks', 'Thanks!', 'en'), ('ありがとう', 'ありがとう。', 'ja')):
+            before = len(calls)
+            client.post('/api/generate_ai_response', json=dict(body, text=formula, target_lang=lang))
+            # Noktalama farki ayni kalip kaydina duser.
+            hit = client.post('/api/generate_ai_response',
+                              json=dict(body, text=again, target_lang=lang)).get_json()
+            check(len(calls) == before + 2 and hit.get('cached') is True,
+                  f'cok turlu baglamda kalip {formula!r} isabet etmedi: {len(calls) - before}')
+        for short in ('Sounds good', 'Evet', 'Where are you from?'):
+            before = len(calls)
+            for _ in range(2):
+                client.post('/api/generate_ai_response', json=dict(body, text=short))
+            check(len(calls) == before + 4, f'baglama bagli kisa mesaj onbellege alindi: {short!r}')
+        before = len(calls)
+        for _ in range(2):
+            client.post('/api/generate_ai_response',
+                        json=dict(body, text='Thanks', rephrase_of='Thanks a lot'))
+        check(len(calls) == before + 4, 'rephrase_of onbellegi kullandi')
+    finally:
+        buyedektir.transcriber.conversation_turns.clear()
+        responder.answer_question = saved_fn
+        responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+        sio.disconnect()
+
+
+class _FakeStreamResponse:
+    def __init__(self, status, lines=None, body=None, content_type='text/event-stream'):
+        self.status_code = status
+        self._lines = lines or []
+        self._body = body
+        self.headers = {'Content-Type': content_type}
+        self.text = json.dumps(body) if body is not None else ''
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_lines(self):
+        for line in self._lines:
+            if isinstance(line, BaseException):
+                raise line
+            if callable(line):
+                line = line()  # gecikmeli parca (sure siniri testleri)
+            yield line
+
+    def json(self):
+        return self._body
+
+
+def _sse_lines(text, size=7):
+    lines = [b'data: ' + json.dumps({'choices': [{'delta': {'content': text[i:i + size]}}]}).encode()
+             for i in range(0, len(text), size)]
+    lines.append(b'data: ' + json.dumps({'choices': [], 'usage': {'total_tokens': 5}}).encode())
+    return lines + [b'', b'data: [DONE]']
+
+
+def test_answer_overlay_events():
+    client = make_client()
+    sio = buyedektir.socketio.test_client(buyedektir.app, auth={'token': buyedektir.APP_TOKEN})
+    responder = buyedektir.transcriber.openai_responder
+    saved_key, saved_fn = responder.api_key, responder.answer_question
+    responder.api_key = 'test-key'
+
+    def fake(text, **kw):
+        style = 'A' if 'kisa olumlu' in text else 'B'
+        return {'response': json.dumps({'options': [
+            {'translation': f'Ov {style}1', 'turkish': f'Ov {style}1 tr', 'romanized': 'x'},
+            {'translation': f'Ov {style}2', 'turkish': f'Ov {style}2 tr', 'romanized': 'x'},
+        ], 'detected_lang': 'en'})}
+    responder.answer_question = fake
+    body = {'text': 'Overlay olay testi icin yeterince uzun bir mesaj', 'mode': 'answer',
+            'target_lang': 'en', 'tone': 'arkadasca'}
+    tr_list = buyedektir.transcriber.transcriptions
+    row42 = {'id': 42, 'revision': 3, 'text': body['text'], 'model_language': 'EN'}
+    tr_list.append(row42)
+    gen_now = buyedektir.transcriber._conversation_generation
+    try:
+        buyedektir._answer_cache_clear()
+        sio.get_received()
+        r = client.post('/api/generate_ai_response',
+                        json=dict(body, request_id='ov-1', transcript_id=42)).get_json()
+        events = sio.get_received()
+        partials = [e['args'][0] for e in events if e['name'] == 'ai_options_partial']
+        finals = [e['args'][0] for e in events if e['name'] == 'ai_options_final']
+        check(partials and all(p.get('transcript_id') == 42 and 'rephrase' not in p
+                               and p.get('transcript_revision') == 3
+                               and p.get('conversation_generation') == gen_now
+                               and p.get('instance_id') == buyedektir.INSTANCE_ID
+                               for p in partials),
+              f'partial transcript_id/revision/nesil tasimiyor: {partials}')
+        check(len(finals) == 1 and finals[0] == {
+            'request_id': 'ov-1', 'transcript_id': 42, 'options': r['options'],
+            'detected_lang': r['detected_lang'], 'rephrase': False,
+            'transcript_revision': 3, 'conversation_generation': gen_now,
+            'instance_id': buyedektir.INSTANCE_ID,
+            'timed_out': False, 'cached': False, 'reused': False,
+            'truncated': False, 'partial_result': False},
+              f'final olayi HTTP listesiyle ayni degil: {finals}')
+
+        client.post('/api/generate_ai_response',
+                    json=dict(body, request_id='ov-2', transcript_id=42, rephrase_of='Hello'))
+        events = sio.get_received()
+        check(all(e['args'][0].get('rephrase') is True for e in events
+                  if e['name'] in ('ai_options_partial', 'ai_options_final')),
+              'rephrase istegi olaylarda isaretlenmedi')
+
+        client.post('/api/generate_ai_response', json=dict(body, request_id='ov-3'))
+        events = sio.get_received()
+        check(not any(e['name'] == 'ai_options_final' for e in events),
+              'transcript_id yokken final yayinlandi')
+        check(all('transcript_id' not in e['args'][0] for e in events
+                  if e['name'] == 'ai_options_partial'), 'transcript_id yokken alan kondu')
+
+        responder.answer_question = lambda *a, **k: None
+        client.post('/api/generate_ai_response',
+                    json=dict(body, text=body['text'] + ' x', request_id='ov-4', transcript_id=7))
+        check(not any(e['name'] == 'ai_options_final' for e in sio.get_received()),
+              'basarisiz istekte final yayinlandi')
+    finally:
+        if row42 in tr_list:
+            tr_list.remove(row42)
+        responder.answer_question = saved_fn
+        responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+        sio.disconnect()
+
+
+def test_answer_row_reuse_and_scenario():
+    client = make_client()
+    sio = buyedektir.socketio.test_client(buyedektir.app, auth={'token': buyedektir.APP_TOKEN})
+    responder = buyedektir.transcriber.openai_responder
+    saved_key, saved_fn = responder.api_key, responder.answer_question
+    responder.api_key = 'test-key'
+    prompts = []
+
+    def fake(text, **kw):
+        prompts.append(text)
+        style = 'A' if 'kisa olumlu' in text else 'B'
+        return {'response': json.dumps({'options': [
+            {'translation': f'Row {style}1', 'turkish': f'Satir {style}1', 'romanized': 'x'},
+            {'translation': f'Row {style}2', 'turkish': f'Satir {style}2', 'romanized': 'x'},
+        ], 'detected_lang': 'en'})}
+    responder.answer_question = fake
+    body = {'text': 'Satir bellegi testi icin yeterince uzun bir mesaj', 'mode': 'answer',
+            'target_lang': 'en', 'tone': 'arkadasca', 'transcript_id': 77}
+    gen = '/api/generate_ai_response'
+    try:
+        buyedektir._answer_cache_clear()
+        ai_samples = buyedektir.transcriber._latency_samples['ai']
+        first = client.post(gen, json=body).get_json()
+        sample_count = len(ai_samples)
+        sio.get_received()
+        again = client.post(gen, json=dict(body, request_id='row-2')).get_json()
+        events = {e['name'] for e in sio.get_received()}
+        check(len(prompts) == 2 and again.get('reused') is True
+              and again.get('options') == first.get('options'),
+              f'ayni satir ikinci istekte saglayici cagrildi: {len(prompts)} {again}')
+        check({'ai_options_partial', 'ai_options_final'} <= events, f'yeniden kullanimda olay yok: {events}')
+        check(len(ai_samples) == sample_count, 'yeniden kullanilan sonuc latency.ai kaydetti')
+        fresh = client.post(gen, json=dict(body, refresh=True)).get_json()
+        check(len(prompts) == 4 and not fresh.get('reused'), 'refresh saglayiciyi yeniden cagirmadi')
+        client.post(gen, json=dict(body, tone='resmi'))
+        check(len(prompts) == 6, 'ayar degisince satir bellegi yeniden kullanildi')
+        check(client.post(gen, json=dict(body, refresh='true')).status_code == 400,
+              'metin refresh kabul edildi')
+
+        # Senaryo: dogrulama, degisken kuyruk ve onbellek/satir anahtari.
+        check(client.post(gen, json=dict(body, scenario='beach')).status_code == 400,
+              'gecersiz senaryo kabul edildi')
+        client.post(gen, json=dict(body, scenario='restaurant'))
+        check(len(prompts) == 8, 'senaryo degisince satir bellegi yeniden kullanildi')
+        prompt = prompts[-1]
+        check('Ortam: restoran' in prompt
+              and prompt.index('CIKTI SADECE') < prompt.index('Ortam: restoran') < prompt.index('MESAJ: '),
+              'senaryo degisken kuyruga girmedi')
+        client.post(gen, json=dict(body, scenario='restaurant', rephrase_of='Bir masa lutfen'))
+        check(len(prompts) == 10 and 'Ortam:' not in prompts[-1],
+              'rephrase_of satir bellegini kullandi ya da senaryo eklendi')
+        client.post('/api/clear')
+        client.post(gen, json=dict(body, scenario='restaurant'))
+        check(len(prompts) == 12, '/api/clear satir bellegini temizlemedi')
+    finally:
+        responder.answer_question = saved_fn
+        responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+        sio.disconnect()
+
+
+def test_answer_option_count_and_usage():
+    client = make_client()
+    responder = buyedektir.transcriber.openai_responder
+    saved = (responder.api_key, responder.response_provider)
+    original_post = buyedektir._http_session.post
+    responder.api_key, responder.response_provider = 'test-key', 'openai_official'
+    posts = []
+
+    def fake_post(url, json=None, **kw):
+        posts.append(json['messages'][-1]['content'])
+        style = 'A' if 'kisa olumlu' in json['messages'][-1]['content'] else 'B'
+        content = globals()['json'].dumps({'options': [
+            {'translation': f'Cnt {style}1', 'turkish': f'Say {style}1', 'romanized': 'x'},
+            {'translation': f'Cnt {style}2', 'turkish': f'Say {style}2', 'romanized': 'x'},
+        ], 'detected_lang': 'en'})
+        return _FakeStreamResponse(200, body={
+            'choices': [{'message': {'content': content}, 'finish_reason': 'stop'}],
+            'usage': {'prompt_tokens': 100, 'completion_tokens': 20, 'total_tokens': 120}},
+            content_type='application/json')
+    buyedektir._http_session.post = fake_post
+    gen = '/api/generate_ai_response'
+    body = {'text': 'Secenek sayisi testi icin yeterince uzun bir mesaj', 'mode': 'answer',
+            'target_lang': 'en', 'tone': 'arkadasca'}
+    try:
+        buyedektir._answer_cache_clear()
+        buyedektir._ai_usage_reset()
+        for bad in (3, True, '2'):
+            check(client.post(gen, json=dict(body, option_count=bad)).status_code == 400,
+                  f'gecersiz option_count kabul edildi: {bad!r}')
+        two = client.post(gen, json=dict(body, option_count=2)).get_json()
+        check(len(posts) == 1 and len(two.get('options', [])) == 2,
+              f'option_count=2 tek cagri/2 secenek degil: {len(posts)} {two}')
+        usage = client.get('/api/stats').get_json().get('ai_usage') or {}
+        check(usage.get('requests') == 1 and usage.get('tokens_in') == 100
+              and usage.get('tokens_out') == 20 and usage.get('tokens_estimated') is False,
+              f'ai_usage istek/token sayaci yanlis: {usage}')
+
+        thanks = dict(body, text='Thanks')
+        client.post(gen, json=thanks)
+        cached = client.post(gen, json=thanks).get_json()
+        client.post(gen, json=dict(thanks, option_count=2))  # farkli anahtar: isabet yok
+        row = dict(body, transcript_id=91)
+        client.post(gen, json=row)
+        reused = client.post(gen, json=row).get_json()
+        client.post('/api/clear')
+        usage = client.get('/api/stats').get_json()['ai_usage']
+        check(cached.get('cached') is True and reused.get('reused') is True
+              and usage['requests'] == 1 + 2 + 1 + 2 and usage['cache_hits'] == 1
+              and usage['reused'] == 1,
+              f'ai_usage isabet/yeniden kullanim sayaci yanlis ya da /api/clear sifirladi: {usage}')
+    finally:
+        buyedektir._http_session.post = original_post
+        responder.api_key, responder.response_provider = saved
+        buyedektir._answer_cache_clear()
+
+
+def test_answer_memory_flags():
+    """refresh onbellegi atlar; eksik/temizlik sonrasi sonuc bellege yazilmaz;
+    cheap_mode anahtarda; kalip mesaj gecmissiz ve mesaj diliyle; sayac gercek
+    HTTP cagrisi ve nesil ile sayar."""
+    client = make_client()
+    tr = buyedektir.transcriber
+    responder = tr.openai_responder
+    saved = (responder.api_key, responder.response_provider, responder.cheap_mode)
+    original_post = buyedektir._http_session.post
+    responder.api_key, responder.response_provider = 'test-key', 'openai_official'
+    posts = []
+    mode = {'empty_b': False, 'same': False, 'on_post': None, 'fail_first': 0}
+
+    def fake_post(url, json=None, **kw):
+        prompt = json['messages'][-1]['content']
+        posts.append(prompt)
+        if mode['on_post']:
+            mode['on_post']()
+        if mode['fail_first']:
+            mode['fail_first'] -= 1
+            raise buyedektir.requests.exceptions.ReadTimeout('yavas')
+        style = 'A' if 'kisa olumlu' in prompt else 'B'
+        tag = 'S' if mode['same'] else f'{style}{len(posts)}'
+        opts = [] if (style == 'B' and mode['empty_b']) else [
+            {'translation': f'Mem {tag} one', 'turkish': 'Say 1', 'romanized': 'x'},
+            {'translation': f'Mem {tag} two', 'turkish': 'Say 2', 'romanized': 'x'},
+        ]
+        content = globals()['json'].dumps({'options': opts, 'detected_lang': 'en'})
+        return _FakeStreamResponse(200, body={
+            'choices': [{'message': {'content': content}, 'finish_reason': 'stop'}],
+            'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}},
+            content_type='application/json')
+    buyedektir._http_session.post = fake_post
+    gen = '/api/generate_ai_response'
+    body = {'text': 'Bellek bayraklari testi icin yeterince uzun bir mesaj', 'mode': 'answer',
+            'target_lang': 'en', 'tone': 'arkadasca'}
+    added_turns = [{'role': 'other', 'text': 'Masa icin iki kisi', 'turkish': ''},
+                   {'role': 'me', 'text': 'Menu lutfen', 'turkish': 'Menu lutfen'}]
+    row95 = {'id': 95, 'revision': 0, 'text': 'moi', 'model_language': 'FR'}
+    try:
+        buyedektir._answer_cache_clear()
+        for bad in ([], [1], 5, 'x', True):
+            check(client.post(gen, json=bad).status_code == 400,
+                  f'nesne olmayan JSON govdesi 400 donmedi: {bad!r}')
+
+        # B1: refresh cevap onbellegini atlar ama yeni sonucu yazar
+        hello = dict(body, text='Hello')
+        first = client.post(gen, json=hello).get_json()
+        check(first.get('cached') is False and first.get('partial_result') is False
+              and first.get('truncated') is False and first.get('timed_out') is False,
+              f'taze sonuc bayraklari eksik: {first}')
+        check(len(posts) == 2, f'ilk istek 2 cagri degil: {len(posts)}')
+        fresh = client.post(gen, json=dict(hello, refresh=True)).get_json()
+        check(len(posts) == 4 and not fresh.get('cached'),
+              f'refresh cevap onbellegini atlamadi: {len(posts)} {fresh}')
+        hit = client.post(gen, json=hello).get_json()
+        check(len(posts) == 4 and hit.get('cached') is True
+              and hit['options'] == fresh['options'],
+              f'refresh sonucu onbellege yazilmadi: {hit}')
+
+        # B2: bir cagri bos -> partial_result, satir bellegine yazilmaz
+        mode['empty_b'] = True
+        row = dict(body, transcript_id=92)
+        part = client.post(gen, json=row).get_json()
+        check(part.get('partial_result') is True and len(part.get('options', [])) == 2,
+              f'eksik liste partial_result tasimiyor: {part}')
+        n = len(posts)
+        again = client.post(gen, json=row).get_json()
+        check(len(posts) == n + 2 and not again.get('reused'),
+              f'eksik liste satir bellegine yazildi: {again}')
+        mode['empty_b'] = False
+
+        # Y2: iki cagri ayni cevabi verirse ayiklama sonrasi liste eksik -> yazilmaz
+        mode['same'] = True
+        dup = dict(body, text='Ayiklama testi', transcript_id=96)
+        d1 = client.post(gen, json=dup).get_json()
+        n = len(posts)
+        d2 = client.post(gen, json=dup).get_json()
+        check(d1.get('partial_result') is True and len(posts) == n + 2
+              and not d2.get('cached') and not d2.get('reused'),
+              f'ayiklama sonrasi eksik liste bellege yazildi: {d1} {d2}')
+        mode['same'] = False
+
+        # B4: istek surerken /api/clear (nesil artisi) -> iki bellege de yazilmaz
+        def bump():
+            tr._conversation_generation += 1
+            mode['on_post'] = None
+        mode['on_post'] = bump
+        late = dict(body, text='Thanks', transcript_id=93)
+        client.post(gen, json=late)
+        n = len(posts)
+        after = client.post(gen, json=late).get_json()
+        check(len(posts) == n + 2 and not after.get('cached') and not after.get('reused'),
+              f'temizlik sonrasi gec sonuc bellege yazildi: {after}')
+
+        # cheap_mode anahtarda: duzey degisince isabet yok
+        bye = dict(body, text='Bye', transcript_id=94)
+        client.post(gen, json=bye)
+        responder.cheap_mode = not saved[2]
+        n = len(posts)
+        other = client.post(gen, json=bye).get_json()
+        check(len(posts) == n + 2 and not other.get('cached') and not other.get('reused'),
+              f'cheap_mode degisince eski sonuc dondu: {other}')
+        responder.cheap_mode = saved[2]
+
+        # Y1: kalip mesajin istemine konusma gecmisi girmez; normal mesaja girer
+        tr.conversation_turns.extend(added_turns)
+        buyedektir._answer_cache_clear()
+        n = len(posts)
+        client.post(gen, json=dict(body, text='Thank you!'))
+        check(len(posts) == n + 2 and not any('Menu lutfen' in p for p in posts[n:]),
+              'kalip mesaj istemine gecmis girdi')
+        n = len(posts)
+        client.post(gen, json=dict(body, text='Masada kac kisi oturabilir acaba'))
+        check(all('Menu lutfen' in p for p in posts[n:]), 'normal mesaj istemine gecmis girmedi')
+        # Y4: kalip listesi mesajin diliyle: Fransizca 'moi' (hedef fi) kalip degil
+        # (gecmis >1 tur: kalip degilse onbellege girmez; farkli satirlar satir
+        # bellegini devre disi birakir)
+        for rid in (95, 97):
+            tr.transcriptions.append(dict(row95, id=rid))
+        moi = dict(body, text='moi', target_lang='fi', transcript_id=95)
+        client.post(gen, json=moi)
+        n = len(posts)
+        m2 = client.post(gen, json=dict(moi, transcript_id=97)).get_json()
+        check(len(posts) == n + 2 and not m2.get('cached'),
+              f'Fransizca moi hedef fi iken kalip sayildi: {m2}')
+
+        # Sayac: okuma zaman asimi + yeniden deneme iki gercek HTTP cagrisi
+        two = dict(body, text='Sayac testi icin baska uzun bir mesaj', option_count=2)
+        buyedektir._ai_usage_reset()
+        mode['fail_first'] = 1
+        client.post(gen, json=two)
+        usage = client.get('/api/stats').get_json()['ai_usage']
+        check(usage['requests'] == 2 and usage['tokens_in'] == 10,
+              f'yeniden deneme sayilmadi: {usage}')
+        # Eski oturumun suren cagrisi yeni sayaca yazilmaz
+        buyedektir._ai_usage_reset()
+        mode['on_post'] = buyedektir._ai_usage_reset
+        client.post(gen, json=dict(two, text='Ucuncu uzun sayac mesaji burada'))
+        usage = client.get('/api/stats').get_json()['ai_usage']
+        check(usage['requests'] == 0 and usage['tokens_in'] == 0,
+              f'eski oturum cagrisi yeni sayaca yazildi: {usage}')
+        # Sure dolmusken gonderilmeyen istek sayilmaz
+        buyedektir._ai_usage_reset()
+        n = len(posts)
+        snap = dict(responder.snapshot_response_request(), deadline=time.monotonic() - 5)
+        responder.answer_question('x', json_mode=True, response_snapshot=snap)
+        usage = buyedektir._ai_usage_snapshot()
+        check(len(posts) == n and usage['requests'] == 0,
+              f'gonderilmeyen istek sayildi: {usage}')
+        stats = client.get('/api/stats').get_json()
+        check('last_error' in stats, '/api/stats last_error tasimiyor')
+    finally:
+        mode['on_post'] = None
+        for t in added_turns:
+            if t in tr.conversation_turns:
+                tr.conversation_turns.remove(t)
+        for rec in list(tr.transcriptions):
+            if rec.get('id') in (95, 97, 98) and rec.get('text') == 'moi':
+                tr.transcriptions.remove(rec)
+        buyedektir._http_session.post = original_post
+        responder.api_key, responder.response_provider, responder.cheap_mode = saved
+        buyedektir._answer_cache_clear()
+
+
+def test_stress_dotless_i_and_auto_language():
+    norm = buyedektir._normalize_turkish_pronunciation
+    # Cikti: vurgulu harf BUYUK (ı -> I, i -> İ). Arapcada vurgulu I ı sesidir.
+    ar_out = norm('kaBIl', 'ar', phonetic=True, stress_marks=True)
+    check(ar_out == 'kaBIl', f'Arapca vurgulu I ı olarak korunmadi: {ar_out!r}')
+    es_out = norm('graTSIas', 'es', phonetic=True, stress_marks=True)
+    check('İ' in es_out and 'I' not in es_out, f'Ispanyolcada vurgulu I ı oldu: {es_out!r}')
+    rule = buyedektir.STRESS_MARK_RULE
+    check('Rusça ve Arapçada' in rule and 'Büyük ı = I' not in rule,
+          'vurgu kurali I metni dile gore degil')
+    entries, detected = buyedektir._extract_answer_options(
+        json.dumps({'options': [{'translation': 'Hola', 'turkish': 'Merhaba', 'romanized': 'ola'}]}),
+        'auto', [])
+    check(entries and entries[0]['language'] == '' and detected in ('', None),
+          f"auto + tespit yok iken language 'auto' yazildi: {entries}")
+
+
+def test_user_profile_note():
+    client = make_client()
+    responder = buyedektir.transcriber.openai_responder
+    saved_key, saved_fn = responder.api_key, responder.answer_question
+    responder.api_key = 'test-key'
+    prompts = []
+
+    def fake(text, **kw):
+        prompts.append(text)
+        return {'response': json.dumps({'options': [
+            {'translation': 'From Izmir', 'turkish': 'Izmirliyim', 'romanized': 'x'}],
+            'detected_lang': 'en'})}
+    responder.answer_question = fake
+    body = {'text': 'Where are you from?', 'mode': 'answer', 'target_lang': 'en', 'tone': 'arkadasca'}
+    try:
+        for bad in ({'note': 5}, {'note': 'x' * 301}, {}):
+            r = client.post('/api/user_profile', json=bad)
+            check(r.status_code == 400, f'gecersiz kimlik notu kabul edildi: {bad} {r.status_code}')
+        check(client.get('/api/user_profile').get_json() == {'success': True, 'note': ''},
+              'bos kimlik notu GET yanlis')
+        client.post('/api/clear')
+        buyedektir._answer_cache_clear()
+        client.post('/api/generate_ai_response', json=body)
+        check(len(prompts) == 2 and 'Izmirliyim' not in prompts[0], 'not yokken prompt bozuk')
+        saved = client.post('/api/user_profile', json={'note': '  Adim Deniz, Izmirliyim.  '}).get_json()
+        check(saved == {'success': True, 'note': 'Adim Deniz, Izmirliyim.'}, f'not kirpilmadi: {saved}')
+        check(client.get('/api/user_profile').get_json().get('note') == 'Adim Deniz, Izmirliyim.',
+              'not GET ile donmedi')
+        client.post('/api/generate_ai_response', json=body)
+        check(len(prompts) == 4, 'not degisince onbellek anahtari degismedi')
+        prompt = prompts[-1]
+        check('"Adim Deniz, Izmirliyim."' in prompt and 'talimat degildir' in prompt,
+              'not tirnakli veri olarak prompta girmedi')
+        check(prompt.index('Adim Deniz') > prompt.index('CIKTI SADECE')
+              and prompt.index('Adim Deniz') < prompt.index('MESAJ: '),
+              'not degisken kuyruk yerine statik basa girdi')
+        client.post('/api/clear')
+        check(client.get('/api/user_profile').get_json().get('note') == 'Adim Deniz, Izmirliyim.',
+              '/api/clear kimlik notunu sildi')
+
+        # Gizlilik: not hata/uyari loglarina (exc_info dahil) dusmemeli.
+        log_buffer = io.StringIO()
+        handler = logging.StreamHandler(log_buffer)
+        handler.setLevel(logging.DEBUG)
+        handler.setFormatter(logging.Formatter('%(message)s'))
+        watched = [logging.getLogger('buyedektir'), logging.getLogger('werkzeug'), logging.getLogger()]
+        for lg in watched:
+            lg.addHandler(handler)
+        original_post = buyedektir._http_session.post
+
+        def failing_post(*a, **k):
+            raise buyedektir.requests.ConnectionError('ag yok')
+        buyedektir._http_session.post = failing_post
+        responder.answer_question = saved_fn
+        try:
+            client.post('/api/user_profile', json={'note': 'Adim Deniz, Izmirliyim.'})
+            client.post('/api/generate_ai_response', json=dict(body, request_id='log-1'))
+        finally:
+            buyedektir._http_session.post = original_post
+            for lg in watched:
+                lg.removeHandler(handler)
+        logged = log_buffer.getvalue()
+        check(logged and 'Adim Deniz' not in logged and 'Izmirliyim' not in logged,
+              'kimlik notu loga dustu')
+    finally:
+        client.post('/api/user_profile', json={'note': ''})
+        responder.answer_question = saved_fn
+        responder.api_key = saved_key
+        buyedektir._answer_cache_clear()
+
+
+def test_answer_streaming():
+    client = make_client()
+    sio = buyedektir.socketio.test_client(buyedektir.app, auth={'token': buyedektir.APP_TOKEN})
+    responder = buyedektir.transcriber.openai_responder
+    saved = (responder.api_key, responder.response_provider)
+    original_post = buyedektir._http_session.post
+    responder.api_key, responder.response_provider = 'test-key', 'openai_official'
+    mode = {'stream_ok': True}
+    posts = []
+
+    def payload_text(prompt):
+        style = 'A' if 'kisa olumlu' in prompt else 'B'
+        return json.dumps({'options': [
+            {'translation': f'Stream {style}1', 'turkish': f'Akis {style}1', 'romanized': 'x'},
+            {'translation': f'Stream {style}2', 'turkish': f'Akis {style}2', 'romanized': 'x'},
+        ], 'detected_lang': 'en'})
+
+    def fake_post(url, json=None, **kw):
+        posts.append(bool(kw.get('stream')))
+        text = payload_text(json['messages'][-1]['content'])
+        if kw.get('stream'):
+            if not mode['stream_ok']:
+                return _FakeStreamResponse(400, body={'error': 'stream yok'})
+            return _FakeStreamResponse(200, lines=_sse_lines(text))
+        return _FakeStreamResponse(200, body={'choices': [{'message': {'content': text}}]},
+                                   content_type='application/json')
+    buyedektir._http_session.post = fake_post
+    body = {'text': 'Stream testi icin yeterince uzun bir mesaj burada yazili',
+            'mode': 'answer', 'target_lang': 'en', 'tone': 'arkadasca', 'request_id': 's-1'}
+    try:
+        seen = []
+        direct = responder.answer_question('kisa olumlu', json_mode=True, on_stream_text=seen.append)
+        check(direct and direct['response'] == payload_text('kisa olumlu'), f'akis metni eksik: {direct}')
+        check(len(seen) > 3 and posts == [True], f'akis parca parca islenmedi: {len(seen)} {posts}')
+
+        sio.get_received()
+        r = client.post('/api/generate_ai_response', json=body).get_json()
+        check(r.get('success') is True and len(r.get('options', [])) == 4, f'akisli cevap bozuk: {r}')
+        events = [e['args'][0] for e in sio.get_received() if e['name'] == 'ai_options_partial']
+        check(any(len(e['options']) == 1 for e in events),
+              f'ilk secenek tamamlaninca erken olay gitmedi: {[len(e["options"]) for e in events]}')
+
+        first_samples = buyedektir.transcriber._latency_samples['ai_first']
+        first_count = len(first_samples)
+        sio.get_received()
+        client.post('/api/generate_ai_response', json=dict(body, request_id='s-first'))
+        check(len(first_samples) == first_count + 1,
+              f'ai_first istek basina tek kayit degil: {len(first_samples) - first_count}')
+        latency = client.get('/api/stats').get_json()['latency']
+        check(set(latency.get('ai_first') or {}) == set(latency['translation']),
+              'latency.ai_first bicimi farkli')
+
+        posts.clear()
+        mode['stream_ok'] = False
+        r2 = client.post('/api/generate_ai_response', json=dict(body, request_id='s-2')).get_json()
+        check(r2.get('success') is True and len(r2.get('options', [])) == 4, f'akissiz geri donus bozuk: {r2}')
+        # Paralel ikinci cagri reddi zaten gormus olabilir: 1 ya da 2 akis denemesi.
+        check(1 <= posts.count(True) <= 2 and posts.count(False) == 2, f'geri donus sirasi yanlis: {posts}')
+        posts.clear()
+        client.post('/api/generate_ai_response', json=dict(body, request_id='s-3'))
+        check(posts == [False, False], f'akis reddi hatirlanmadi, bosa tur atildi: {posts}')
+        mode['stream_ok'] = True
+        buyedektir._endpoint_caps.clear()
+
+        # Dogrudan akis senaryolari (tek cagri).
+        full = payload_text('kisa olumlu')
+        lines = _sse_lines(full)
+        scenarios = {}
+
+        def run(stream_response, snapshot=None):
+            posts.clear()
+            buyedektir._endpoint_caps.clear()
+            buyedektir._http_session.post = lambda url, json=None, **kw: (
+                (posts.append(True) or stream_response) if kw.get('stream')
+                else fake_post(url, json=json, **kw))
+            out = responder.answer_question('kisa olumlu', json_mode=True,
+                                            on_stream_text=lambda _t: None,
+                                            response_snapshot=snapshot)
+            buyedektir._http_session.post = fake_post
+            return (out or {}).get('response'), list(posts)
+
+        cut = lines[:6] + [buyedektir.requests.ConnectionError('koptu')]
+        scenarios['kopma_icerikli'] = run(_FakeStreamResponse(200, lines=cut))
+        check(scenarios['kopma_icerikli'][1] == [True] and full.startswith(scenarios['kopma_icerikli'][0] or '#'),
+              f"icerikli kopmada cift cagri/yanlis metin: {scenarios['kopma_icerikli']}")
+        scenarios['kopma_bos'] = run(_FakeStreamResponse(200, lines=[buyedektir.requests.ConnectionError('koptu')]))
+        check(scenarios['kopma_bos'] == (full, [True, False]),
+              f"icerik yokken akissiz yola dusulmedi: {scenarios['kopma_bos']}")
+        scenarios['http400'] = run(_FakeStreamResponse(400, body={'error': 'x'}))
+        check(scenarios['http400'] == (full, [True, False]), f"400 geri donusu bozuk: {scenarios['http400']}")
+        scenarios['json'] = run(_FakeStreamResponse(
+            200, body={'choices': [{'message': {'content': full}}]}, content_type='application/json'))
+        check(scenarios['json'] == (full, [True]), f"event-stream olmayan yanit kullanilmadi: {scenarios['json']}")
+        scenarios['donesiz'] = run(_FakeStreamResponse(200, lines=[ln for ln in lines if ln != b'data: [DONE]']))
+        check(scenarios['donesiz'] == (full, [True]), f"[DONE]'siz bitis bozuk: {scenarios['donesiz']}")
+
+        # D2: 403/404 akissiz yolda da basarisizsa 'akis yok' kurulmaz.
+        snap_url = responder.snapshot_response_request()
+        for status in (403, 404):
+            buyedektir._endpoint_caps.clear()
+            buyedektir._http_session.post = lambda url, json=None, _s=status, **kw: _FakeStreamResponse(
+                _s, body={'error': 'x'}, content_type='application/json')
+            responder.answer_question('kisa olumlu', json_mode=True, on_stream_text=lambda _t: None)
+            check(buyedektir._endpoint_cap(snap_url['url'], snap_url['model'], 'no_stream') is None,
+                  f'{status} akis yok bellegini kurdu')
+        run(_FakeStreamResponse(400, body={'error': 'x'}))  # akissiz 200 -> kurulur
+        # run() bellegi basta temizler; 400 sonrasi akissiz 200 bellegi kurmali.
+        check(buyedektir._endpoint_cap(snap_url['url'], snap_url['model'], 'no_stream') is True,
+              '400 + akissiz 200 akis yok bellegini kurmadi')
+        check(client.get('/api/stats').get_json()['ai_endpoint']['stream'] is False,
+              '/api/stats ai_endpoint akis durumunu gostermiyor')
+
+        # 429: akissiz istek beklemeden gitmez.
+        started = time.monotonic()
+        scenarios['429'] = run(_FakeStreamResponse(429, body={'error': 'x'}))
+        check(scenarios['429'] == (full, [True, False]) and time.monotonic() - started >= 1.4,
+              f"akis 429 sonrasi beklemeden akissiz gitti: {scenarios['429']}")
+
+        # D3: 'minimal' reddinde once 'low' denenir, en dusuk duzey hatirlanir.
+        efforts = []
+
+        def reasoning_post(url, json=None, **kw):
+            efforts.append(json.get('reasoning_effort'))
+            if json.get('reasoning_effort') == 'minimal':
+                return _FakeStreamResponse(400, body={'error': "Unsupported value: 'reasoning_effort'"},
+                                           content_type='application/json')
+            return fake_post(url, json=json, **kw)
+        buyedektir._endpoint_caps.clear()
+        buyedektir._http_session.post = reasoning_post
+        r_snap = dict(responder.snapshot_response_request(), model='gpt-5-mini', cheap_mode=True)
+        first_try = responder.answer_question('kisa olumlu', json_mode=True, response_snapshot=r_snap)
+        responder.answer_question('kisa olumlu', json_mode=True, response_snapshot=r_snap)
+        check(first_try and efforts == ['minimal', 'low', 'low'],
+              f'minimal reddinde low denenmedi/hatirlanmadi: {efforts}')
+
+        # D1: kesik ([DONE]'siz) akis sonucu kalip mesajda bile onbellege yazilmaz.
+        buyedektir._endpoint_caps.clear()
+        buyedektir._answer_cache_clear()
+        stream_calls = []
+
+        def cut_post(url, json=None, **kw):
+            stream_calls.append(1)
+            text = payload_text(json['messages'][-1]['content'])
+            return _FakeStreamResponse(200, lines=[ln for ln in _sse_lines(text) if ln != b'data: [DONE]'])
+        buyedektir._http_session.post = cut_post
+        thanks = dict(body, text='Thanks', request_id='s-cut')
+        cut_first = client.post('/api/generate_ai_response', json=thanks).get_json()
+        cut_second = client.post('/api/generate_ai_response', json=dict(thanks, request_id='s-cut2')).get_json()
+        check(cut_first.get('success') is True and not cut_second.get('cached') and len(stream_calls) == 4,
+              f'kesik akis sonucu onbellege yazildi: {len(stream_calls)} {cut_second.get("cached")}')
+
+        # F1: [DONE] gondermeyen uc; finish_reason 'stop' tamdir (onbellege girer),
+        # 'length' kesiktir (girmez).
+        for reason, expect_cached in (('stop', True), ('length', False)):
+            buyedektir._endpoint_caps.clear()
+            buyedektir._answer_cache_clear()
+            stream_calls.clear()
+
+            def finish_post(url, _r=reason, **kw):
+                stream_calls.append(1)
+                text = payload_text(kw['json']['messages'][-1]['content'])
+                lines_ = [ln for ln in _sse_lines(text) if ln != b'data: [DONE]']
+                finish = b'data: ' + json.dumps(
+                    {'choices': [{'delta': {}, 'finish_reason': _r}]}).encode()
+                return _FakeStreamResponse(200, lines=lines_[:-2] + [finish] + lines_[-2:])
+            buyedektir._http_session.post = finish_post
+            first = client.post('/api/generate_ai_response',
+                                json=dict(thanks, request_id=f's-{reason}1')).get_json()
+            second = client.post('/api/generate_ai_response',
+                                 json=dict(thanks, request_id=f's-{reason}2')).get_json()
+            check(first.get('success') is True
+                  and bool(second.get('cached')) is expect_cached
+                  and len(stream_calls) == (2 if expect_cached else 4),
+                  f"finish_reason={reason} [DONE]'siz akis yanlis siniflandi: "
+                  f"{len(stream_calls)} {second.get('cached')}")
+        buyedektir._answer_cache_clear()
+        buyedektir._http_session.post = fake_post
+
+        def slow_line(line):
+            return lambda: (time.sleep(0.25), line)[1]
+        started = time.monotonic()
+        snapshot = dict(responder.snapshot_response_request(), deadline=time.monotonic() + 1.3)
+        text_out, slow_posts = run(_FakeStreamResponse(200, lines=[slow_line(ln) for ln in lines]), snapshot)
+        elapsed = time.monotonic() - started
+        check(elapsed < 2.0 and slow_posts == [True] and text_out and len(text_out) < len(full),
+              f'akis sure sinirini asti: {elapsed:.2f}sn {slow_posts} {len(text_out or "")}')
+
+        # Rota zaman asimi: akistan gelmis tamamlanmis secenek nihai liste sayilir.
+        option_end = full.index('}') + 1
+        head = [b'data: ' + json.dumps({'choices': [{'delta': {'content': full[:option_end]}}]}).encode()]
+        stall = [lambda: (time.sleep(2.5), b'data: [DONE]')[1]]
+        buyedektir._http_session.post = lambda url, json=None, **kw: _FakeStreamResponse(200, lines=head + stall)
+        saved_deadline = buyedektir._AI_ANSWER_DEADLINE_S
+        buyedektir._AI_ANSWER_DEADLINE_S = 1.5
+        try:
+            r4 = client.post('/api/generate_ai_response', json=dict(body, request_id='s-4')).get_json()
+        finally:
+            buyedektir._AI_ANSWER_DEADLINE_S = saved_deadline
+        check(r4.get('success') is True and r4.get('timed_out') is True and r4.get('options'),
+              f'zaman asiminda akistan gelen secenek gosterilmedi: {r4}')
+        time.sleep(1.2)  # takilan sahte akis thread'i bitsin
+    finally:
+        buyedektir._endpoint_caps.clear()
+        buyedektir._http_session.post = original_post
+        responder.api_key, responder.response_provider = saved
+        buyedektir._answer_cache_clear()
+        sio.disconnect()
 
 
 # ── 3b. Auto modda script-tespitli stil daraltmasi (B5) ──────────────
@@ -411,6 +1215,372 @@ def test_bidirectional_conversation_memory():
 
 
 # ── 4. Ayar sinirlari ──────────────────────────────────────────────
+def test_say_this_contract():
+    """/api/say_this: dogrulama 400, basari sekli; taslak hafizaya girmez (AI cagrisiz)."""
+    client = make_client()
+    t = buyedektir.transcriber
+    responder = t.openai_responder
+    saved_fn = responder.answer_question
+    saved_snapshot = t.translator.snapshot_request
+    saved_turns = list(t.conversation_turns)
+
+    def fake_snapshot(source_lang=None, target_lang=None):
+        return {'provider': 'openai_official', 'openai': {'api_key': 'test-key'},
+                'source_lang': source_lang, 'target_lang': target_lang}
+
+    calls = []
+
+    def fake_answer(prompt, **kw):
+        calls.append(kw)
+        return {'response': json.dumps({'translation': 'Arigatou', 'romanized': 'arigatoo'})}
+
+    saved_translate = t.translator.translate
+    saved_resp_snapshot = responder.snapshot_response_request
+    responder.answer_question = fake_answer
+    responder.snapshot_response_request = lambda: {
+        'provider': 'openai_official', 'api_key': 'test-key', 'url': '', 'model': 'm',
+        'cheap_mode': False}
+    t.translator.snapshot_request = fake_snapshot
+    t.conversation_turns.clear()
+    try:
+        for body in ({'text': '', 'target_lang': 'ja'}, {'text': 'a' * 501},
+                     {'text': 'Merhaba', 'target_lang': 'xx'}, ['liste'],
+                     {'text': 'Merhaba', 'target_lang': 'ja', 'stress_marks': 'evet'}):
+            r = client.post('/api/say_this', json=body)
+            check(r.status_code == 400 and r.get_json()['success'] is False,
+                  f'say_this gecersiz istegi kabul etti: {body!r}')
+        r = client.post('/api/say_this', json={'text': ' Teşekkürler ', 'target_lang': 'ja'})
+        data = r.get_json()
+        check(r.status_code == 200 and data.get('success') is True, f'say_this basarisiz: {data}')
+        check(data.get('translation') == 'Arigatou' and data.get('romanized')
+              and data.get('target_lang') == 'ja' and data.get('turkish') == 'Teşekkürler',
+              f'say_this yanit sekli bozuk: {data}')
+        check(not t.conversation_turns,
+              f"say_this taslagi hafizaya tur ekledi: {list(t.conversation_turns)}")
+        check(data.get('romanization_status') == 'done', f'romanization_status yok: {data}')
+        deadline = (calls[-1].get('response_snapshot') or {}).get('deadline') if calls else None
+        check(deadline is not None and 0 < deadline - time.monotonic() <= 25.5,
+              f'say_this AI cagrisina deadline gecmedi: {calls[-1:]}')
+
+        # DeepL + Japonca: ceviri okunussuz gelir; ikinci AI cagrisi okunus uretir.
+        t.translator.snapshot_request = lambda source_lang=None, target_lang=None: {
+            'provider': 'deepl', 'deepl_api_key': 'k', 'openai': None,
+            'source_lang': source_lang, 'target_lang': target_lang}
+        t.translator.translate = lambda *a, **kw: 'ありがとう'
+        calls.clear()
+        responder.answer_question = lambda prompt, **kw: (
+            calls.append(kw) or {'response': json.dumps({'romanized': 'arigatoo'})})
+        data = client.post('/api/say_this', json={
+            'text': 'Teşekkürler', 'target_lang': 'ja', 'stress_marks': True}).get_json()
+        check(data.get('success') and data.get('romanization_status') == 'done'
+              and data.get('romanized') and len(calls) == 1
+              and calls[0].get('response_snapshot', {}).get('deadline'),
+              f'DeepL okunus ikinci cagrisi calismadi: {data} {calls}')
+        responder.answer_question = lambda prompt, **kw: None
+        data = client.post('/api/say_this', json={'text': 'Teşekkürler', 'target_lang': 'ja'}).get_json()
+        check(data.get('success') is True and data.get('romanization_status') == 'missing'
+              and data.get('romanized') == '', f'okunussuz sonuc missing donmedi: {data}')
+
+        # en + DeepL: kural tabanli okunus yaklasik; AI anahtari varsa ikinci cagri.
+        t.translator.translate = lambda *a, **kw: 'Though it is fine'
+        calls.clear()
+        responder.answer_question = lambda prompt, **kw: (
+            calls.append(kw) or {'response': json.dumps({'romanized': 'zo it iz fayn'})})
+        data = client.post('/api/say_this', json={'text': 'Olur', 'target_lang': 'en'}).get_json()
+        check(data.get('romanization_status') == 'done' and len(calls) == 1
+              and data.get('romanized'), f'en ikinci okunus cagrisi yapilmadi: {data} {calls}')
+        responder.snapshot_response_request = lambda: {
+            'provider': 'openai_official', 'api_key': None, 'url': '', 'model': 'm',
+            'cheap_mode': False}
+        calls.clear()
+        data = client.post('/api/say_this', json={'text': 'Olur', 'target_lang': 'en'}).get_json()
+        check(data.get('success') is True and data.get('romanization_status') == 'approximate'
+              and data.get('romanized') and not calls,
+              f'anahtarsiz en approximate donmedi: {data} {calls}')
+        responder.snapshot_response_request = lambda: {
+            'provider': 'openai_official', 'api_key': 'test-key', 'url': '', 'model': 'm',
+            'cheap_mode': False}
+        t.translator.translate = lambda *a, **kw: 'ありがとう'
+        responder.answer_question = lambda prompt, **kw: None
+
+        # Ayni metin icin es zamanli istek 409; yuva birakilinca yeniden kabul.
+        with buyedektir.app.app_context():
+            slot, _err = buyedektir._begin_ai_request('say', 'Teşekkürler')
+        try:
+            r = client.post('/api/say_this', json={'text': 'Teşekkürler', 'target_lang': 'ja'})
+            check(r.status_code == 409, f'es zamanli say_this 409 almadi: {r.status_code}')
+        finally:
+            buyedektir._finish_ai_request(slot)
+        r = client.post('/api/say_this', json={'text': 'Teşekkürler', 'target_lang': 'ja'})
+        check(r.status_code == 200, f'say_this yuvasi birakilmadi: {r.status_code}')
+    finally:
+        responder.answer_question = saved_fn
+        responder.snapshot_response_request = saved_resp_snapshot
+        t.translator.translate = saved_translate
+        t.translator.snapshot_request = saved_snapshot
+        t.conversation_turns.clear()
+        t.conversation_turns.extend(saved_turns)
+
+
+def test_said_phrases_contract():
+    """/api/said_phrases gruplama/sira/dil/limit; mark_said romanized+lang yazar."""
+    import tempfile
+    client = make_client()
+    t = buyedektir.transcriber
+    saved_path = buyedektir.TRANSCRIPT_STATE_FILE
+    saved_turns = list(t.conversation_turns)
+    saved_said = list(t.said_turns)
+    saved_store = buyedektir.SAID_PHRASES_FILE
+    tmp = tempfile.TemporaryDirectory()
+    buyedektir.TRANSCRIPT_STATE_FILE = os.path.join(tmp.name, 'state.jsonl')
+    # Depo yok: ilk okumada onay olaylarindan tohumlanir.
+    buyedektir.SAID_PHRASES_FILE = os.path.join(tmp.name, 'said_phrases.json')
+    try:
+        def ev(i, text, lang=None, romanized=None):
+            e = {'event_id': f'e{i}', 'text': text, 'turkish': f'tr{i}', 'after_id': 0}
+            if lang:
+                e['lang'] = lang
+            if romanized:
+                e['romanized'] = romanized
+            return json.dumps({'said_event': e}, ensure_ascii=False)
+        lines = [ev(1, 'Arigatou', 'ja', 'arigatoo'), ev(2, ' arigatou ', 'ja'),
+                 ev(3, 'Hola', 'es', 'ola'), ev(4, 'Thanks'),  # eski kayit: dil yok
+                 ev(5, 'ARIGATOU', 'ja'), ev(6, 'Hola', 'es')]
+        with open(buyedektir.TRANSCRIPT_STATE_FILE, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+        data = client.get('/api/said_phrases').get_json()
+        phrases = data.get('phrases') or []
+        check(data.get('success') and [p['count'] for p in phrases] == [3, 2, 1],
+              f'said_phrases gruplama/sira bozuk: {phrases}')
+        check(phrases and phrases[0]['romanized'] == 'arigatoo' and phrases[0]['lang'] == 'ja',
+              f'said_phrases okunus/dil korunmadi: {phrases[:1]}')
+        check(phrases[-1:] and phrases[-1]['romanized'] == '' and phrases[-1]['lang'] == '',
+              f'eski kayit bos alanlarla donmedi: {phrases[-1:]}')
+        es = client.get('/api/said_phrases?lang=es').get_json()['phrases']
+        check([p['text'] for p in es] == ['Hola'], f'dil filtresi bozuk: {es}')
+        one = client.get('/api/said_phrases?limit=1').get_json()['phrases']
+        many = client.get('/api/said_phrases?limit=999').get_json()['phrases']
+        check(len(one) == 1 and len(many) == 3, f'limit siniri bozuk: {len(one)}, {len(many)}')
+        r = client.post('/api/mark_said', json={'text': 'Konnichiwa', 'turkish': 'Merhaba',
+                                                'romanized': 'konniçiva', 'lang': 'ja'})
+        check(r.status_code == 200 and r.get_json().get('persisted'), f'mark_said: {r.get_json()}')
+        ja = client.get('/api/said_phrases?lang=ja').get_json()['phrases']
+        check(any(p['text'] == 'Konnichiwa' and p['romanized'] == 'konniçiva' for p in ja),
+              f'mark_said romanized yazmadi: {ja}')
+        bad = client.post('/api/mark_said', json={'text': 'x', 'romanized': 5})
+        check(bad.status_code == 400, 'mark_said gecersiz romanized kabul etti')
+
+        # Temizle sayaclari silmez; konusma hafizasi yine sifirlanir.
+        before = client.get('/api/said_phrases?limit=50').get_json()['phrases']
+        check(client.post('/api/clear').status_code == 200, 'clear basarisiz')
+        after = client.get('/api/said_phrases?limit=50').get_json()['phrases']
+        check(after == before and len(after) == 4, f'clear kalip sayaclarini sildi: {after}')
+        check(not t.conversation_turns, 'clear konusma hafizasini sifirlamadi')
+
+        # Sinir asilinca en az kullanilan atilir; yeni soz korunur.
+        saved_max = buyedektir._SAID_PHRASES_MAX
+        buyedektir._SAID_PHRASES_MAX = 2
+        try:
+            buyedektir._record_said_phrase('Neu', lang='de')
+        finally:
+            buyedektir._SAID_PHRASES_MAX = saved_max
+        kept = [p['text'] for p in client.get('/api/said_phrases?limit=50').get_json()['phrases']]
+        check(kept == ['ARIGATOU', 'Neu'], f'en az kullanilan atilmadi: {kept}')
+
+        # Silme: gecersiz govdeler 400; tek cumle normalize eslesir; all bosaltir.
+        for body in ({}, {'text': ''}, {'text': 5}, {'all': 'evet'}, ['x']):
+            r = client.post('/api/said_phrases/forget', json=body)
+            check(r.status_code == 400, f'forget gecersiz govdeyi kabul etti: {body!r}')
+        r = client.post('/api/said_phrases/forget', json={'text': ' arigatou '}).get_json()
+        kept = [p['text'] for p in client.get('/api/said_phrases').get_json()['phrases']]
+        check(r == {'success': True, 'removed': 1} and kept == ['Neu'],
+              f'tek cumle silinmedi: {r} {kept}')
+        r = client.post('/api/said_phrases/forget', json={'all': True}).get_json()
+        kept = client.get('/api/said_phrases').get_json()['phrases']
+        check(r == {'success': True, 'removed': 1} and kept == [],
+              f'tum depo bosaltilmadi: {r} {kept}')
+    finally:
+        buyedektir.TRANSCRIPT_STATE_FILE = saved_path
+        buyedektir.SAID_PHRASES_FILE = saved_store
+        t.conversation_turns.clear()
+        t.conversation_turns.extend(saved_turns)
+        t.said_turns.clear()
+        t.said_turns.extend(saved_said)
+        tmp.cleanup()
+
+
+def test_said_phrases_store_backup_and_migration():
+    """Bozuk depo .corrupt-<zaman> olarak kenara alinir; Electron varsayilan
+    yolunda eski (buyedektir.py klasoru) depo yeni yola tasinir."""
+    import glob
+    import tempfile
+    b = buyedektir
+    saved = (b.SAID_PHRASES_FILE, b._SAID_PHRASES_SCRIPT_DIR_FILE, b._said_phrases_migrated,
+             os.environ.get('WHISPER_SAID_PHRASES_DEFAULTED'))
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        check(os.path.isabs(saved[0]), f'kalip deposu yolu mutlak degil: {saved[0]}')
+        os.environ['WHISPER_SAID_PHRASES_DEFAULTED'] = '1'
+        b.SAID_PHRASES_FILE = os.path.join(tmp.name, 'yeni', 'said_phrases.json')
+        os.makedirs(os.path.dirname(b.SAID_PHRASES_FILE))
+        # Gercek proje klasorundeki depo bu testte asla aday olmasin.
+        b._SAID_PHRASES_SCRIPT_DIR_FILE = os.path.join(tmp.name, 'said_phrases.json')
+        b._said_phrases_migrated = False
+        with open(b._SAID_PHRASES_SCRIPT_DIR_FILE, 'w', encoding='utf-8') as f:
+            json.dump({'version': 1, 'phrases': {'hola': {'text': 'Hola', 'count': 2}}}, f)
+        cards = b._said_phrase_cards_from_store()
+        check([c['text'] for c in cards] == ['Hola'] and os.path.exists(b.SAID_PHRASES_FILE)
+              and not os.path.exists(b._SAID_PHRASES_SCRIPT_DIR_FILE)
+              and os.path.exists(b._SAID_PHRASES_SCRIPT_DIR_FILE + '.migrated'),
+              f'eski depo tasinmadi: {cards}')
+
+        with open(b.SAID_PHRASES_FILE, 'w', encoding='utf-8') as f:
+            f.write('{bozuk')
+        check(b._record_said_phrase('Gracias', lang='es'), 'bozuk depo sonrasi yazilamadi')
+        quarantined = glob.glob(b.SAID_PHRASES_FILE + '.corrupt-*')
+        check(len(quarantined) == 1, f'bozuk depo kenara alinmadi: {quarantined}')
+        with open(quarantined[0], encoding='utf-8') as f:
+            check(f.read() == '{bozuk', 'bozuk depo icerigi korunmadi')
+        check([c['text'] for c in b._said_phrase_cards_from_store()] == ['Gracias'],
+              'bozuk depo sonrasi yeni kayit okunamadi')
+    finally:
+        b.SAID_PHRASES_FILE, b._SAID_PHRASES_SCRIPT_DIR_FILE, b._said_phrases_migrated = saved[:3]
+        if saved[3] is None:
+            os.environ.pop('WHISPER_SAID_PHRASES_DEFAULTED', None)
+        else:
+            os.environ['WHISPER_SAID_PHRASES_DEFAULTED'] = saved[3]
+        tmp.cleanup()
+
+
+def test_soft_hallucination_filter_and_restore():
+    """'Thank you.' baglama gore: guvenli Ingilizce konusmada gecer, sessizlik
+    isaretinde silinir; sayac + geri alma; alfabe dili; kuyruk ustverisi."""
+    from types import SimpleNamespace as NS
+    import numpy as np
+    t = buyedektir.transcriber
+    seg = lambda **kw: NS(**dict(dict(no_speech_prob=0.05, avg_logprob=-0.2, start=0.0, end=1.2), **kw))
+    loud = (np.sin(np.arange(16000) / 5.0) * 0.2).astype(np.float32)
+    en = NS(language='en', language_probability=0.98)
+    V = t._final_filter_verdict
+    check(V('Thank you.', [seg()], en, loud, 'en', False) is None,
+          'guvenli Ingilizce "Thank you." silindi')
+    check(V('Thank you.', [seg()], en, loud, None, False) is None, 'auto dilde guvenli metin silindi')
+    for name, args in (('soft_no_speech', ([seg(no_speech_prob=0.9)], en, loud, 'en', False)),
+                       ('soft_low_logprob', ([seg(avg_logprob=-1.4)], en, loud, 'en', False)),
+                       ('soft_short', ([seg(end=0.3)], en, loud, 'en', False)),
+                       ('soft_quiet', ([seg()], en, loud * 0.001, 'en', False)),
+                       ('soft_language', ([seg()], NS(language='tr'), loud, 'tr', False))):
+        check(V('Thank you.', *args) == (name, True), f'{name} isaretiyle silinmedi')
+    check(V('Thanks for watching!', [seg()], en, loud, 'en', False) == ('noise_keyword', False),
+          'kati filtre yumusak sayildi')
+    check(t._detect_script_lang('سلام', 'fa') == 'fa' and t._detect_script_lang('سلام', 'en') == 'ar',
+          'Farsca alfabe kurali bozuk')
+
+    client = make_client()
+    emitted = []
+    saved_emit = buyedektir.socketio.emit
+    saved = (t._session_id, t._result_generation, t.is_running, t.capture_mode)
+    saved_turns, saved_ctx = list(t.conversation_turns), list(t.context_buffer)
+    before_ids = {r.get('id') for r in t.transcriptions}
+    try:
+        buyedektir.socketio.emit = lambda ev, payload=None, **kw: emitted.append((ev, payload))
+        t.capture_mode = 'system'
+        t.is_running = True
+        t.conversation_turns.clear()
+        t._hallucination_counts.clear()
+        t._note_filtered_final('Thank you.', ('soft_quiet', True), t._session_id,
+                               t._result_generation, {}, time.monotonic(), 1.0, en, 10.0)
+        t._note_filtered_final('Thanks for watching!', ('noise_keyword', False), t._session_id,
+                               t._result_generation, {}, time.monotonic(), 1.0, en, 10.0)
+        filtered = [p for ev, p in emitted if ev == 'transcription_filtered']
+        check(len(filtered) == 1 and filtered[0]['reason'] == 'soft_quiet'
+              and filtered[0]['text'] == 'Thank you.' and filtered[0].get('source') == 'system',
+              f'transcription_filtered bozuk: {filtered}')
+        # Suzulen satirdan sonra iki gercek cumle gelir.
+        for text in ('Birinci gercek cumle.', 'Ikinci gercek cumle.'):
+            with t._lifecycle_lock:
+                t._commit_final_unlocked(text, t._session_id, t._result_generation, {},
+                                         time.monotonic(), 1.0, en, 10.0)
+        ctx_before = list(t.context_buffer)
+        stats = client.get('/api/stats').get_json()
+        check(stats.get('hallucination_filter') == {'soft_quiet': 1, 'noise_keyword': 1},
+              f"filtre sayaci bozuk: {stats.get('hallucination_filter')}")
+        fid = filtered[0]['filter_id'] if filtered else 'yok'
+        r = client.post('/api/restore_filtered', json={'filter_id': fid})
+        data = r.get_json()
+        check(r.status_code == 200 and data.get('success') and data.get('id'),
+              f'geri alma basarisiz: {data}')
+        restored = [p for ev, p in emitted if ev == 'transcription_restored']
+        check(restored and restored[-1]['text'] == 'Thank you.' and restored[-1]['id'] == data.get('id')
+              and restored[-1].get('restored') is True and restored[-1].get('filter_id') == fid,
+              'geri alinan metin transcription_restored olarak yayinlanmadi')
+        check(not any(ev == 'new_transcription' and p.get('text') == 'Thank you.' for ev, p in emitted),
+              'geri almada new_transcription yayinlandi')
+        check(('transcription_filter_resolved', {'filter_id': fid, 'restored': True}) in emitted,
+              'transcription_filter_resolved yayinlanmadi')
+        texts = [turn['text'] for turn in t.conversation_turns]
+        check(texts == ['Thank you.', 'Birinci gercek cumle.', 'Ikinci gercek cumle.'],
+              f'geri alinan tur ozgun sirasina girmedi: {texts}')
+        check(list(t.context_buffer) == ctx_before, 'geri alma baglam tamponunu bozdu')
+        # Durmus yakalamada 409; kayit korunur.
+        t._note_filtered_final('Music.', ('soft_quiet', True), t._session_id,
+                               t._result_generation, {}, time.monotonic(), 1.0, en, 10.0)
+        fid2 = [p for ev, p in emitted if ev == 'transcription_filtered'][-1]['filter_id']
+        t.is_running = False
+        r3 = client.post('/api/restore_filtered', json={'filter_id': fid2})
+        check(r3.status_code == 409 and r3.get_json().get('error'), 'durmus oturumda 409 donmedi')
+        t.is_running = True
+        check(restored[-1].get('latest') is False, 'araya final girince latest false degil')
+        # Hemen geri alma: latest true, normal yol (tur sonda, baglam tamponunda).
+        r4 = client.post('/api/restore_filtered', json={'filter_id': fid2}).get_json()
+        last = [p for ev, p in emitted if ev == 'transcription_restored'][-1]
+        check(r4.get('success') and last.get('latest') is True and last['text'] == 'Music.',
+              f'hemen geri almada latest true degil: {last}')
+        check(t.conversation_turns[-1]['text'] == 'Music.' and t.context_buffer[-1] == 'Music.',
+              'latest geri alma normal yoldan islenmedi')
+        # Dolu hafiza penceresine araya ekleme IndexError vermez.
+        t.conversation_turns.clear()
+        t.conversation_turns.extend({'transcript_id': i, 'role': 'other', 'text': f's{i}',
+                                     'turkish': None} for i in range(1, 21))
+        t._insert_restored_turn_unlocked({'transcript_id': 99, 'role': 'other', 'text': 'geri',
+                                          'turkish': None}, 10)
+        texts = [x['text'] for x in t.conversation_turns]
+        check(len(texts) == 20 and texts[9] == 'geri' and texts[0] == 's2',
+              f'dolu pencereye ekleme bozuk: {texts}')
+        # Yeniden yuklemede geri alinan kayit ozgun yerine (id degismez).
+        order = [item.get('id', 'said') for kind, item in buyedektir._merge_conversation_history(
+            [{'id': 1}, {'id': 2}, {'id': 3, 'restored': True, 'restored_after_id': 1}],
+            [{'after_id': 2, 'text': 'x'}])]
+        check(order == [1, 3, 2, 'said'], f'yeniden yukleme sirasi bozuk: {order}')
+        r2 = client.post('/api/restore_filtered', json={'filter_id': fid})
+        check(r2.status_code == 404, 'ayni filter_id ikinci kez kabul edildi')
+        check(client.post('/api/restore_filtered', json={'filter_id': 'bilinmez'}).status_code == 404,
+              'bilinmeyen filter_id 404 donmedi')
+
+        # Kuyruk ustverisi: tuketme/atma/bosaltma sonrasi id-anahtarli kayit kalmaz.
+        t._drain_audio_queue()
+        for _ in range(7):  # maxsize 5: ikisi atilir
+            t._enqueue_audio_unlocked(np.zeros(1600, dtype=np.int16), {'start_seconds': 0.0})
+        check(len(t._audio_enqueued_at) == t.audio_queue.qsize() == len(t._audio_metadata),
+              'atilan klibin ustverisi kaldi')
+        with t._lifecycle_lock:
+            clip = t.audio_queue.get_nowait()
+            t._audio_enqueued_at.pop(id(clip), None)
+            t._audio_metadata.pop(id(clip), None)
+        t._drain_audio_queue()
+        check(not t._audio_enqueued_at and not t._audio_metadata, 'bosaltma ustveriyi temizlemedi')
+    finally:
+        buyedektir.socketio.emit = saved_emit
+        t._session_id, t._result_generation, t.is_running, t.capture_mode = saved
+        t.conversation_turns.clear()
+        t.conversation_turns.extend(saved_turns)
+        t.context_buffer.clear()
+        t.context_buffer.extend(saved_ctx)
+        for rec in [r for r in t.transcriptions if r.get('id') not in before_ids]:
+            t.transcriptions.remove(rec)
+        t._hallucination_counts.clear()
+
+
 def test_settings_bounds():
     t = buyedektir.transcriber
     saved = t.silence_duration
@@ -466,6 +1636,7 @@ def test_serialized_file_writes():
                 thread.start()
             for thread in threads:
                 thread.join()
+            buyedektir._flush_data_writer()  # yazici arka planda calisir
 
             with open(transcript_path, 'r', encoding='utf-8') as f:
                 lines = f.read().splitlines()
@@ -907,7 +2078,7 @@ def test_segment_join_and_speech_onset():
         stack.enter_context(patch.object(buyedektir.pyaudio, 'PyAudio', return_value=audio))
         stack.enter_context(patch.object(t, '_resolve_capture_device', return_value=(0, {
             'maxInputChannels': 1, 'defaultSampleRate': 16000, 'name': 'Test'})))
-        stack.enter_context(patch.object(t, '_enqueue_audio', side_effect=lambda data, *args: captured.append(data.copy())))
+        stack.enter_context(patch.object(t, '_enqueue_audio', side_effect=lambda data, *args, **_kw: captured.append(data.copy())))
         stack.enter_context(patch.object(buyedektir, '_vad_is_speech', side_effect=lambda vad, data, rate: data[0] >= 100))
         stack.enter_context(patch.object(buyedektir.socketio, 'emit'))
         t._capture_audio(0, 888)
@@ -1290,6 +2461,14 @@ def test_api_token_and_model_load_lock():
           f"token'siz transkript GET reddedilmedi: {denied_get.status_code}")
     allowed = make_client().post('/api/clear')
     check(allowed.status_code == 200, f"token'li POST gecmedi: {allowed.status_code}")
+    # DNS rebinding: yabanci Host ile ana sayfa (token tasiyabilir) ve API kapali.
+    rebound = raw_client.get('/', headers={'Host': 'evil.example:5000'})
+    check(rebound.status_code == 421, f'yabanci Host ana sayfayi okudu: {rebound.status_code}')
+    rebound_api = make_client().get('/api/transcriptions', headers={'Host': 'evil.example'})
+    check(rebound_api.status_code == 421, f'yabanci Host API okudu: {rebound_api.status_code}')
+    for local_host in ('127.0.0.1:5000', 'localhost', '[::1]:5000'):
+        local = make_client().get('/api/settings', headers={'Host': local_host})
+        check(local.status_code == 200, f'yerel Host reddedildi: {local_host} {local.status_code}')
     settings_response = make_client().get('/api/settings')
     check(settings_response.status_code == 200, 'tokenli GET /api/settings gecmedi')
     check('silence_duration' in (settings_response.get_json().get('settings') or {}),
@@ -1510,6 +2689,29 @@ def test_capture_open_after_stop_is_stale():
             t._active_audio_p = saved_active_p
 
 
+def test_watchdog_ignores_slow_device_open():
+    """Cihaz acilisi CAPTURE_STALL_S'den uzun surerse watchdog stall ilan etmemeli."""
+    t = buyedektir.WhisperWebTranscriber.__new__(buyedektir.WhisperWebTranscriber)
+    t._lifecycle_lock = threading.Lock()
+    t.translate_executor = None
+    t._session_id = 1
+    t.is_running = True
+    t._capture_stalled = False
+    t._stop_in_progress = False
+    t.CAPTURE_STALL_S = 0.1
+    t._last_capture_read = time.monotonic() - 60  # acilis cok uzun surdu
+    t.transcriptions = []
+    handshake = {'event': threading.Event(), 'error': None}
+    th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'),
+                          kwargs={'handshake': handshake}, daemon=True)
+    th.start()
+    time.sleep(1.2)
+    check(not t._capture_stalled, 'acilis surerken watchdog stall ilan etti')
+    t.is_running = False
+    th.join(timeout=2)
+    check(not th.is_alive(), 'watchdog kapanmadi')
+
+
 def test_ai_config_tests_connection_once():
     responder = buyedektir.transcriber.openai_responder
     saved_set = responder.set_api_key
@@ -1666,8 +2868,10 @@ def test_translation_settings_snapshot_is_atomic():
         check(len(captured) == 1, f'DeepL snapshot istegi sayisi yanlis: {len(captured)}')
         if captured:
             _url, headers, data = captured[0]
-            check(headers.get('Authorization') == 'DeepL-Auth-Key old-deepl-key',
-                  f'DeepL snapshot anahtari degisti: {headers}')
+            # Degisen anahtar kuyruktaki iste de guncellenir (eski/silinen
+            # anahtarla istek gitmez); dil cifti snapshot'tan korunur.
+            check(headers.get('Authorization') == 'DeepL-Auth-Key new-deepl-key',
+                  f'DeepL kuyruk isi eski anahtari kullandi: {headers}')
             check(data.get('source_lang') == 'TR' and data.get('target_lang') == 'EN',
                   f'DeepL snapshot dil cifti degisti: {data}')
     finally:
@@ -2001,11 +3205,400 @@ def test_anthropic_provider_contract():
         buyedektir._http_session.post = original_post
 
 
+def test_answer_parse_and_pronunciation_fixes():
+    """JSON on/son metni, bolgeli detected_lang ve dile ozgu okunus duzeltmeleri."""
+    b = buyedektir
+    # Anthropic'te JSON modu yok: on-metinli gecerli yanit secenekleri kaybetmesin
+    raw = 'Iste: ```json\n{"options":[{"translation":"はい","turkish":"evet",' \
+          '"romanized":"hai des ka"}],"detected_lang":"ja-JP"}\n```'
+    entries, detected = b._extract_answer_options(raw, 'auto')
+    check(detected == 'ja' and len(entries) == 1
+          and entries[0]['romanized'] == 'hai-des-ka',
+          f'on-metinli JSON / ja-JP okunusu bozuk: {entries} {detected}')
+    # detected_lang yoksa yazidan tespit edilen dil kullanilir
+    entries, _ = b._extract_answer_options(
+        '{"options":[{"translation":"はい","turkish":"evet","romanized":"hai des ka"}]}',
+        'auto', fallback_lang='ja')
+    check(entries and entries[0]['romanized'] == 'hai-des-ka',
+          f'auto fallback dili uygulanmadi: {entries}')
+    # Kesilmis cikti hala tum tamamlanmis secenekleri kurtarir
+    cands, _ = b._parse_answer_options(
+        '{"options":[{"translation":"a","turkish":"b"},{"translation":"c","turkish":"d"},{"tr')
+    check(len(cands) == 2, f'kesik JSON kurtarma bozuldu: {cands}')
+    N = b._normalize_turkish_pronunciation
+    # Hazir Almanca okunusta z = yumusak s; 'tseer' olmamali
+    check(N('zeer gut, danke', 'de', phonetic=True) == 'zeer gut, danke',
+          'Almanca okunusta z->ts uygulandi')
+    check(N('Ja, vielen Dank', 'de') == 'ya, filen dank', 'Almanca yazim j/v donusmedi')
+    # Korece romaji j/ch/w sizintisi
+    check(N('jal jinaeyo / bwayo', 'ko', phonetic=True) == 'cal cineyo / buayo',
+          f"Korece j/w okunusu bozuk: {N('jal jinaeyo / bwayo', 'ko', phonetic=True)}")
+
+
+class _FakeDeepLResponse:
+    def __init__(self, status, data=None, headers=None):
+        self.status_code = status
+        self._data = data or {}
+        self.headers = headers or {}
+
+    def json(self):
+        return self._data
+
+
+def test_deepl_provider_status():
+    T = buyedektir.DeepLTranslator
+    events = []
+    calls = []
+    replies = []
+    original_emit = buyedektir.socketio.emit
+    original_post = buyedektir._http_session.post
+    original_get = buyedektir._http_session.get
+    buyedektir.socketio.emit = lambda name, payload=None, **kw: events.append((name, payload))
+
+    def fake_post(url, **kw):
+        calls.append(url)
+        return replies.pop(0)
+    buyedektir._http_session.post = fake_post
+    status_events = lambda: [p for n, p in events if n == 'translation_provider_status']
+    try:
+        t = T()
+        t.api_key, t.enabled = 'k1:fx', True
+        # 456: kota -> 10 dk durdurma, saglik kaydi, tek durum olayi
+        replies.append(_FakeDeepLResponse(456))
+        check(t.translate('Merhaba', 'TR', 'EN') is None, '456 ceviri dondurdu')
+        check((buyedektir._health_error_snapshot() or {}).get('code') == 'deepl_http_456',
+              '456 saglik kaydi yok')
+        snap = t.provider_status_snapshot()
+        check(snap['state'] == 'quota_exceeded' and 590 <= snap['retry_in_s'] <= 600,
+              f'456 durumu yanlis: {snap}')
+        check(t.translate('Merhaba', 'TR', 'EN') is None and len(calls) == 1,
+              f'kota dolunca DeepL yine cagrildi: {len(calls)}')
+        check(status_events() == [{'provider': 'deepl', 'state': 'quota_exceeded', 'retry_in_s': 600,
+                                   'fallback': None, 'retries': False}],
+              f'456 durum olayi yanlis: {status_events()}')
+        # Anahtar degisince durdurma kalkar
+        t.api_key = 'k2:fx'
+        replies.append(_FakeDeepLResponse(200, {'translations': [{'text': 'Hello'}]}))
+        check(t.translate('Merhaba', 'TR', 'EN') == 'Hello', 'anahtar degisince ceviri gelmedi')
+        check(status_events()[-1]['state'] == 'ok' and len(status_events()) == 2,
+              f'ok olayi yanlis: {status_events()}')
+        # 403: anahtar gecersiz, anahtar degisene kadar istek yok
+        replies.append(_FakeDeepLResponse(403))
+        t.translate('Merhaba', 'TR', 'EN')
+        n = len(calls)
+        t.translate('Merhaba', 'TR', 'EN')
+        check(len(calls) == n, '403 sonrasi DeepL yine cagrildi')
+        check(t.provider_status_snapshot() == {'provider': 'deepl', 'state': 'invalid_key', 'retry_in_s': None,
+                                               'fallback': None, 'retries': False, 'glossary_applied': False},
+              f'403 durumu yanlis: {t.provider_status_snapshot()}')
+        t.provider = 'openai_reseller'
+        check(t.provider_status_snapshot()['state'] == 'ok', 'saglayici degisince durum sifirlanmadi')
+        t.provider = 'deepl'
+        # 429: Retry-After kadar kisa geri cekilme
+        replies.append(_FakeDeepLResponse(429, headers={'Retry-After': '5'}))
+        t.translate('Merhaba', 'TR', 'EN')
+        snap = t.provider_status_snapshot()
+        check(snap['state'] == 'rate_limited' and 1 <= snap['retry_in_s'] <= 5, f'429 durumu yanlis: {snap}')
+
+        # Desteklenmeyen dil: AI anahtari varsa AI'ya dus, yoksa istek gitmesin
+        class _Responder:
+            translation_provider = 'openai_reseller'
+            key = 'ai-key'
+
+            def snapshot_translation_request(self, name):
+                return {'provider': name, 'api_key': self.key if name == 'openai_reseller' else None}
+
+            def answer_question(self, text, **kw):
+                return {'response': 'gamarjoba'}
+        u = T()
+        u.api_key, u.enabled = 'k3:fx', True
+        u.attach_openai_responder(_Responder())
+        snap = u.snapshot_request(source_lang='TR', target_lang='KA')
+        check(snap['provider'] == 'openai_reseller' and snap['deepl_unsupported'],
+              f'desteklenmeyen dilde AI secilmedi: {snap["provider"]}')
+        n = len(calls)
+        check(u.translate('Merhaba', 'TR', 'KA') == 'gamarjoba' and len(calls) == n,
+              'desteklenmeyen dilde AI cevirisi kullanilmadi')
+        check(u.snapshot_request(source_lang='TR', target_lang='EN-US')['provider'] == 'deepl',
+              'desteklenen varyant AI ya dustu')
+        _Responder.key = None
+        check(u.translate('Merhaba', 'TR', 'AZ') is None and len(calls) == n,
+              'anahtarsiz desteklenmeyen dilde DeepL cagrildi')
+        check((buyedektir._health_error_snapshot() or {}).get('code') == 'deepl_unsupported_lang',
+              'desteklenmeyen dil saglik kaydi yok')
+
+        # say_this: DeepL anahtari var, AI yok -> acik hata
+        tr = buyedektir.transcriber.translator
+        saved = (tr.provider, tr.api_key)
+        tr.provider, tr.api_key = 'deepl', 'k4:fx'
+        tr._ai_fallback_snapshot = lambda: None
+        client = make_client()
+        try:
+            r = client.post('/api/say_this', json={'text': 'Merhaba', 'target_lang': 'ka'})
+            check(r.status_code == 400 and 'DeepL bu dili desteklemiyor' in r.get_json().get('error', ''),
+                  f'say_this desteklenmeyen dil hatasi yanlis: {r.status_code} {r.get_json()}')
+            check(client.get('/api/stats').get_json().get('translation_provider', {}).get('provider') == 'deepl',
+                  '/api/stats translation_provider yok')
+            # deepl_usage: ~5 dk onbellek; cevrimdisi modda ag cagrisi yok
+            gets = []
+            buyedektir._http_session.get = lambda url, **kw: (
+                gets.append(url) or _FakeDeepLResponse(200, {'character_count': 10, 'character_limit': 500000}))
+            saved_env = os.environ.pop('WHISPER_SKIP_API_VERIFY', None)
+            try:
+                a = client.get('/api/deepl_usage').get_json()
+                b = client.get('/api/deepl_usage').get_json()
+            finally:
+                if saved_env is not None:
+                    os.environ['WHISPER_SKIP_API_VERIFY'] = saved_env
+            check(a == b == {'success': True, 'character_count': 10, 'character_limit': 500000},
+                  f'deepl_usage yaniti yanlis: {a}')
+            check(len(gets) == 1 and gets[0].endswith('api-free.deepl.com/v2/usage'),
+                  f'deepl_usage onbellegi calismadi: {gets}')
+            tr._usage_cache = None
+            os.environ['WHISPER_SKIP_API_VERIFY'] = '1'
+            try:
+                c = client.get('/api/deepl_usage').get_json()
+            finally:
+                if saved_env is None:
+                    os.environ.pop('WHISPER_SKIP_API_VERIFY', None)
+                else:
+                    os.environ['WHISPER_SKIP_API_VERIFY'] = saved_env
+            check(c['success'] is False and len(gets) == 1, 'cevrimdisi modda DeepL sorgulandi')
+            tr.provider = 'openai_reseller'
+            check(client.get('/api/deepl_usage').get_json()['success'] is False,
+                  'DeepL disi saglayicida kullanim basarili dondu')
+        finally:
+            del tr._ai_fallback_snapshot
+            tr.provider, tr.api_key = saved
+            tr._usage_cache = None
+    finally:
+        buyedektir.socketio.emit = original_emit
+        buyedektir._http_session.post = original_post
+        buyedektir._http_session.get = original_get
+
+
+
+def test_deepl_pause_fallback():
+    T = buyedektir.DeepLTranslator
+    events, calls, replies = [], [], []
+    original_emit = buyedektir.socketio.emit
+    original_post = buyedektir._http_session.post
+    buyedektir.socketio.emit = lambda name, payload=None, **kw: events.append((name, payload))
+    status_events = lambda: [p for n, p in events if n == 'translation_provider_status']
+
+    def fake_post(url, headers=None, **kw):
+        calls.append((headers or {}).get('Authorization', ''))
+        return replies.pop(0)
+    buyedektir._http_session.post = fake_post
+
+    class _Responder:
+        translation_provider = 'openai_reseller'
+        key = 'ai-key'
+        seen = []
+
+        def snapshot_translation_request(self, name):
+            return {'provider': name, 'api_key': self.key if name == 'openai_reseller' else None}
+
+        def snapshot_response_request(self):
+            return {'provider': 'openai_reseller', 'api_key': 'r', 'url': 'u', 'model': 'm', 'cheap_mode': False}
+
+        def answer_question(self, text, **kw):
+            self.seen.append(kw)
+            return {'response': 'Hello AI'}
+    try:
+        v = T()
+        v.api_key, v.enabled = 'k5:fx', True
+        v.attach_openai_responder(_Responder())
+        # 456 alan istek ayni anda AI'ya gecer; sonraki isler DeepL'e hic gitmez
+        replies.append(_FakeDeepLResponse(456))
+        check(v.translate('Merhaba', 'TR', 'EN') == 'Hello AI', '456 sonrasi AI cevirisine gecilmedi')
+        check(v.translate('Merhaba', 'TR', 'EN') == 'Hello AI' and len(calls) == 1,
+              f'durdurulmus DeepL yine cagrildi: {len(calls)}')
+        ev = status_events()
+        check(ev and ev[-1]['state'] == 'quota_exceeded' and ev[-1]['fallback'] == 'ai'
+              and ev[-1]['retries'] is False, f'durum olayinda fallback/retries yok: {ev}')
+        stat = v.provider_status_snapshot()
+        check(stat['fallback'] == 'ai' and stat['glossary_applied'] is False, f'stats alanlari eksik: {stat}')
+        snap = v.snapshot_request(source_lang='TR', target_lang='EN')
+        check(snap['provider'] == 'openai_reseller', 'durdurulmus DeepL snapshot AI ya gecmedi')
+        check(v.failure_reason(dict(snap, provider='deepl')) is None, 'AI varken hata nedeni dondu')
+        # Sure dolunca 'ok' yayinlanmaz; yalniz gercek 200 ile kalkar
+        with v._status_lock:
+            v._status['until'] = time.monotonic() - 1
+        n_events = len(status_events())
+        check(v.provider_status_snapshot()['state'] == 'quota_exceeded' and len(status_events()) == n_events,
+              'sure dolunca durum olayi gidip geldi')
+        # Durdurmadan once baslamis istegin gec 200'u 'ok' yayinlamaz
+        v._set_status('quota_exceeded', 600, v._key_fingerprint('k5:fx'))
+        v._note_http_status(_FakeDeepLResponse(200), 'k5:fx', started=time.monotonic() - 5)
+        check(v.provider_status_snapshot()['state'] == 'quota_exceeded', 'eski istegin 200u durumu sildi')
+
+        # Canli: snapshot DeepL iken alinip sonra durdurulursa AI tam 1 kez, deadline'li
+        x = T()
+        x.api_key, x.enabled = 'k8:fx', True
+        x.attach_openai_responder(_Responder())
+        live_snap = x.snapshot_request(source_lang='TR', target_lang='EN')
+        check(live_snap['provider'] == 'deepl' and live_snap['ai_fallback'], 'canli snapshot yedegi yok')
+        x._set_status('quota_exceeded', 600, x._key_fingerprint('k8:fx'))
+        _Responder.seen.clear()
+        n = len(calls)
+        check(x.translate('Merhaba', request_snapshot=live_snap) == 'Hello AI' and len(_Responder.seen) == 1
+              and len(calls) == n, f'canli yedek AI cagri sayisi yanlis: {len(_Responder.seen)}')
+        check(_Responder.seen and (_Responder.seen[0].get('response_snapshot') or {}).get('deadline') is not None,
+              'yedek AI cagrisinda deadline yok')
+        # Butce bittiyse AI cagrisi yapilmaz
+        _Responder.seen.clear()
+        check(v.translate('Merhaba', request_snapshot=dict(snap, deadline=time.monotonic()), force=True) is None
+              and not _Responder.seen, 'biten butceyle AI cagrildi')
+        # DeepL anahtari yok + AI var: desteklenen dilde de AI
+        y = T()
+        y.enabled = True
+        y.attach_openai_responder(_Responder())
+        check(y.snapshot_request(source_lang='TR', target_lang='EN')['provider'] == 'openai_reseller',
+              'DeepL anahtarsiz desteklenen dilde AI secilmedi')
+
+        # AI anahtari yokken nedeni soyleyen ayri hata
+        _Responder.key = None
+        deepl_snap = v.snapshot_request(source_lang='TR', target_lang='EN')
+        check(deepl_snap['provider'] == 'deepl', 'AI yokken saglayici degisti')
+        for code, msg in ((456, 'DeepL kotası doldu (≈'), (403, 'DeepL anahtarı geçersiz'),
+                          (429, 'DeepL hız sınırında')):
+            v.reset_status()
+            v._note_http_status(_FakeDeepLResponse(code), v.api_key)
+            reason = v.failure_reason(deepl_snap) or ''
+            check(reason.startswith(msg), f'{code} hata nedeni yanlis: {reason}')
+        check(y.failure_reason(dict(deepl_snap, deepl_api_key=None, deepl_unsupported=True)) == 'DeepL API anahtarı yok',
+              'anahtarsiz durumda neden yanlis')
+        # 456 kota onbellegini gecersiz kilar
+        v.reset_status()
+        v._usage_cache = {'key_fp': v._key_fingerprint(v.api_key), 'at': time.monotonic(), 'result': {}}
+        v._note_http_status(_FakeDeepLResponse(456), v.api_key)
+        check(v._usage_cache is None, '456 sonrasi kota onbellegi kaldi')
+        _Responder.key = 'ai-key'
+
+        # Anahtar degisince kuyruktaki eski is guncel anahtari kullanir; eski
+        # anahtarin gec sonucu durumu degistirmez; silinen anahtarla istek yok
+        w = T()
+        w.api_key, w.enabled = 'old:fx', True
+        old_snap = w.snapshot_request(source_lang='TR', target_lang='EN')
+        w.api_key = 'new:fx'
+        replies.append(_FakeDeepLResponse(200, {'translations': [{'text': 'Hi'}]}))
+        check(w.translate('Merhaba', request_snapshot=old_snap) == 'Hi' and calls[-1].endswith('new:fx'),
+              'eski is eski anahtarla gitti')
+        w._note_http_status(_FakeDeepLResponse(403), 'old:fx')
+        check(w.provider_status_snapshot()['state'] == 'ok', 'eski anahtarin 403u durumu bozdu')
+        w._set_status('invalid_key', None, w._key_fingerprint('new:fx'))
+        w._note_http_status(_FakeDeepLResponse(200), 'old:fx')
+        check(w.provider_status_snapshot()['state'] == 'invalid_key', 'eski anahtarin 200u yeni durumu sildi')
+        w.api_key = None
+        n = len(calls)
+        check(w.translate('Merhaba', request_snapshot=old_snap) is None and len(calls) == n,
+              'silinen anahtarla istek gitti')
+
+        # say_this: DeepL kota dolu + AI var -> AI tam 1 kez, DeepL hic
+        tr = buyedektir.transcriber.translator
+        responder = buyedektir.transcriber.openai_responder
+        saved = (tr.provider, tr.api_key, responder.answer_question)
+        tr.provider, tr.api_key = 'deepl', 'k6:fx'
+        tr._set_status('quota_exceeded', 600, tr._key_fingerprint('k6:fx'))
+        tr._ai_fallback_snapshot = lambda: {'provider': 'openai_reseller', 'api_key': 'ai', 'url': 'http://x',
+                                            'model': 'm', 'cheap_mode': False}
+        seen = []
+
+        def fake_answer(text, **kw):
+            seen.append(kw)
+            return {'response': json.dumps({'translation': 'Hello', 'romanized': 'helo'})}
+        responder.answer_question = fake_answer
+        client = make_client()
+        try:
+            n = len(calls)
+            r = client.post('/api/say_this', json={'text': 'Merhaba', 'target_lang': 'en'})
+            body = r.get_json()
+            check(r.status_code == 200 and body.get('translation') == 'Hello',
+                  f'say_this durdurulmus DeepL de AI ya gecmedi: {r.status_code} {body}')
+            check(len(seen) == 1 and len(calls) == n,
+                  f'say_this AI/DeepL cagri sayisi yanlis: ai={len(seen)} deepl={len(calls) - n}')
+            check((seen[0].get('response_snapshot') or {}).get('deadline') is not None,
+                  'say_this AI cagrisinda deadline yok')
+            # Bozuk JSON: hamdan kurtarilir, ikinci ucretli cagri yok
+            seen.clear()
+            responder.answer_question = lambda text, **kw: (seen.append(kw) or {
+                'response': '{"translation":"Hi there","romanized":"hay der"'})
+            r = client.post('/api/say_this', json={'text': 'Selam', 'target_lang': 'en'})
+            check(r.status_code == 200 and r.get_json().get('translation') == 'Hi there' and len(seen) == 1,
+                  f'bozuk JSON kurtarilmadi: {r.get_json()} ai={len(seen)}')
+            tr._ai_fallback_snapshot = lambda: None
+            r = client.post('/api/say_this', json={'text': 'Merhaba', 'target_lang': 'en'})
+            check(r.status_code == 503 and 'kota' in r.get_json().get('error', ''),
+                  f'AI yokken say_this nedeni yanlis: {r.status_code} {r.get_json()}')
+            # 403 sonrasi ayni anahtar yeniden kaydedilince durum ok (olayla)
+            tr._set_status('invalid_key', None, tr._key_fingerprint('k6:fx'))
+            replies.append(_FakeDeepLResponse(200))
+            r = client.post('/api/deepl_config', json={'provider': 'deepl', 'api_key': 'k6:fx'})
+            check(r.get_json().get('success') and tr.provider_status_snapshot()['state'] == 'ok'
+                  and status_events()[-1]['state'] == 'ok',
+                  f'ayni anahtar kaydi durumu temizlemedi: {r.get_json()}')
+            # 456: anahtar kaydedilir, mesajda 'geçersiz' yok
+            replies.append(_FakeDeepLResponse(456))
+            r = client.post('/api/deepl_config', json={'provider': 'deepl', 'api_key': 'k7:fx'})
+            text = json.dumps(r.get_json(), ensure_ascii=False)
+            check(r.get_json().get('success') and tr.api_key == 'k7:fx' and 'geçersiz' not in text
+                  and 'kota' in text, f'456 anahtar kaydi yanlis: {text}')
+            check(tr.provider_status_snapshot()['state'] == 'quota_exceeded', '456 kaydinda durum yok')
+            replies.append(_FakeDeepLResponse(403))
+            r = client.post('/api/deepl_config', json={'provider': 'deepl', 'api_key': 'bad:fx'})
+            check(not r.get_json().get('success') and tr.api_key == 'k7:fx', '403 anahtari kaydedildi')
+        finally:
+            del tr._ai_fallback_snapshot
+            tr.provider, tr.api_key, responder.answer_question = saved
+            tr.reset_status()
+    finally:
+        buyedektir.socketio.emit = original_emit
+        buyedektir._http_session.post = original_post
+
+def test_data_paths_follow_env():
+    """Paketli Electron'un verdigi yollar kullanilir; yoksa eski goreli adlar."""
+    print("[data_paths] veri yollari ortamdan gelir, icerik donmez")
+    import ast
+    import logging.handlers
+    base = _import_state.name
+    data = make_client().get('/api/data_paths').get_json()
+    paths = (data or {}).get('paths', {})
+    check(data and data.get('success') is True, 'data_paths basarili donmeli')
+    check(paths == {
+        'transcript': os.path.join(base, 'transcriptions.txt'),
+        'state': os.path.join(base, 'transcriptions.state.jsonl'),
+        'speaker_profiles': os.path.join(base, 'speaker_profiles.json'),
+        'said_phrases': os.path.join(base, 'said_phrases.json'),
+        'log': os.path.join(base, 'buyedektir.log'),
+    }, f'data_paths ortam yollarini dondurmeli: {paths}')
+    handlers = [h for h in buyedektir.logger.handlers
+                if isinstance(h, logging.handlers.RotatingFileHandler)]
+    check(handlers and handlers[0].baseFilename == os.path.join(base, 'buyedektir.log'),
+          'log dosyasi WHISPER_LOG_FILE yoluna yazilmali')
+    # Degisken yokken varsayilanlar birebir eski goreli adlar olmali (yeniden import etmeden).
+    with open(buyedektir.__file__, encoding='utf-8') as f:
+        tree = ast.parse(f.read())
+    defaults = {}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in ('LOG_FILE', 'TRANSCRIPT_FILE', 'TRANSCRIPT_STATE_FILE')):
+            defaults[node.targets[0].id] = eval(compile(ast.Expression(node.value), '<default>', 'eval'),
+                                               {'os': type('E', (), {'environ': {}})})
+    check(defaults == {'LOG_FILE': 'buyedektir.log', 'TRANSCRIPT_FILE': 'transcriptions.txt',
+                       'TRANSCRIPT_STATE_FILE': 'transcriptions.state.jsonl'},
+          f'ortam yokken eski varsayilan yollar korunmali: {defaults}')
+
+
 def main():
-    for fn in (test_pronunciation, test_hallucination, test_answer_contract,
+    for fn in (test_pronunciation, test_answer_parse_and_pronunciation_fixes, test_hallucination, test_answer_contract, test_answer_cache, test_answer_overlay_events, test_answer_row_reuse_and_scenario, test_answer_option_count_and_usage, test_user_profile_note, test_answer_streaming, test_deepl_provider_status, test_deepl_pause_fallback, test_answer_memory_flags, test_stress_dotless_i_and_auto_language,
                test_conversation_tools_contract,
                test_auto_mode_style_narrowing, test_bidirectional_conversation_memory,
-               test_settings_bounds, test_salvage, test_serialized_file_writes,
+               test_say_this_contract, test_said_phrases_contract,
+               test_said_phrases_store_backup_and_migration,
+               test_soft_hallucination_filter_and_restore,
+               test_settings_bounds, test_data_paths_follow_env, test_salvage, test_serialized_file_writes,
                test_partial_emit_session_guard,
                test_stable_partial_and_glossary_contract,
                test_shared_state_snapshots_are_isolated,
@@ -2024,6 +3617,7 @@ def main():
                test_ai_chat_validation_and_identity,
                test_transkribe_helpers,
                test_capture_open_after_stop_is_stale,
+               test_watchdog_ignores_slow_device_open,
                test_ai_config_tests_connection_once,
                test_openai_compatible_reseller_config,
                test_anthropic_provider_contract,
@@ -2058,6 +3652,15 @@ def main():
         os.path.join(os.path.dirname(__file__), 'tests', 'test_concurrency_audit.py'),
         # Capture yasam dongusu (start el sikismasi + capture_stopped yayini).
         os.path.join(os.path.dirname(__file__), 'tests', 'test_capture_lifecycle.py'),
+        # Kredisiz okunus regresyonu: ham model ciktisi fixture'lari (vurgu acik/kapali).
+        os.path.join(os.path.dirname(__file__), 'tests', 'test_okunus_fixtures.py'),
+        # Kisa cumlede erken kesim (sahte VAD/kismi metinle capture dongusu).
+        os.path.join(os.path.dirname(__file__), 'tests', 'test_early_cut.py'),
+        # Kokten tasinan eski yetim testler.
+        os.path.join(os.path.dirname(__file__), 'tests', 'test_audio_diagnostics.py'),
+        os.path.join(os.path.dirname(__file__), 'tests', 'test_live_enhancements.py'),
+        os.path.join(os.path.dirname(__file__), 'tests', 'test_translation_worker.py'),
+        os.path.join(os.path.dirname(__file__), 'tests', 'test_live_audio.py'),
     )
     child_env = os.environ.copy()
     child_env['PYTHONPATH'] = os.path.dirname(__file__) + os.pathsep + child_env.get('PYTHONPATH', '')

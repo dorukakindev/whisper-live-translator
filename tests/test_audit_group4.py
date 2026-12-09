@@ -85,7 +85,9 @@ class TestStrictBooleans:
         before = r.cheap_mode
         try:
             assert _client().post('/api/cheap_mode', json={'enabled': True}).get_json()['enabled'] is True
-            assert _client().post('/api/cheap_mode', json={}).get_json()['enabled'] is False
+            # Eksik alan artik sessizce kapatmaz: 400 ve deger korunur.
+            assert _client().post('/api/cheap_mode', json={}).status_code == 400
+            assert r.cheap_mode is True
         finally:
             r.cheap_mode = before
 
@@ -177,6 +179,7 @@ class TestTerminalStatusPersisted:
             b._append_transcript_state(rec)
         t._set_translation_status(rec['id'], 'translating', t._session_id,
                                   t._result_generation, 0)
+        b._flush_data_writer()
         lines = [json.loads(x) for x in open(b.TRANSCRIPT_STATE_FILE, encoding='utf-8') if x.strip()]
         assert all(line.get('translation_status') != 'translating' for line in lines)
 

@@ -64,7 +64,9 @@ print('STATE=' + json.dumps({
     def test_window_opens_before_backend_ready(self):
         src = open(os.path.join(ROOT, 'main.js'), encoding='utf-8').read()
         ready_idx = src.index("app.on('ready'")
-        ready_block = src[ready_idx:ready_idx + 400]
+        # Sabit karakter yerine ready isleyicisinin tamami (kapanisi '});').
+        ready_end = src.index('});', ready_idx)
+        ready_block = src[ready_idx:ready_end]
         self.assertIn('createWindow()', ready_block,
                       "ready'de pencere acilmiyor — acilis backend'i bekler")
         self.assertNotIn('loadURL', ready_block,

@@ -98,4 +98,5 @@ def test_settings_snapshot_has_no_secret_fields(client):
         'game_mode', 'silence_duration', 'adaptive_silence',
         'translation_context', 'vad_level', 'partial_enabled',
         'discord_mode', 'discord_revision', 'instance_id',
+        'early_cut_enabled',
     }

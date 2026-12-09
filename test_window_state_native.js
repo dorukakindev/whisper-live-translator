@@ -50,6 +50,7 @@ app.whenReady().then(async () => {
             on(event, listener) { if (event === 'click') this.click = listener; }
             setToolTip() {}
         },
+        nativeImage: {createFromPath: () => ({isEmpty: () => false}), createFromDataURL: () => ({isEmpty: () => false})},
         globalShortcut: {register: () => true, unregister() {}},
         dialog: {showErrorBox() {throw Error('Beklenmeyen hata penceresi');}},
         startPythonServer() {}, createMenu() {}, setGlobalPttEnabled() {},
@@ -58,7 +59,7 @@ app.whenReady().then(async () => {
         part('function syncOverlayTrayState(', 'let pythonProcess;') +
         part('function createWindow()', '// ─────────────────') +
         part('function createOverlayWindow()', '// ─────────────────') +
-        part('function createTray()', '// Tek instance:') +
+        part('// assets/tray-icon.ico yoksa', '// Tek instance:') +
         `return {createWindow, createOverlayWindow,
             get mainWindow(){return mainWindow}, get overlayWindow(){return overlayWindow},
             get overlayItem(){return trayContextMenu.getMenuItemById('mini-overlay')},

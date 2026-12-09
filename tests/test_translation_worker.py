@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 
 
-tree = ast.parse(Path(__file__).with_name('buyedektir.py').read_text(encoding='utf-8'))
+tree = ast.parse((Path(__file__).resolve().parents[1] / 'buyedektir.py').read_text(encoding='utf-8'))
 klass = next(n for n in tree.body if isinstance(n, ast.ClassDef)
              and n.name == 'WhisperWebTranscriber')
 methods = [n for n in klass.body if isinstance(n, ast.FunctionDef)

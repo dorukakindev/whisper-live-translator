@@ -902,8 +902,10 @@ class TranscriptRotationTests(unittest.TestCase):
                 patch.object(b, 'TRANSCRIPT_MAX_BYTES', 100):
             b._append_transcript('a' * 60 + '\n')
             b._append_transcript('b' * 30 + '\n')  # toplam 91 < 100: donmez
+            b._flush_data_writer()
             self.assertFalse(os.path.exists(path + '.1'))
             b._append_transcript('c' * 20 + '\n')  # 91+21 > 100: rotate
+            b._flush_data_writer()
             self.assertTrue(os.path.exists(path + '.1'))
             backup = open(path + '.1', 'r', encoding='utf-8').read()
             main = open(path, 'r', encoding='utf-8').read()
@@ -916,10 +918,13 @@ class TranscriptRotationTests(unittest.TestCase):
         with patch.object(b, 'TRANSCRIPT_FILE', path), \
                 patch.object(b, 'TRANSCRIPT_MAX_BYTES', 40):
             b._append_transcript('ş' * 15 + '\n')  # 31 bayt
+            b._flush_data_writer()
             self.assertFalse(os.path.exists(path + '.1'))
             b._append_transcript('ş\n')             # +3 bayt -> 34 < 40
+            b._flush_data_writer()
             self.assertFalse(os.path.exists(path + '.1'))
             b._append_transcript('ş' * 5 + '\n')    # +11 bayt -> 45 > 40: rotate
+            b._flush_data_writer()
             self.assertTrue(os.path.exists(path + '.1'))
 
     def test_concurrent_writers_no_loss_no_interleave(self):
@@ -942,6 +947,7 @@ class TranscriptRotationTests(unittest.TestCase):
             for t in threads: t.start()
             for t in threads: t.join(timeout=30)
             self.assertTrue(all(not t.is_alive() for t in threads))
+            b._flush_data_writer()
             seen = set()
             total = 0
             for f in (path, path + '.1'):
@@ -967,6 +973,7 @@ class TranscriptRotationTests(unittest.TestCase):
             old = 'önceki ' * 10 + '\n'
             b._append_transcript(old)
             b._append_transcript('yeni satir\n')
+            b._flush_data_writer()
             backup = open(path + '.1', 'rb').read().decode('utf-8')
             main = open(path, 'rb').read().decode('utf-8')
             self.assertEqual(backup, old)
@@ -1209,6 +1216,7 @@ class CaptureWatchdogTests(unittest.TestCase):
         t.transcriptions.append({'id': 3, 'revision': 0,
                                  'translation_status': 'done'})
         t._last_capture_read = time.monotonic() - 60
+        t._capture_read_started = time.monotonic() - 60  # suren okuma takildi
         th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
         th.start(); th.join(timeout=5)
         self.assertTrue(t._capture_stalled)
@@ -1225,6 +1233,7 @@ class CaptureWatchdogTests(unittest.TestCase):
         # bump'i ucan mic sonucu 'Oturum sifirlandi' diye dusururdu.
         t = self._watchdog_t()
         t._last_capture_read = time.monotonic() - 60
+        t._capture_read_started = time.monotonic() - 60  # suren okuma takildi
         th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
         th.start(); th.join(timeout=5)
         self.assertTrue(t._capture_stalled)
@@ -1255,6 +1264,7 @@ class CaptureWatchdogTests(unittest.TestCase):
         t = self._watchdog_t()
         t._stop_in_progress = True
         t._last_capture_read = time.monotonic() - 60
+        t._capture_read_started = time.monotonic() - 60  # suren okuma takildi
         th = threading.Thread(target=t._capture_watchdog, args=(1, 'dev0'))
         th.start(); th.join(timeout=3)
         self.assertFalse(th.is_alive())

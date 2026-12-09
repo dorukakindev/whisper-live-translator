@@ -8,6 +8,69 @@
     const supported = new Set(['en', 'tr']);
 
     const EN = Object.freeze({
+        'Bu işlem geri alınamaz. Onaylamak için kutuya SİL yaz.': 'This cannot be undone. To confirm, type DELETE in the box.',
+        'Verilerim nerede': 'Where is my data',
+        'Dökümler, kalıp cümleleri ve konuşmacı adları bu bilgisayarda saklanır.': 'Transcripts, saved phrases and speaker names are stored on this computer.',
+        'Veri konumlarını göster': 'Show data locations',
+        'Tüm verilerimi sil': 'Delete all my data',
+        'Tüm verilerim silinsin mi?': 'Delete all my data?',
+        'Silinecekler:': 'Will be deleted:',
+        'Döküm (konuşma kayıtları)': 'Transcripts (conversation records)',
+        'Kalıp cümleleri ("Benim cümlelerim")': 'Saved phrases ("My sentences")',
+        'Konuşmacı adları ve profilleri': 'Speaker names and profiles',
+        'Bu bilgisayardaki kişisel not ve kendi kalıplarım': 'Personal note and my own phrases on this computer',
+        'Silinmeyecekler: API anahtarları, ayarlar, modeller.': 'Will not be deleted: API keys, settings, models.',
+        'Onay': 'Confirm',
+        'Veri konumları alınamadı.': 'Could not get data locations.',
+        'Veriler silinemedi. Tekrar dene.': 'Could not delete data. Try again.',
+        'Sunucuya ulaşılamadı. Tekrar dene.': 'Could not reach the server. Try again.',
+        'Verilerin silindi.': 'Your data was deleted.',
+
+        // Backend (buyedektir.py) kullaniciya donen sabit hata/mesaj metinleri.
+        'Geçersiz Host': 'Invalid host',
+        'Çeviri sağlayıcısı DeepL değil': 'The translation provider is not DeepL',
+        'DeepL API anahtarı yok': 'No DeepL API key',
+        'Çevrimdışı modda DeepL kullanımı sorgulanmaz': 'DeepL usage is not queried in offline mode',
+        'DeepL kullanım bilgisi alınamadı': 'Could not get DeepL usage information',
+        'DeepL kullanım yanıtı okunamadı': 'Could not read the DeepL usage response',
+        'Ses işlenemedi, yakalama durduruldu.': 'Audio could not be processed; capture stopped.',
+        'token metin olmalı': 'token must be text',
+        'api_key metin olmalı': 'api_key must be text',
+        'filter_id gerekli': 'filter_id is required',
+        'Yakalama durmuşken geri alınamaz; önce dinlemeyi başlatın.': 'Cannot restore while capture is stopped; start listening first.',
+        'Kayıt bulunamadı veya artık geçerli değil': 'Record not found or no longer valid',
+        'entries alanı gerekli': 'entries field is required',
+        'text ve turkish metin olmalı': 'text and turkish must be text',
+        'romanized metin olmalı': 'romanized must be text',
+        'lang metin olmalı': 'lang must be text',
+        'lang geçersiz': 'lang is invalid',
+        'limit tam sayı olmalı': 'limit must be an integer',
+        'text geçersiz': 'text is invalid',
+        'text ya da all: true gerekli': 'text or all: true is required',
+        'Kalıp deposu şu an okunamadı; hiçbir şey silinmedi. Biraz sonra yeniden deneyin.': 'The phrase store could not be read right now; nothing was deleted. Try again shortly.',
+        'Kalıp deposu bozuktu ve kenara alındı; bu cümle silinmedi.': 'The phrase store was corrupt and set aside; this sentence was not deleted.',
+        'Depo diske yazılamadı.': 'The store could not be written to disk.',
+        'Metin 1-500 karakter olmalı': 'Text must be 1-500 characters',
+        'target_lang metin olmalı': 'target_lang must be text',
+        'Somut bir hedef dil seçin.': 'Choose a specific target language.',
+        'Çeviri servisi yapılandırılmamış (API anahtarı yok).': 'The translation service is not configured (no API key).',
+        'Çeviri sırasında hata oluştu.': 'An error occurred during translation.',
+        'API key metin olmalı': 'API key must be text',
+        'rephrase_of 1-500 karakterlik metin olmalı': 'rephrase_of must be text of 1-500 characters',
+        'option_count 2 ya da 4 olmalı': 'option_count must be 2 or 4',
+        'Geçersiz konuşma senaryosu': 'Invalid conversation scenario',
+        'AI 30 saniyede yanıt vermedi. Lütfen tekrar deneyin.': 'The AI did not respond within 30 seconds. Please try again.',
+        'Kalıp deposu bozuktu; kenara alındı ve sayaçlar yeniden başlatıldı.': 'The phrase store was corrupt; it was set aside and counters were reset.',
+        'Kalıp deposu şu an okunamadı (dosya meşgul); sayaç güncellenmedi, sonra tekrar denenecek.': 'The phrase store could not be read right now (file busy); the counter was not updated and will be retried.',
+        'Kalıp sayacı diske yazılamadı.': 'The phrase counter could not be written to disk.',
+
+        // Ayarlar paneli grup başlıkları
+        'Ses ve model': 'Audio & model',
+        'Diller ve çeviri': 'Languages & translation',
+        'Cevap önerileri': 'Reply suggestions',
+        'Konuşmacılar': 'Speakers',
+        'Bağlantı ve ince ayar': 'Connection & fine-tuning',
+        'Oturum': 'Session',
         'Sonraki sistem sesi kaydı: 0,45 sn sabit bekleme, en fazla 4 sn konuşma. Oyun profilinden önceliklidir.': 'Next system audio capture: fixed 0.45 s silence, up to 4 s speech. Takes priority over the game profile.',
         "Discord modu": "Discord mode",
         "Discord modu açık": "Discord mode on",
@@ -167,6 +230,53 @@
         'Akıl Yürütme': 'Reasoning', 'En Son Sohbet': 'Latest chat', 'Büyük Kodlama': 'Large coding',
         'Gelişmiş Kodlama': 'Advanced coding', 'Sessizlik Süresi (saniye)': 'Silence duration (seconds)',
         'VAD Hassasiyeti': 'VAD sensitivity', 'Canlı önizleme': 'Live preview',
+        'Kısa cümlede erken kes (daha hızlı cevap)': 'Cut short sentences early (faster reply)',
+        'Cümle sonu işaretiyle biten kısa cümlelerde 1,2 sn sessizliği beklemez. Canlı önizleme açıkken çalışır.': 'Does not wait for the 1.2 s silence after short sentences that end with sentence punctuation. Works while live preview is on.',
+        'Canlı önizleme kapalı olduğu için erken kesim çalışmıyor.': 'Early cut is inactive because live preview is off.',
+        'Erken kesim ayarı kaydedilemedi': 'Could not save the early cut setting',
+        "Mikrofon oturumu Türkçe sürüyor; seçim sonraki Başlat'ta uygulanacak.": "Microphone session continues in Turkish; the choice will apply on the next Start.",
+        "Sunucu yeniden başladı.": "Server restarted.",
+        "Satır geçmişten kaldırıldı; cevap için yeniden seç.": "The line was removed from history; select again for an answer.",
+        "⏳ Diğer pencerede hazırlanıyor…": "⏳ Being prepared in the other window…",
+        "Bu satırın cevabı diğer pencerede (ya da önceki istekte) hazırlanıyor; gelince burada da görünecek.": "This line's answer is being prepared in the other window (or an earlier request); it will appear here too when ready.",
+        "Diğer pencereden cevap gelmedi; tekrar dene.": "No answer came from the other window; try again.",
+        "AI şu anda meşgul; birkaç saniye sonra tekrar dene.": "AI is busy right now; try again in a few seconds.",
+        "AI meşgul; birkaç saniye sonra tekrar dene.": "AI is busy; try again in a few seconds.",
+        "önbellekten": "from cache",
+        "eksik liste — 🔄 ile yenile": "incomplete list — refresh with 🔄",
+        "zaman aşımı": "timed out",
+        "Sağlık": "Health",
+        "Durum yükleniyor…": "Loading status…",
+        "Cevaplar hazır; yenilemek için tekrar bas": "Answers ready; press again to refresh",
+        "Cevaplar hazır · yenilemek için tekrar bas": "Answers ready · press again to refresh",
+        "Eksik liste: bazı seçenekler üretilemedi": "Incomplete list: some options could not be generated",
+        "Ana pencerenin cevapları · yenilemek için tekrar bas": "Main window's answers · press again to refresh",
+        "Ana pencerenin cevabı bekleniyor…": "Waiting for the main window's answer…",
+        "AI meşgul; birazdan yeniden denenecek…": "AI is busy; retrying shortly…",
+        "Süzülen metin geri alınamadı: dinleme durmuş": "Filtered text could not be restored: listening has stopped",
+
+        "Kayıt: Alt basılı — bırakınca biter. Türkçe konuş.": "Recording: Alt held — ends when released. Speak Turkish.",
+        "Kayıt: Düğmeyle — tekrar basınca biter. Türkçe konuş.": "Recording: by button — ends when pressed again. Speak Turkish.",
+        "Taslak hazır. Okunuş yaklaşık; karşı tarafa söyleyince “Söyledim” ile onayla.": "Draft ready. The pronunciation is approximate; after saying it, confirm with “I said it”.",
+        "Bağlantı yeniden kuruluyor; hazırlanan cevap gelince gösterilecek.": "Reconnecting; the answer being prepared will be shown when it arrives.",
+        "Söyledim ✓": "I said it ✓",
+        "kayıt artık yok": "record no longer exists",
+        "geçersiz istek": "invalid request",
+        "yakalama durmuş": "capture has stopped",
+        "Çalışıyor": "Working",
+        "Kota doldu": "Quota exceeded",
+        "Anahtar geçersiz": "Key invalid",
+        "Hız sınırında": "Rate limited",
+        "· AI çevirisine geçildi": "· switched to AI translation",
+        "· AI yedeği yok": "· no AI fallback",
+        "AI akışı": "AI streaming",
+        "Halüsinasyon filtresi": "Hallucination filter",
+        "Henüz metin süzülmedi": "No text filtered yet",
+        "(açık)": "(on)",
+        "(kapalı)": "(off)",
+        "AI çağrıları": "AI calls",
+        "Son hata": "Last error",
+        "Durum bilgisi alınamadı.": "Could not get status information.",
         'Karşı taraf konuşurken metni anlık göster (yavaş donanımda kapatın)': 'Show text while the other party is speaking (disable on slow hardware)',
         'Temizle': 'Clear', 'Toplam Kayıt': 'Total records', 'Süre': 'Duration',
         'ASR p95': 'ASR p95', 'Çeviri p95': 'Translation p95', 'KARŞI TARAF': 'OTHER PARTY',
@@ -183,10 +293,11 @@
         'AI Cevabı:': 'AI answer:', 'SENİN CEVABIN': 'YOUR REPLY', 'Ne söylemek istersin?': 'What would you like to say?',
         'Konuşmadan bir cümle seç. Cevabını Türkçe okunuşuyla seslendir.': 'Select a sentence from the conversation and speak your reply using the Turkish pronunciation guide.',
         'Öneri uzunluğu': 'Reply length', 'Kısa': 'Short', 'Normal': 'Normal', 'Detaylı': 'Detailed',
-        'Kendi cevabını yaz veya söyle': 'Write or say your own reply', 'Türkçeden çevir': 'Translate from Turkish',
-        'Söylemek istediğimi çevir': 'Translate what I want to say', 'Çevir ve okunuşu göster': 'Translate and show pronunciation',
-        'Mikrofonla söyle': 'Speak with microphone', 'Bitir ve çevir': 'Finish and translate',
-        'Türkçe yaz veya Alt tuşunu basılı tutarak konuş.': 'Write in Turkish or hold Alt to speak.',
+'Türkçeden çevir': 'Translate from Turkish',
+
+        'Mikrofonla söyle': 'Speak with microphone', 'Türkçe konuş': 'Speak Turkish', 'Daha basit söyleyiş': 'Simpler wording', 'Asıl seçenekler': 'Original options',
+        'Alt tuşunu basılı tutarak Türkçe konuş. Yazmak için yukarıdaki kutuyu kullan.': 'Hold Alt and speak Turkish. Use the box above to type instead.', 'Bitir ve çevir': 'Finish and translate',
+
         'Hızlı kalıplar': 'Quick phrases', 'Tekrar eder misin? · Daha yavaş lütfen': 'Repeat that · Please speak more slowly',
         'Cevabın burada hazırlanacak': 'Your reply will appear here',
         'Gelen konuşmada Cevap öner düğmesine bas.': 'Press Suggest reply on an incoming sentence.',
@@ -207,14 +318,14 @@
         'Okunuş sorunlu': 'Pronunciation issue', 'Sorunlu': 'Report issue',
         '1–4 ile seçenek değiştir · Esc ile kapat': 'Press 1–4 to change option · Esc to close',
         'Bu cevap dili için hazır kalıp yok. Mevcut: Japonca, İngilizce, İspanyolca, Almanca, Fransızca, İtalyanca, Portekizce, Rusça, Korece, Çince, Arapça.': 'No quick phrases are available for this reply language. Available: Japanese, English, Spanish, German, French, Italian, Portuguese, Russian, Korean, Chinese, and Arabic.',
-        '1–2000 karakter arasında Türkçe bir cümle yaz.': 'Write a Turkish sentence between 1 and 2,000 characters.',
-        'Üst şeritten karşı tarafın dilini seç.': 'Choose the other party’s language from the top bar.',
-        'Çeviri hazırlanıyor…': 'Preparing translation…', 'Çeviri alınamadı. Tekrar dene.': 'Translation failed. Try again.',
-        'Okunuş alınamadı. Tekrar dene.': 'Pronunciation could not be generated. Try again.',
-        'Çeviri hazır. Okunuşu seslendirebilirsin.': 'Translation is ready. You can read the pronunciation aloud.',
-        'Seçim değiştiği için eski çeviri gösterilmedi. Yeniden çevirebilirsin.': 'The previous translation was hidden because the selection changed. You can translate again.',
-        'Çeviri zaman aşımına uğradı. Tekrar dene.': 'Translation timed out. Try again.',
-        'Çeviri alınamadı': 'Translation failed', 'Metnin korundu. Çevir düğmesiyle tekrar deneyebilirsin.': 'Your text was preserved. Use Translate to try again.',
+
+
+'Çeviri alınamadı. Tekrar dene.': 'Translation failed. Try again.',
+
+
+
+
+        'Çeviri alınamadı': 'Translation failed',
         'Türkçe konuş. Bitir ve çevir düğmesine bas.': 'Speak Turkish, then press Finish and translate.',
         'Ses işleniyor; sonuç konuşma akışında da görünür.': 'Processing audio; the result will also appear in the conversation.',
         'Ses işlenemedi. Tekrar dene.': 'Audio could not be processed. Try again.',
@@ -398,7 +509,7 @@
         "Tüm AI'da minimal reasoning — token tasarrufu (kalite hafif düşebilir)": 'Minimal reasoning across all AI — saves tokens (quality may drop slightly)',
         'Listedeki kayıtlar temizlenecek ve geri yüklenmeyecek. Eski metinler diskteki transkript dosyalarından silinmez. Emin misiniz?': 'The listed records will be cleared and not restored. Earlier text is not erased from the transcript files on disk. Are you sure?',
         'Tüm konuşmacı bilgileri sıfırlanacak. Emin misiniz?': 'All speaker information will be reset. Are you sure?',
-        'Türkçe yaz: Biraz gecikeceğim, beni bekler misin?': 'Write in Turkish: I’ll be a bit late, can you wait for me?',
+
         'Veri gelmedi · ses çalıp tekrar test et': 'No data arrived · play audio and test again',
         'Yakalama başlatılamadı': 'Capture could not be started',
         'Yanıt süresi doldu. Tekrar deneyebilirsiniz.': 'Response timed out. You can try again.',
@@ -680,16 +791,251 @@
         'Henuz kayit yok': 'No records yet',
         'AI yaniti alinamadi': 'Could not get an AI response',
         'Anahtar kaydedildi; bağlantı henüz doğrulanmadı.': 'Key saved; the connection has not been verified yet.',
-        'Çeviri anahtarı kaldırıldı; sağlayıcı yapılandırılmamış.': 'Translation key removed; the provider is not configured.'
+        'Çeviri anahtarı kaldırıldı; sağlayıcı yapılandırılmamış.': 'Translation key removed; the provider is not configured.',
+
+        // --- Son turlarda eklenen arayüz metinleri (F6; test_i18n_coverage.js denetler) ---
+        // Ayarlar: vurgu, kimlik notu, cihaz listesi
+        'Ayar kaydedilemedi': 'Could not save setting',
+        'Ayar kaydedilemedi.': 'Could not save setting.',
+        'Ayar kaydedilemedi. Yeniden dene.': 'Could not save setting. Try again.',
+        'Ayar panelini daralt': 'Collapse settings panel',
+        'Vurguyu büyük harfle göster': 'Show stress in capitals',
+        'Açıkken okunuşta vurgulu hece BÜYÜK harfle yazılır (ör. araBA). Yalnız yeni cevap önerilerinde geçerlidir.': 'When on, the stressed syllable in the pronunciation is written in CAPITALS (e.g. araBA). Applies only to new reply suggestions.',
+        'Kendin hakkında kısa not (ad, nereli, ne iş, konuşmanın amacı)': 'Short note about yourself (name, where you are from, job, purpose of the conversation)',
+        'Ör. Adım Deniz, İzmirliyim, yazılımcıyım; otel rezervasyonu için konuşuyorum.': 'E.g. My name is Deniz, I am from Izmir, I am a software developer; I am calling about a hotel reservation.',
+        'Bu not cevap önerisi için AI sağlayıcısına gönderilir.': 'This note is sent to the AI provider for reply suggestions.',
+        'Not gönderilemedi (sunucu yanıt vermedi); bu cihazda saklandı.': 'Note could not be sent (server did not respond); saved on this device.',
+        'Not sunucuya gönderilemedi; bu cihazda saklandı.': 'Note could not be sent to the server; saved on this device.',
+        'Cihaz listesini yenile': 'Refresh device list',
+        'Ses cihazi bulunamadi': 'No audio device found',
+        // Söylemek istediğim / Benim cümlelerim / kalıplar
+        'Söylemek istediğim şu': 'What I want to say',
+        'Söylemek istediğim…': 'What I want to say…',
+        'Söylemek istediğin (taslak)': 'What you want to say (draft)',
+        'Söylemek istediğin Türkçe cümle': 'The Turkish sentence you want to say',
+        "Türkçe yaz, Enter'a bas": 'Type in Turkish, press Enter',
+        'Okunuşu göster': 'Show pronunciation',
+        'Benim cümlelerim': 'My sentences',
+        'Söylediğin cümleler bu bilgisayarda saklanır; Temizle bunları silmez.': 'Sentences you said are stored on this computer; Clear does not delete them.',
+        'Tüm cümlelerimi sil': 'Delete all my sentences',
+        'Kalıplarımı dışa aktar': 'Export my phrases',
+        'İçe aktar': 'Import',
+        'Kalıplara ekle': 'Add to phrases',
+        'Kalıplarda': 'In phrases',
+        '✓ Kalıplarda': '✓ In phrases',
+        'Kalıbı kaldır': 'Remove phrase',
+        'unut': 'forget',
+        '✕ unut': '✕ forget',
+        'Cümlelerini görmek için karşı tarafın dilini seç.': 'Choose the other party’s language to see your sentences.',
+        'Cümlelerin alınamadı. Paneli kapatıp açarak tekrar dene.': 'Could not load your sentences. Close and reopen the panel to try again.',
+        'liste alınamadı': 'could not load list',
+        'Henüz yok. Bir cevabı söyledikten sonra “Söyledim” ile onayla.': 'Nothing yet. After saying a reply, confirm it with “I said it”.',
+        'Cümleler silinemedi.': 'Could not delete sentences.',
+        'Sunucu yanıt vermedi; cümle silinemedi.': 'Server did not respond; the sentence could not be deleted.',
+        'Sunucu yanıt vermedi; cümleler silinemedi.': 'Server did not respond; sentences could not be deleted.',
+        'Bu bilgisayarda saklanan tüm "Benim cümlelerim" kayıtları silinecek. Bu işlem geri alınamaz. Emin misiniz?': 'All "My sentences" records stored on this computer will be deleted. This cannot be undone. Are you sure?',
+        'Dosya biçimi geçersiz.': 'Invalid file format.',
+        'Dosya geçerli JSON değil.': 'The file is not valid JSON.',
+        'Dosya çok büyük (en fazla 256 KB).': 'File is too large (max 256 KB).',
+        'Kalıplar içe aktarılamadı.': 'Could not import phrases.',
+        'Sık söylediğin': 'Frequently said',
+        'Sık söylediğin cümleler': 'Frequently said sentences',
+        // Cevap seçenekleri, okunuş ve okuma modu
+        'Cevap': 'Reply',
+        'Cevap seçenekleri': 'Reply options',
+        'Cevap hazırlanıyor…': 'Preparing reply…',
+        'Çeviri': 'Translation',
+        'Yeni': 'New',
+        '🇹🇷 Türkçe:': '🇹🇷 Turkish:',
+        'Dinle 1×': 'Listen 1×',
+        'Yavaş 0,7×': 'Slow 0.7×',
+        'Anlamadı': 'Didn’t understand',
+        'Karşı taraf anlamadı: aynı şeyi daha basit söyle': 'They didn’t understand: say the same thing more simply',
+        'Karşı tarafa söylediysen onayla; gelecek öneriler bunu bilir': 'Confirm if you said it to the other party; future suggestions will take it into account',
+        'Söylendi': 'Said',
+        '✓ Söylendi': '✓ Said',
+        '✓ Söyledim': '✓ I said it',
+        'Kaydedildi: AI bunu söylediğini biliyor': 'Saved: the AI knows you said this',
+        'Okunuş yaklaşık': 'Approximate pronunciation',
+        'Okunuş yaklaşık (AI anahtarı yok)': 'Approximate pronunciation (no AI key)',
+        'Okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli)': 'Pronunciation could not be generated (AI provider/key required)',
+        'Çeviri hazır, okunuş üretilemedi (AI sağlayıcısı/anahtarı gerekli).': 'Translation ready; pronunciation could not be generated (AI provider/key required).',
+        'Hazır. Okunuşu sesli oku; 1 ile okuma modunu aç.': 'Ready. Read the pronunciation aloud; press 1 to open reading mode.',
+        'Okunuşu sesli oku, sonra ✓ Söyledim': 'Read the pronunciation aloud, then ✓ I said it',
+        'Seçim değiştiği için sonuç gösterilmedi. Yeniden gönderebilirsin.': 'The result was not shown because the selection changed. You can send it again.',
+        'İstek zaman aşımına uğradı. Tekrar dene.': 'Request timed out. Try again.',
+        '1–4000 karakterlik bir metin yaz.': 'Enter text of 1–4000 characters.',
+        'Kolay': 'Easy', 'Orta': 'Medium', 'Zor': 'Hard',
+        'Prova': 'Rehearse',
+        'Provayı durdur': 'Stop rehearsal',
+        'Her okunuş grubunu yavaş söyler, tekrarlaman için bekler': 'Says each pronunciation group slowly and waits for you to repeat',
+        'Tek grup': 'Single group',
+        'Tam görünüm': 'Full view',
+        'Okuma modunu kapat': 'Close reading mode',
+        'Önceki okunuş grubu': 'Previous pronunciation group',
+        'Sonraki okunuş grubu': 'Next pronunciation group',
+        '← Önceki': '← Previous',
+        'Sonraki →': 'Next →',
+        '1–4 ile seçenek değiştir · Tek grupta Boşluk/→ sonraki, ← önceki · Prova sırasında Esc provayı durdurur · Esc ile kapat': 'Switch options with 1–4 · In single group, Space/→ next, ← previous · During rehearsal Esc stops it · Esc to close',
+        // Canlı akış, gecikme ve hata durumları
+        'Bekleniyor': 'Waiting',
+        'Veri yok': 'No data',
+        'Sistem sesi': 'System audio',
+        'Ses geliyor': 'Audio coming in',
+        'Sessizlik / sinyal yok': 'Silence / no signal',
+        'Model yeni ses bekliyor': 'Model is waiting for new audio',
+        'Ses yakalama durduruldu': 'Audio capture stopped',
+        'Yakalama hata ile durdu': 'Capture stopped with an error',
+        'Akış: açık': 'Streaming: on',
+        'Akış: kapalı': 'Streaming: off',
+        'hata': 'error',
+        'Bilinmeyen hata': 'Unknown error',
+        'Bilinmeyen sunucu hatası': 'Unknown server error',
+        'API hatası:': 'API error:',
+        // Overlay
+        'Overlay penceresini kapat': 'Close overlay window',
+        'Kartı kapat': 'Close card',
+        'Otomatik cevap': 'Auto reply',
+        'Overlay otomatik cevabı açık': 'Overlay auto reply on',
+        'Overlay otomatik cevabı kapalı': 'Overlay auto reply off',
+        'Ana pencerede otomatik cevap açık; overlay ayrıca istemez, ana pencerenin cevapları burada gösterilir': 'Auto reply is on in the main window; the overlay does not request separately and shows the main window’s replies here',
+        'Ana pencerenin cevapları gösteriliyor; yenilemek için tekrar bas': 'Showing the main window’s replies; press again to refresh',
+        'Anlamadım · yavaş söyler misin': 'I don’t understand · could you say it slowly',
+        'Bu dil için hazır kalıp yok. Ana pencerede cevap dilini seç.': 'No ready phrases for this language. Choose the reply language in the main window.',
+        'Bu dil için Windows sesi yüklü değil': 'No Windows voice is installed for this language',
+        'Sesli okuma başlatılamadı': 'Could not start text-to-speech',
+        'Bağlantı hatası; tekrar dene': 'Connection error; try again',
+        'Diğer seçenekler geliyor…': 'More options coming…',
+        'Yeniden söyleniş için önce karşı taraftan bir konuşma gerekli': 'A rephrase needs speech from the other party first',
+        'Daha basit söyleniş isteniyor…': 'Requesting a simpler phrasing…',
+        'Daha basit söyleniş hazırlanıyor…': 'Preparing a simpler phrasing…',
+        'Öneri isteği yarıda kaldı; gelen seçenekler gösteriliyor': 'The suggestion request was interrupted; showing the options received',
+        'Önce Ctrl+Shift+1–4 ile bir seçeneği büyüt': 'First enlarge an option with Ctrl+Shift+1–4',
+        'Önce ana pencerede cevap dilini seç': 'First choose the reply language in the main window',
+        'Çeviri zaman aşımına uğradı': 'Translation timed out',
+        'Çeviri isteği başarısız; tekrar dene': 'Translation request failed; try again',
+        'Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 9 Söyledim. Seçenek yokken 1–3 sık cümleyi açar. Kenarlıksız pencere modu önerilir.': 'Drag by the title bar, resize from the edges. Ctrl+Shift+O: show/hide. Ctrl+Shift+L: game lock; only the translation is visible. Ctrl+Shift+F1: “I don’t understand” phrase. 1–4: enlarge an option, Space/←→: pronunciation groups, Esc: close. In game (when opened from the tray): Ctrl+Shift+1–4 enlarge, 5 next group, 0 request a reply, 9 I said it. With no options, 1–3 opens a frequent sentence. Borderless window mode is recommended.',
+        'Başlıktan taşı, kenardan boyutlandır. Ctrl+Shift+O: göster/gizle. Ctrl+Shift+L: oyun kilidi; yalnız çeviri görünür. Ctrl+Shift+F1: “Anlamadım” kalıbı. 1–4: seçeneği büyüt, Boşluk/←→: okunuş grupları, Esc: kapat. Oyunda (tepsiden açılırsa): Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle. 7–9: sık cümleyi aç. Kenarlıksız pencere modu önerilir.': 'Drag by the title bar, resize from the edges. Ctrl+Shift+O: show/hide. Ctrl+Shift+L: game lock; only the translation is visible. Ctrl+Shift+F1: “I don’t understand” phrase. 1–4: enlarge an option, Space/←→: pronunciation groups, Esc: close. In game (when opened from the tray): Ctrl+Shift+1–4 enlarge, 5 next group, 0 request a reply, 6 I said it, 7–9 frequent sentence. 7–9: open a frequent sentence. Borderless window mode is recommended.',
+
+        // --- Tur 7-9 metinleri ---
+        // Ortam ve seçenek sayısı
+        'Ortam': 'Setting',
+        'Yok': 'None',
+        'Restoran': 'Restaurant',
+        'Otel': 'Hotel',
+        'Doktor': 'Doctor',
+        'Alışveriş': 'Shopping',
+        'Yolculuk': 'Travel',
+        'İş': 'Work',
+        'Oyun sohbeti': 'Game chat',
+        'Cevap önerileri bu ortama uygun hazırlanır.': 'Reply suggestions are tailored to this setting.',
+        'Seçenek sayısı': 'Number of options',
+        '2 (daha hızlı)': '2 (faster)',
+        '2 seçenek daha az bekletir ve daha az AI kredisi harcar.': '2 options mean less waiting and fewer AI credits.',
+        // Durum ve kredi göstergesi
+        'Geçersiz durum yanıtı': 'Invalid status response',
+        'Sunucu durumu alınamadı. Bağlantıyı kontrol edip sayfayı yenileyin.': 'Could not get the server status. Check the connection and reload the page.',
+        'Sayaçlar yeni yakalama oturumunda sıfırlanır.': 'Counters reset with each new capture session.',
+        // Okunuş düzeltme ve oturum özeti
+        'düzelt': 'edit',
+        '✎ düzelt': '✎ edit',
+        'Okunuşu düzelt': 'Correct pronunciation',
+        'Okunuşu elle düzelt; düzeltme terim sözlüğüne eklenir': 'Correct the pronunciation manually; the correction is added to the glossary',
+        'Bu seçeneğin çeviri metni yok; okunuş kaydedilemez.': 'This option has no translated text; the pronunciation cannot be saved.',
+        'Okunuş boş olamaz.': 'Pronunciation cannot be empty.',
+        'Sözlük kaydı kabul edilmedi (sınır ya da yinelenen kaynak olabilir).': 'The glossary entry was rejected (limit reached or duplicate source).',
+        'Okunuş düzeltmesi sözlüğe eklendi; editördeki kaydedilmemiş değişiklikleri kaydederseniz o kaydın üzerine yazılır.': 'The pronunciation correction was added to the glossary; saving unsaved changes in the editor will overwrite that entry.',
+        'Okunuş düzeltildi ve sözlüğe eklendi': 'Pronunciation corrected and added to the glossary',
+        'Özeti kapat': 'Close summary',
+        'Dışa aktar (JSON)': 'Export (JSON)',
+        // Süzülen metin, çeviri servisi, dil kilidi
+        'geri al': 'undo',
+        'Geri al': 'Undo',
+        '↩ geri al': '↩ undo',
+        'Tıkla: geri al': 'Click: undo',
+        'Geri alınıyor…': 'Restoring…',
+        'Geri alınamadı': 'Could not restore',
+        'Süzülen metin geri alınamadı': 'Could not restore the filtered text',
+        'Halüsinasyon filtresi henüz metin süzmedi': 'The hallucination filter has not filtered any text yet',
+        'Çeviri servisi': 'Translation service',
+        'Kilitle': 'Lock',
+        'Dil kilidi önerisini kapat': 'Dismiss language lock suggestion',
+        // Prova ve overlay
+        "Prova için Türkçe ses bulunamadı (Windows Ayarlar → Zaman ve Dil → Konuşma'dan Türkçe ses ekleyin)": 'No Turkish voice found for rehearsal (add a Turkish voice under Windows Settings → Time & Language → Speech)',
+        'Bu numarada sık cümle yok': 'No frequent sentence on this number'
     });
+
+    // Electron ana sureci (tepsi menusu, hata kutulari) DOM'a girmez. Arayuz
+    // dili degisince renderer bu tabloyu ana surece yollar; main.js metni
+    // anahtarla arar, '{0}' yerine degiskeni koyar, bulamazsa Turkce kalir.
+    const MAIN_PROCESS_EN = Object.freeze({
+        'Mini Overlay Göster/Gizle': 'Show/Hide Mini Overlay',
+        'Oyun Çevirisi Göster/Gizle (Ctrl+Shift+O)': 'Show/Hide Game Translation (Ctrl+Shift+O)',
+        'Overlay kısayolu alınamadı (Ctrl+Shift+O)': 'Overlay shortcut unavailable (Ctrl+Shift+O)',
+        'Overlay oyun kilidi (Ctrl+Shift+L)': 'Overlay game lock (Ctrl+Shift+L)',
+        'Anlamadım / tekrar eder misin': 'I don’t understand / could you repeat',
+        'Ctrl+Shift+F1: tekrar eder misin': 'Ctrl+Shift+F1: could you repeat',
+        'Anlamadım / tekrar eder misin ({0})': 'I don’t understand / could you repeat ({0})',
+        'Anlamadım / tekrar eder misin (kısayol alınamadı)': 'I don’t understand / could you repeat (shortcut unavailable)',
+        'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle)': 'Overlay game keys (Ctrl+Shift+1–4 enlarge, 5 next group, 0 request reply, 6 I said it, 7–9 frequent sentence)',
+        'Alınamayan oyun tuşları: {0}': 'Unavailable game keys: {0}',
+        'Oyun tuşları alındı': 'Game keys registered',
+        'Yakalama PTT — seçili ses kaynağı ({0})': 'Capture PTT — selected audio source ({0})',
+        'Whisper Pro — Yakalama PTT AKTİF': 'Whisper Pro — Capture PTT ACTIVE',
+        'Arayüz Çöktü': 'Interface Crashed',
+        'Arayüz süreci beklenmedik şekilde sonlandı (Sebep: {0}). Uygulama kapatılacak.': 'The interface process ended unexpectedly (reason: {0}). The app will close.',
+        'Sunucu Hazır Değil': 'Server Not Ready',
+        'Overlay açmadan önce ana pencerenin yüklenmesini bekleyin.': 'Wait for the main window to load before opening the overlay.',
+        'Kısayol Kaydedilemedi': 'Shortcut Could Not Be Registered',
+        'Ctrl+Shift+0–9 başka bir uygulama tarafından kullanılıyor olabilir.': 'Ctrl+Shift+0–9 may be in use by another application.',
+        '{0} kısayolu başka bir uygulama tarafından kullanılıyor olabilir.': 'The {0} shortcut may be in use by another application.',
+        'Yakalama PTT': 'Capture PTT',
+        'Dosya': 'File', 'Çıkış': 'Exit', 'Görünüm': 'View', 'Pencereyi Göster/Gizle': 'Toggle Window',
+        'Yenile': 'Reload',
+        'Geliştirici Araçları': 'Developer Tools', 'Yardım': 'Help', 'Hakkında': 'About',
+        'Port Kullanımda': 'Port In Use',
+        'Port {0} başka bir uygulama tarafından kullanılıyor. Whisper Pro güvenlik nedeniyle o uygulamaya bağlanmadı.': 'Port {0} is used by another application. For security, Whisper Pro did not connect to it.',
+        'Python Bağımlılıkları Bulunamadı': 'Python Dependencies Not Found',
+        'Whisper Pro için gerekli Python ortamı bulunamadı. Proje içindeki .venv klasörünü koruyun veya WHISPER_PYTHON ile doğru python.exe yolunu belirtin.': 'The Python environment required by Whisper Pro was not found. Keep the project’s .venv folder or set the correct python.exe path with WHISPER_PYTHON.'
+    });
+
+    function mainProcessTable(language = currentLanguage) {
+        return { language, strings: language === 'en' ? MAIN_PROCESS_EN : {} };
+    }
+
+    // Preload koprusu varsa (window.electronAPI.setUiLanguage) ana surece bildir;
+    // tarayicida ya da kopru yokken sessizce gecer.
+    function notifyMainProcess() {
+        try {
+            const bridge = window.electronAPI;
+            if (bridge && typeof bridge.setUiLanguage === 'function') bridge.setUiLanguage(mainProcessTable());
+        } catch (_) { /* ana surec bildirimi arayuzu bozmamali */ }
+    }
 
     const ATTRIBUTE_NAMES = ['placeholder', 'title', 'aria-label'];
     const CONTENT_CLASSES = new Set([
         'transcription-original', 'transcription-translation', 'speaker-turn-text', 'translation-text', 'reply-option-native',
         'reply-option-pronunciation', 'reply-option-meaning-text', 'reading-okunus',
         'reading-translation', 'reading-meaning', 'quick-phrase-choice',
-        'okunus-text', 'reply-text', 'response-text'
+        'okunus-text', 'reply-text', 'response-text',
+        // "Benim cümlelerim" kartlari kullanicinin kaydettigi cumleleri tasir.
+        'said-phrase-text', 'said-phrase-meaning',
+        // Canli onizleme, oturum ozeti, cevap secimi ve overlay icerikleri
+        'partial-stable', 'partial-draft', 'partial-preview', 'session-said-text',
+        'session-said-meaning', 'reply-choice', 'transcript-text', 'okunus-label',
+        'cockpit-okunus', 'group-current', 'speaker-badge', 'ai-chat-result'
     ]);
+    // Icerik kapsayicisi: atasi bu seciciye uyan metin/oznitelik cevrilmez.
+    const CONTENT_SELECTOR = [...CONTENT_CLASSES].map(name => `.${name}`)
+        .concat(['#phraseStrip button', '[data-i18n-ignore]']).join(', ');
+    // Icerik icindeki arayuz parcalari: en yakin eslesme bunlardan biriyse
+    // (dugme, etiket, numara) cevrilir. UI_FORCE ayni elemanda icerik
+    // sinifiyla birlikte olsa bile kazanir.
+    const UI_FORCE_CLASSES = ['speaker-unknown-label', 'card-warning'];
+    const UI_FORCE_SELECTOR = UI_FORCE_CLASSES.map(name => `.${name}`).join(', ');
+    const UI_SELECTOR = 'button, label, .translation-label, .response-label, .reply-detail-label, '
+        + '.group-meta, .opt-num, .reply-choice-number, [data-i18n-ui]';
+    const GUARD_SELECTOR = `${UI_FORCE_SELECTOR}, ${CONTENT_SELECTOR}, ${UI_SELECTOR}`;
     const translatedNodes = new Set();
     const translatedAttributes = new Map();
     let currentLanguage = DEFAULT_LANGUAGE;
@@ -723,6 +1069,17 @@
             }
         }
         const patterns = [
+            // Backend degiskenli hata metinleri.
+            [/^(\w+) boolean olmalı$/u, '$1 must be a boolean'],
+            [/^(\w+) gerekli$/u, '$1 is required'],
+            [/^(\w+) geçersiz tip$/u, '$1 has an invalid type'],
+            [/^(\w+) çok uzun$/u, '$1 is too long'],
+            [/^(\w+) geçersiz değer$/u, '$1 has an invalid value'],
+            [/^AI (\d+) saniyede yanıt vermedi\. Lütfen tekrar deneyin\.$/u, 'The AI did not respond within $1 seconds. Please try again.'],
+            [/^DeepL kullanım bilgisi alınamadı \(HTTP (\d+)\)$/u, 'Could not get DeepL usage information (HTTP $1)'],
+            [/^Mikrofon açılamadı: ([\s\S]+)$/u, 'Could not open the microphone: $1'],
+            [/^note en fazla (\d+) karakterlik metin olmalı$/u, 'note must be text of at most $1 characters'],
+            [/^([\s\S]+) — AI çeviri anahtarı ekleyin\.$/u, '$1 — add an AI translation key.'],
             [/^Tamamlanan: (\d+) · Belirsiz: (\d+) · Hata: (\d+) · Meşgul atlama: (\d+)(?: · Son çıkarım: (\d+) ms)?$/u, (match, done, unknown, failed, busy, last) => `Completed: ${done} · Unknown: ${unknown} · Failed: ${failed} · Busy skips: ${busy}${last ? ` · Last inference: ${last} ms` : ''}`],
             [/^· Son çıkarım: (\d+) ms/u, '· Last inference: $1 ms'],
             [/^(.+?) \(Önerilen\)$/, '$1 (Recommended)'],
@@ -792,7 +1149,83 @@
             [/^(.+) API key kaydedildi$/, '$1 API key saved'],
             [/^(\d+) terim etkin\.$/, '$1 terms active.'],
             [/^Kaydedilemedi: (.+)$/, 'Could not save: $1'],
-            [/^Sözlük başka bir pencerede güncellendi; kaydederseniz o değişikliklerin üzerine yazılır\.$/, 'The glossary was updated in another window; saving will overwrite those changes.']
+            [/^Sözlük başka bir pencerede güncellendi; kaydederseniz o değişikliklerin üzerine yazılır\.$/, 'The glossary was updated in another window; saving will overwrite those changes.'],
+            // --- F6: değişken içeren yeni arayüz metinleri ---
+            [/^Hata: ([\s\S]+)$/u, (match, detail) => `Error: ${inner(detail)}`],
+            [/^API hatası: ([\s\S]+)$/u, (match, detail) => `API error: ${inner(detail)}`],
+            [/^Dil değiştirilemedi: ([\s\S]+)$/u, (match, detail) => `Language could not be changed: ${inner(detail)}`],
+            [/^Cevap tonu kaydedildi: (.+)$/u, (match, tone) => `Reply tone saved: ${inner(tone)}`],
+            [/^Cevap (\d+)$/, 'Reply $1'],
+            [/^Benim Sesim \(TR → (.+)\)$/u, 'My Voice (TR → $1)'],
+            [/^(.+) \(otomatik\)$/u, (match, label) => `${inner(label)} (auto)`],
+            [/^(.+) Cevap seçenekleri \(tıkla → okunuş, ya da 1-(\d+) tuşları\)$/u,
+                (match, label, count) => `${inner(label)} reply options (click → pronunciation, or keys 1-${count})`],
+            [/^(.+) Cevap seçenekleri \(tıklayarak kopyalayabilirsin, ya da 1-(\d+) tuşları\)$/u,
+                (match, label, count) => `${inner(label)} reply options (click to copy, or keys 1-${count})`],
+            [/^(\d+) hece, (\d+) kelime(?:, (\d+) zor ünsüz kümesi)?$/u,
+                (match, syllables, words, clusters) => `${syllables} syllables, ${words} words${clusters ? `, ${clusters} hard consonant clusters` : ''}`],
+            [/^Okuma zorluğu: (.+?) \((.+)\)$/u, (match, level, detail) => `Reading difficulty: ${inner(level)} (${inner(detail)})`],
+            [/^(\d+)\. seçeneği yavaş dinle$/u, 'Play option $1 slowly'],
+            [/^(\d+)\/(\d+) · Boşluk\/→ sonraki, ← önceki$/u, '$1/$2 · Space/→ next, ← previous'],
+            [/^Bu dilde en fazla (\d+) kalıp tutulur\. Yenisini eklemek için önce bir kalıbı kaldır\.$/u,
+                'Up to $1 phrases are kept per language. Remove one before adding a new one.'],
+            [/^(\d+) kalıp içe aktarıldı\.(?: (.+)\.)?$/u, (match, added, notes) => `${added} phrases imported.${notes ? ` ${notes.split('; ').map(note => note
+                .replace(/^(\d+) geçersiz kayıt atlandı$/u, '$1 invalid records skipped')
+                .replace(/^(\d+) kalıp dil başına (\d+) sınırı nedeniyle eklenmedi$/u, '$1 phrases not added due to the $2-per-language limit')).join('; ')}.` : ''}`],
+            [/^(\d+) cümle silindi\.$/u, '$1 sentences deleted.'],
+            [/^(.+) kalıbını kaldır$/u, 'Remove phrase: $1'],
+            [/^(.+) cümlesini unut$/u, 'Forget sentence: $1'],
+            [/^([▲◆●]) (.+?) · p95 (\d+) ms$/u, (match, mark, label, ms) => `${mark} ${inner(label)} · p95 ${ms} ms`],
+            [/^(.+) · (-?\d+) dBFS$/u, (match, label, db) => `${inner(label)} · ${db} dBFS`],
+            [/^(\d+(?:[.,]\d+)?) sn$/, '$1 s'],
+            [/^ASR (.+?) · AI (ilk )?(.+)$/u, (match, asr, first, ai) => `ASR ${seconds(asr)} · AI ${first ? 'first ' : ''}${seconds(ai)}`],
+            [/^Gecikme p50\/p95 · Transkripsiyon (.+?)(?: · AI ilk seçenek (.+?))? · AI toplam (.+)$/u,
+                (match, asr, first, total) => `Latency p50/p95 · Transcription ${seconds(asr)}${first ? ` · AI first option ${seconds(first)}` : ''} · AI total ${seconds(total)}`],
+            [/^Akış: kapalı \(≈(\d+) dk sonra yeniden denenecek\)$/u, 'Streaming: off (retrying in ≈$1 min)'],
+            // --- Tur 7-9: kredi göstergesi, süzülen metin, DeepL durumu, dil kilidi ---
+            [/^AI: (\d+) çağrı · (\d+) ücretsiz$/u, 'AI: $1 calls · $2 free'],
+            [/^((?:AI: \d+ çağrı · \d+ ücretsiz)|(?:Süzülen: \d+))\. ([\s\S]+)$/u,
+                (match, head, rest) => `${inner(head)}. ${rest.split('. ').map(inner).join('. ')}`],
+            [/^Ücretli AI çağrısı: (\d+) · Önbellek: (\d+) · Tekrar kullanım: (\d+)$/u, 'Paid AI calls: $1 · Cache: $2 · Reused: $3'],
+            [/^Token: giriş (\S+) · çıkış (\S+)( \(tahmini\))?$/u,
+                (match, input, output, estimated) => `Tokens: input ${input} · output ${output}${estimated ? ' (estimated)' : ''}`],
+            [/^Süzülen: (\d+)$/u, 'Filtered: $1'],
+            [/^Halüsinasyon filtresi · (.+)$/u, 'Hallucination filter · $1'],
+            [/^süzüldü: ([\s\S]*)$/u, 'filtered: $1'],
+            [/^Süzülen metni geri al: ([\s\S]+)$/u, 'Restore filtered text: $1'],
+            [/^Süzülen metin geri alınamadı: ([\s\S]+)$/u, (match, detail) => `Could not restore the filtered text: ${inner(detail)}`],
+            [/^Tıkla: geri al \((.+)\)$/u, 'Click: undo ($1)'],
+            [/^(.+) kotası doldu; çeviriler kota yenilenene ya da servis değişene kadar gelmeyecek\.$/u,
+                (match, name) => `${inner(name)} quota exhausted; translations will not arrive until the quota renews or the service changes.`],
+            [/^(.+) anahtarı geçersiz; Ayarlar → Çeviri Servisi'nden anahtarı kontrol et\.$/u,
+                (match, name) => `${inner(name)} key is invalid; check the key under Settings → Translation Service.`],
+            [/^(.+) kısa süreliğine hız sınırında; (?:≈(\d+) sn sonra|biraz sonra) yeniden denenecek\.$/u,
+                (match, name, wait) => `${inner(name)} is briefly rate-limited; retrying ${wait ? `in ≈${wait} s` : 'shortly'}.`],
+            [/^Kalan kota: (.+) \/ (.+) karakter \(%(\d+)\)$/u, 'Remaining quota: $1 / $2 characters ($3%)'],
+            [/^Erken kesim ayarı kaydedilemedi: (.+)$/u, (match, detail) => `Could not save the early cut setting: ${inner(detail)}`],
+            [/^Erken kesim: (\d+)$/u, 'Early cuts: $1'],
+            [/^Zaman aşımı: (\d+) seçenek \(liste eksik olabilir\)$/u, 'Timed out: $1 options (list may be incomplete)'],
+            [/^1–(\d+) karakter arasında Türkçe bir cümle yaz\.$/u, 'Write a Turkish sentence of 1–$1 characters.'],
+            [/^Süzülen metin şimdi geri alınamıyor: (.+)$/u, (match, detail) => `Filtered text cannot be restored now: ${inner(detail)}`],
+            [/^(.+) kotası doldu; AI çevirisine geçildi\.$/u, (match, name) => `${inner(name)} quota exceeded; switched to AI translation.`],
+            [/^(.+) anahtarı geçersiz; AI çevirisine geçildi\. Anahtarı Ayarlar → Çeviri Servisi.nden kontrol et\.$/u, (match, name) => `${inner(name)} key is invalid; switched to AI translation. Check the key under Settings → Translation Service.`],
+            [/^\(≈(\d+) sn\)$/u, '(≈$1 s)'],
+            [/^(\d+) süzüldü \((.+)\)$/u, (match, n, detail) => `${n} filtered (${inner(detail)})`],
+            [/^(\d+) ücretli · (\d+) ücretsiz$/u, '$1 paid · $2 free'],
+            [/^Giriş dilini (.+) olarak kilitle \(daha hızlı ve isabetli\)$/u,
+                (match, label) => `Lock the input language to ${inner(label)} (faster and more accurate)`],
+            // --- Okunuş düzeltme, oturum özeti, seçenek sayısı ---
+            [/^(\d+)\. seçeneğin okunuşunu düzelt$/u, 'Correct the pronunciation of option $1'],
+            [/^Bu oturumda söylediklerin \((\d+)\)$/u, 'What you said this session ($1)'],
+            [/^Okunuş en fazla (\d+) karakter olabilir\.$/u, 'Pronunciation can be at most $1 characters.'],
+            [/^Bu cümle sözlük için çok uzun \(en fazla (\d+) karakter\); düzeltme yalnız bu ekranda kalır\.$/u,
+                'This sentence is too long for the glossary (max $1 characters); the correction stays on this screen only.'],
+            [/^Terim sözlüğü dolu \(en fazla (\d+) satır\)\. Ayarlar → Terim Sözlüğü'nden birkaç satır silip tekrar dene\.$/u,
+                'The glossary is full (max $1 lines). Delete a few lines under Settings → Glossary and try again.'],
+            [/^1–(\d+) ile okuma modunu aç · Esc ile kapat$/u, 'Press 1–$1 to open reading mode · Esc to close'],
+            [/^1–(\d+) ile seçenek değiştir · Tek grupta Boşluk\/→ sonraki, ← önceki · Prova sırasında Esc provayı durdurur · Esc ile kapat$/u,
+                'Switch options with 1–$1 · In single group, Space/→ next, ← previous · During rehearsal Esc stops it · Esc to close'],
+            [/^(\d+) seçenek hazır · (Ctrl\+Shift\+[\d–]+)$/u, '$1 suggestions ready · $2']
         ];
         for (const [pattern, replacement] of patterns) {
             if (pattern.test(value)) return value.replace(pattern, replacement);
@@ -800,12 +1233,24 @@
         return null;
     }
 
+    // Desen icindeki degisken parcayi (etiket, hata ayrintisi) de cevirmeyi dener;
+    // cevrilemeyen parca (model adi, sunucu metni) oldugu gibi kalir.
+    function inner(text) {
+        return EN[text] || translatePattern(text) || translateEmojiPrefixed(text) || text;
+    }
+
+    // Gecikme degerlerindeki Turkce 'sn' birimini 's' yapar ('1.2 sn/850 ms').
+    function seconds(text) {
+        return text.replace(/(\d) sn\b/g, '$1 s');
+    }
+
     // '📝 Çevir' gibi emoji + metin dugme etiketleri: emoji onekini ayirip
     // sozlukte/pattern'de yalniz cekirdek metni ara; bulunursa emoji korunarak
     // sonuc kurulur ('📝 Translate'). Saf emoji ('🗑️') metin icermedigi icin
     // degismez; sozlukte tam emoji'li anahtar varsa o eslesme yine ustte.
     function translateEmojiPrefixed(trimmed) {
-        const match = trimmed.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*(.+)$/u);
+        // Bayrak (bolgesel gosterge cifti, '\uD83C\uDDEF\uD83C\uDDF5') ve \u2713/\u2715 isaretleri de onek sayilir.
+        const match = trimmed.match(/^(\p{Regional_Indicator}{2}|[\u2713\u2715]|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*(.+)$/u);
         if (!match) return null;
         const core = EN[match[2]] || translatePattern(match[2]);
         return core ? `${match[1]} ${core}` : null;
@@ -815,18 +1260,46 @@
         if (currentLanguage !== 'en' || typeof value !== 'string') return value;
         const trimmed = value.trim();
         if (!trimmed) return value;
-        const translated = EN[trimmed] || translatePattern(trimmed) || translateEmojiPrefixed(trimmed);
+        const translated = EN[trimmed] || translatePattern(trimmed) || translateEmojiPrefixed(trimmed)
+            || translateLines(trimmed);
         return translated ? preserveSpacing(value, translated) : value;
     }
 
+    // Cok satirli title ('Gecikme ...\nAkış: açık') tek anahtarla eslesmez:
+    // her satir ayri cevrilir; hicbiri degismezse null doner.
+    function translateLines(trimmed) {
+        if (!trimmed.includes('\n')) return null;
+        const lines = trimmed.split('\n');
+        const next = lines.map(line => {
+            const core = line.trim();
+            const hit = core && (EN[core] || translatePattern(core) || translateEmojiPrefixed(core));
+            return hit ? preserveSpacing(line, hit) : line;
+        });
+        return next.some((line, index) => line !== lines[index]) ? next.join('\n') : null;
+    }
+
+    // Eleman kullanici/urun icerigi tasiyan bir kapsayicinin icinde mi?
+    // Yalniz dogrudan ebeveyne bakmak yetmiyordu: '<div class="transcription-
+    // translation"><div>Tamam</div>' gibi sarili icerik 'Okay' oluyordu.
+    // forAttribute: TEXTAREA'nin placeholder'i arayuz metnidir, yalniz
+    // icindeki metin dugumu icerik sayilir.
+    function contentElement(element, forAttribute = false) {
+        if (!element) return false;
+        if (!forAttribute && ['SCRIPT', 'STYLE', 'TEXTAREA'].includes(element.tagName)) return true;
+        if (element.hasAttribute?.('data-i18n-ignore')) return true;
+        const classes = element.classList;
+        if (classes && UI_FORCE_CLASSES.some(name => classes.contains(name))) return false;
+        if (classes && [...CONTENT_CLASSES].some(name => classes.contains(name))) return true;
+        const marker = typeof element.closest === 'function' ? element.closest(GUARD_SELECTOR) : null;
+        if (!marker) return false;
+        // matches yoksa (eksik DOM) temkinli davran: icerik say.
+        if (typeof marker.matches !== 'function') return true;
+        if (marker.matches(UI_FORCE_SELECTOR)) return false;
+        return marker.matches(CONTENT_SELECTOR);
+    }
+
     function contentNode(node) {
-        const parent = node?.parentElement;
-        return Boolean(parent && (
-            parent.hasAttribute('data-i18n-ignore') ||
-            [...CONTENT_CLASSES].some(name => parent.classList.contains(name)) ||
-            (parent.closest('.speaker-badge, .ai-chat-result') && !parent.classList.contains('speaker-unknown-label')) ||
-            ['SCRIPT', 'STYLE', 'TEXTAREA'].includes(parent.tagName)
-        ));
+        return contentElement(node?.parentElement);
     }
 
     function translateTextNode(node) {
@@ -847,6 +1320,10 @@
 
     function translateAttribute(element, name) {
         if (!element?.hasAttribute?.(name) || element.hasAttribute('data-i18n-ignore')) return;
+        // Icerik kapsayicisindaki title/aria-label kullanicinin cumlesini tasir
+        // (sik cumle seridi gibi). Dugmeler arayuz sayilir; kalipli etiketin
+        // ('… kalıbını kaldır') yalniz sabit kismi desenle cevrilir.
+        if (contentElement(element, true)) return;
         const current = element.getAttribute(name);
         const record = translatedAttributes.get(element)?.[name];
         if (record?.translated === current) return;
@@ -932,8 +1409,11 @@
         if (next === 'en') localizeTree(document.body || document.documentElement);
         document.documentElement.dataset.uiReady = 'true';
         document.dispatchEvent(new CustomEvent('whisper:language-changed', {detail: {language: next}}));
+        notifyMainProcess();
     }
 
+    // Backend'den gelen Turkce hata/mesaj metnini arayuz diline cevirir (sozluk + desen).
+    window.translateServerMessage = value => translateString(String(value == null ? '' : value));
     window.uiText = value => translateString(String(value == null ? '' : value));
     window.whisperI18n = Object.freeze({
         t: value => translateString(String(value == null ? '' : value)),
@@ -941,7 +1421,9 @@
         setLanguage,
         refresh: () => currentLanguage === 'en' && localizeTree(document.body || document.documentElement),
         // Uzun oturum sizinti teshisi: budanan dugumler set/map'te kalmamali.
-        debugStats: () => ({ translatedNodes: translatedNodes.size, translatedAttributes: translatedAttributes.size })
+        debugStats: () => ({ translatedNodes: translatedNodes.size, translatedAttributes: translatedAttributes.size }),
+        // Electron ana sureci icin anahtar/ceviri tablosu ('{0}' = degisken).
+        mainProcessTable
     });
 
     try { currentLanguage = normalizeLanguage(storage().getItem(STORAGE_KEY)); }
