@@ -2544,13 +2544,11 @@
                 </form>
                 <div class="conversation-tools">
                     <div class="answer-length"><label for="responseLength">Öneri uzunluğu</label><select id="responseLength" data-on-change="saveResponseLength(this.value)"><option value="short">Kısa</option><option value="normal" selected>Normal</option><option value="detailed">Detaylı</option></select></div>
-                    <details id="replyComposerPanel" class="composer-panel"><summary>Kendi cevabını yaz veya söyle <span>Türkçeden çevir</span></summary>
-                    <form class="reply-composer" novalidate data-on-submit="translateOwnReply()" data-prevent>
-                        <label for="ownReplyText">Söylemek istediğimi çevir</label>
-                        <textarea id="ownReplyText" maxlength="2000" rows="2" placeholder="Türkçe yaz: Biraz gecikeceğim, beni bekler misin?" aria-describedby="ownReplyStatus" data-on-input="autoSizeReplyInput(this)" data-on-keydown="translateReplyOnShortcut(event)"></textarea>
-                        <div class="composer-actions"><button type="submit" id="ownReplyTranslate">Çevir ve okunuşu göster</button><button type="button" id="ownReplyMic" aria-pressed="false" data-on-click="toggleOwnReplyMic()">Mikrofonla söyle</button></div>
-                        <p id="ownReplyStatus" role="status">Türkçe yaz veya Alt tuşunu basılı tutarak konuş.</p>
-                    </form></details>
+                    <details id="replyComposerPanel" class="composer-panel"><summary>Mikrofonla söyle <span>Türkçe konuş</span></summary>
+                    <div class="reply-composer">
+                        <div class="composer-actions"><button type="button" id="ownReplyMic" aria-pressed="false" data-on-click="toggleOwnReplyMic()">Mikrofonla söyle</button></div>
+                        <p id="ownReplyStatus" role="status">Alt tuşunu basılı tutarak Türkçe konuş. Yazmak için yukarıdaki kutuyu kullan.</p>
+                    </div></details>
                     <details id="quickPhrasesPanel" class="main-quick-phrases" data-on-toggle="loadSaidPhrasesWhenOpen(this)"><summary>Hızlı kalıplar <span id="quickPhrasesLang"></span><span class="quick-hint">Tekrar eder misin? · Daha yavaş lütfen</span></summary><div id="quickPhrasesList"></div>
                         <section class="said-phrases" aria-labelledby="saidPhrasesTitle"><h3 id="saidPhrasesTitle">Benim cümlelerim</h3><p class="said-phrases-note">Söylediğin cümleler bu bilgisayarda saklanır; Temizle bunları silmez.</p><div id="saidPhrasesList" aria-live="polite"></div><button type="button" class="said-phrases-forget-all" data-on-click="forgetAllSaidPhrases(this)">Tüm cümlelerimi sil</button></section>
                         <div class="user-phrases-tools"><button type="button" class="quick-phrase-action" data-on-click="exportUserPhrases()">Kalıplarımı dışa aktar</button><button type="button" class="quick-phrase-action" data-on-click="openUserPhrasesImport()">İçe aktar</button><input type="file" id="userPhrasesImport" accept="application/json,.json" hidden data-on-change="importUserPhrases(this)"></div></details>
@@ -4198,7 +4196,8 @@
                     success: true,
                     options: pending.accumulated,
                     detected_lang: pending.detectedLang || '',
-                    client_first_option_ms: Math.round(pending.firstOptionAt - pending.startedAt)
+                    client_first_option_ms: Math.round(pending.firstOptionAt - pending.startedAt),
+                    rephraseOf: pending.rephraseOf || ''
                 }, pending.targetLang, pending.targetLangLabel, true);
             });
 
@@ -7494,6 +7493,7 @@
             if (mode !== 'translate') {
                 window._pendingAiRequests[requestId] = {
                     id, mode, targetLang, targetLangLabel, accumulated: [],
+                    rephraseOf: isRephrase ? String(extraBody.rephrase_of) : '',
                     replyGeneration: typeof _replyGeneration === 'undefined' ? 0 : _replyGeneration,
                     startedAt: typeof performance === 'undefined' ? Date.now() : performance.now(),
                     firstOptionAt: null
@@ -7524,7 +7524,8 @@
                 const pending = (window._pendingAiRequests || {})[requestId];
                 if (!pending || !pending.accumulated.length) return;
                 renderAiResult(id, mode, {success: true, options: pending.accumulated,
-                    detected_lang: pending.detectedLang || '', partial_result: true}, targetLang, targetLangLabel, false);
+                    detected_lang: pending.detectedLang || '', partial_result: true,
+                    rephraseOf: isRephrase ? String(extraBody.rephrase_of) : ''}, targetLang, targetLangLabel, false);
             };
             const controller = new AbortController();
             const requestTimeout = setTimeout(() => controller.abort(), 60000);
@@ -7574,6 +7575,7 @@
                     if (mode !== 'translate') {
                         delete window._activeAnswerRequests[id];
                     }
+                    if (isRephrase) data.rephraseOf = String(extraBody.rephrase_of);
                     renderAiResult(id, mode, data, targetLang, targetLangLabel, false);
 
                     // Çeviri modunda butonu GİZLEME: çeviri tekrar denenebilir kalsın.
@@ -7792,9 +7794,22 @@
                     }
                     // Soru-cevap modu: cevap secenekleri (tikla -> Turkce okunus)
                     else {
-                        const opts = (Array.isArray(data.options) && data.options.length)
+                        const newOpts = (Array.isArray(data.options) && data.options.length)
                             ? data.options
                             : [{ translation: data.translation || "", turkish: data.turkish || "", romanized: data.romanized || "" }];
+                        // "Anlamadı" sonucu asil secenekleri silmez: ayri etiketli grup olarak
+                        // ustte gorunur, asil secenekler altinda kalir. Asil liste yalniz
+                        // normal (rephrase olmayan) nihai cizimlerde satir basina saklanir.
+                        window._baseAnswerOptions = window._baseAnswerOptions || {};
+                        if (!data.rephraseOf && !partial) {
+                            window._baseAnswerOptions[String(id)] = newOpts;
+                            const baseKeys = Object.keys(window._baseAnswerOptions);
+                            if (baseKeys.length > 50) delete window._baseAnswerOptions[baseKeys[0]];
+                        }
+                        const baseOpts = data.rephraseOf ? (window._baseAnswerOptions[String(id)] || []) : [];
+                        const opts = data.rephraseOf
+                            ? newOpts.map(o => ({...o, _rephraseGroup: true})).concat(baseOpts)
+                            : newOpts;
                         const _ansIds = [];
                         
                                                 const hasAnyOkunus = opts.some(opt => opt.romanized && opt.romanized.trim().length > 0);
@@ -7829,8 +7844,14 @@
                                 openReplyTexts.has(reply)
                                 || (!closedReplyTexts.has(reply) && preferVisible)
                             );
+                            if (data.rephraseOf && idx === 0) {
+                                htmlContent += `<div class="response-label rephrase-group-label">🔁 Daha basit söyleyiş</div>`;
+                            }
+                            if (data.rephraseOf && !opt._rephraseGroup && (idx === 0 || opts[idx - 1]._rephraseGroup)) {
+                                htmlContent += `<div class="response-label rephrase-group-label">Asıl seçenekler</div>`;
+                            }
                             htmlContent += `
-                            <article class="answer-option">
+                            <article class="answer-option${opt._rephraseGroup ? ' rephrase-option' : ''}">
                                 ${targetLang === 'auto' ? `<div class="response-label">${escapeHtml(langIcons[optionLang] || optionLang)}</div>` : ''}
                                 <div style="display:flex; align-items:flex-start; gap:8px;">
                                     <button type="button" class="answer-option-toggle" aria-controls="${okId}" aria-expanded="${reopen ? 'true' : 'false'}" data-on-click="toggleAnswerOption('${okId}')">
@@ -7867,17 +7888,17 @@
                         }
                         htmlContent += `</div>`;
                         if (typeof renderReplyCockpit === 'function') {
-                            renderReplyCockpit(id, opts, effectiveLang, langIcon, partial);
+                            renderReplyCockpit(id, newOpts, effectiveLang, langIcon, partial);
                         }
                         if (typeof _replyTargetId !== 'undefined' && _replyTargetId === String(id)) {
                             if (partial && data.client_first_option_ms != null) {
                                 setCockpitValue('replyCockpitProgress', `İlk seçenek ${data.client_first_option_ms} ms`);
                             } else if (!partial && data.client_final_ms != null) {
-                                setCockpitValue('replyCockpitProgress', `${opts.length} seçenek · nihai ${data.client_final_ms} ms`);
+                                setCockpitValue('replyCockpitProgress', `${newOpts.length} seçenek · nihai ${data.client_final_ms} ms`);
                             }
                             // Zaman asimiyla donen liste "hazır" sayilmaz.
                             if (!partial && data.timed_out) {
-                                setCockpitValue('replyCockpitProgress', `Zaman aşımı: ${opts.length} seçenek (liste eksik olabilir)`, 'warn');
+                                setCockpitValue('replyCockpitProgress', `Zaman aşımı: ${newOpts.length} seçenek (liste eksik olabilir)`, 'warn');
                             }
                         }
                         window._lastAnswerOptionIds = _ansIds;

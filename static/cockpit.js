@@ -125,74 +125,9 @@ async function openGameOverlay() {
 }
 
 // Kullanıcının yazdığı metin yalnız açık sayfada tutulur; yerel depoya kaydedilmez.
-let _ownReplyBusy = false;
 let _ownMicGeneration = null;
 let _readinessSnapshot = {};
 let _readinessBusy = false;
-
-async function translateOwnReply() {
-    if (_ownReplyBusy) return;
-    const input = document.getElementById('ownReplyText');
-    const text = input.value.trim();
-    const lang = document.getElementById('aiTargetLang').value;
-    if (!text || text.length > 2000) {
-        setCockpitValue('ownReplyStatus', '1–2000 karakter arasında Türkçe bir cümle yaz.');
-        input.setAttribute('aria-invalid', 'true');
-        input.focus();
-        return;
-    }
-    if (!lang || lang === 'auto') {
-        setCockpitValue('ownReplyStatus', 'Üst şeritten karşı tarafın dilini seç.');
-        document.getElementById('otherPartyLang').focus();
-        return;
-    }
-    // Turkce -> Turkce ceviri sunucuda her zaman hatayla doner; istek atilmaz.
-    if (lang === 'tr') {
-        setCockpitValue('ownReplyStatus', 'Cevap dili Türkçe; çeviriye gerek yok.');
-        return;
-    }
-    input.removeAttribute('aria-invalid');
-    _ownReplyBusy = true;
-    const button = document.getElementById('ownReplyTranslate');
-    button.disabled = true;
-    button.setAttribute('aria-busy', 'true');
-    const id = 'own-' + crypto.randomUUID();
-    selectReplyTarget(id, text, true);
-    const generation = _replyGeneration;
-    const label = getSelectedTargetLanguageLabel();
-    setCockpitValue('ownReplyStatus', 'Çeviri hazırlanıyor…');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60000);
-    try {
-        const response = await fetch('/api/generate_ai_response', {
-            method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
-            body:JSON.stringify({text, mode:'translate_dual', target_lang:lang, request_id:id,
-                stress_marks: document.getElementById('stressMarksToggle')?.checked === true})
-        });
-        const data = await response.json();
-        if (!response.ok || !data.success) throw new Error(data.error || 'Çeviri alınamadı. Tekrar dene.');
-        if (!data.native || !data.romanized) throw new Error('Okunuş alınamadı. Tekrar dene.');
-        if (generation === _replyGeneration && document.getElementById('aiTargetLang').value === lang) {
-            renderReplyCockpit(id, [{translation:data.native, turkish:data.turkish || text, romanized:data.romanized}], lang, label, false);
-            document.getElementById('replyComposerPanel').open = false;
-            setCockpitValue('ownReplyStatus', 'Çeviri hazır. Okunuşu seslendirebilirsin.');
-        } else {
-            setCockpitValue('ownReplyStatus', 'Seçim değiştiği için eski çeviri gösterilmedi. Yeniden çevirebilirsin.');
-        }
-    } catch (error) {
-        const message = error.name === 'AbortError' ? 'Çeviri zaman aşımına uğradı. Tekrar dene.' : error.message;
-        setCockpitValue('ownReplyStatus', message);
-        if (generation === _replyGeneration) {
-            setCockpitValue('replyCockpitProgress', 'Çeviri alınamadı', 'error');
-            setCockpitValue('replyCockpitOptions', 'Metnin korundu. Çevir düğmesiyle tekrar deneyebilirsin.');
-        }
-    } finally {
-        clearTimeout(timer);
-        _ownReplyBusy = false;
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-    }
-}
 
 // "Söylemek istediğim şu": tek satır Türkçe cümle /api/say_this ile çevrilir;
 // sonuç cevap kokpitine tek seçenek olarak çizilir (büyük okunuş, okuma modu, TTS).
@@ -349,10 +284,10 @@ function showOwnMicResult(data, restore = false) {
         && data.translation_status !== 'failed';
     if (!translationOk) {
         setCockpitValue('ownReplyStatus', `Sesin anlaşıldı ("${String(data.original || '').slice(0, 80)}") ama çeviri alınamadı. Metni yazarak çevirmeyi yeniden deneyebilirsin.`, 'error');
-        // Ozgun metin korunur: kullanici ayni cumleyi yeniden soylemeden
-        // 'Çevir' ile yalniz ceviri asamasini tekrar calistirabilir.
-        const composer = document.getElementById('ownReplyText');
-        if (composer && !composer.value.trim()) composer.value = String(data.original || '');
+        // Ozgun metin korunur: kullanici "Söylemek istediğim şu" kutusundan
+        // Enter ile yalniz ceviri asamasini tekrar calistirabilir.
+        const composer = document.getElementById('sayThisText');
+        if (composer && !composer.value.trim()) composer.value = String(data.original || '').slice(0, SAY_THIS_MAX_CHARS);
         return;
     }
     const romanizationMissing = data.romanization_status === 'missing'

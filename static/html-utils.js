@@ -15,7 +15,7 @@ function escapeHtml(value) {
 // tasir; yalniz izinli eylemler, yalniz sabit argumanlarla cagrilir (kod
 // degerlendirilmez). data-stop: ust ogelere tirmanma; data-prevent: varsayilani iptal.
 const UI_ACTIONS = new Set([
-    'activateOnKey', 'addSaidPhrase', 'askQuestion', 'askQuestionOnEnter', 'autoSizeReplyInput',
+    'activateOnKey', 'addSaidPhrase', 'askQuestion', 'askQuestionOnEnter',
     'backToLiveTranscript', 'changeAIModel', 'changeAIProvider', 'changeAITranslationModel',
     'changeReadingFont', 'changeTranslationProvider', 'chooseQuickPhrase',
     'clearTranscriptSearch', 'clearTranscriptions', 'closeReadingMode', 'closeSessionSaidSummary', 'closeTranscriptEditor',
@@ -35,7 +35,7 @@ const UI_ACTIONS = new Set([
     'toggleCheapMode', 'toggleControlPanel', 'toggleDiscordMode', 'toggleGameLock',
     'toggleGameMode', 'toggleLatencyDetails', 'toggleOwnReplyMic', 'togglePartial', 'toggleEarlyCut', 'toggleReadingView',
     'togglePause', 'toggleSpeakerDiarization', 'toggleSuggestionBox', 'toggleTheme',
-    'toggleTranslation', 'translateOwnReply', 'translateReplyOnShortcut',
+    'toggleTranslation',
     'updateLanguageSettings', 'updateSetting', 'updateSpeakerName', 'updateTranscriptFollow',
 ]);
 const UI_EVENTS = ['click', 'change', 'input', 'keydown', 'keypress', 'submit', 'scroll', 'toggle'];
@@ -127,17 +127,6 @@ function searchHistoryOnEnter(event) {
 function onTranscriptSearchInput(value) {
     filterVisibleTranscriptions(value);
     document.getElementById('transcriptSearchClear').hidden = !value;
-}
-function autoSizeReplyInput(element) {
-    element.style.height = 'auto';
-    element.style.height = Math.min(element.scrollHeight, 160) + 'px';
-    element.removeAttribute('aria-invalid');
-}
-function translateReplyOnShortcut(event) {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
-        event.preventDefault();
-        translateOwnReply();
-    }
 }
 function askQuestionOnEnter(event) {
     if (event.key === 'Enter' && !event.isComposing) askQuestion();

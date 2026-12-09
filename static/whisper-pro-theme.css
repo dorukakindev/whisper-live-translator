@@ -2013,7 +2013,6 @@ body.light-mode .reply-choice[aria-pressed="true"] .reply-choice-number { color:
 .reply-composer textarea { box-sizing: border-box; width: 100%; min-height: 64px; max-height: 160px; resize: none; padding: 10px; line-height: 1.5; font: inherit; background: var(--wp-input); color: var(--wp-text); border: 1px solid var(--wp-border-control); border-radius: 6px; }
 .composer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .composer-actions button { min-height: 36px; }
-#ownReplyTranslate { background: var(--wp-accent); color: var(--wp-canvas); }
 #ownReplyMic[aria-pressed="true"] { outline: 2px solid var(--wp-accent); }
 #ownReplyStatus { min-height: 32px; margin: 8px 0 0; color: var(--wp-text-secondary); font-size: 12px; line-height: 1.5; }
 .main-quick-phrases { margin-top: 12px; font-size: 12px; }
@@ -3245,16 +3244,6 @@ body .control-panel > .settings-field { margin-top: 0; }
     border-color: var(--wp-border);
     background: transparent;
 }
-.conversation-tools #ownReplyTranslate {
-    font-weight: 600;
-    color: var(--wp-on-accent);
-    background: var(--wp-accent);
-    border-color: var(--wp-accent);
-}
-.conversation-tools #ownReplyTranslate:hover:not(:disabled) {
-    background: var(--wp-accent-hover);
-    border-color: var(--wp-accent-hover);
-}
 .conversation-tools #ownReplyMic[aria-pressed="true"] {
     background: color-mix(in srgb, var(--wp-accent) 24%, var(--wp-surface));
     border-color: var(--wp-accent);
@@ -3624,6 +3613,21 @@ body .control-panel > .settings-field { margin-top: 0; }
 .reply-option-card .pronunciation-edit-status { color: var(--wp-reader-muted); }
 .reply-option-card .pronunciation-edit-label input { min-height: var(--wp-control-sm); border-radius: var(--wp-radius-sm); }
 .reply-option-card .answer-flags { color: var(--wp-reader-muted); }
+
+/* "Anlamadı" sonucu: "Daha basit söyleyiş" ve "Asıl seçenekler" grup etiketleri. */
+.ai-suggestion-box .rephrase-group-label,
+.rephrase-group-label {
+    display: block;
+    margin: var(--wp-space-3) 0 var(--wp-space-2);
+    padding-bottom: var(--wp-space-1);
+    border-bottom: 1px solid var(--wp-border);
+    color: var(--wp-text-secondary);
+    font-size: var(--wp-font-xs);
+    font-weight: 700;
+    letter-spacing: .02em;
+}
+.ai-suggestion-box .rephrase-group-label:first-child,
+.rephrase-group-label:first-child { margin-top: 0; }
 
 /* Erken kesim uyarısı: hidden iken gerçekten gizli. */
 .toggle-row-hint[hidden] { display: none; }

@@ -198,7 +198,7 @@
         "Ana pencerenin cevabı bekleniyor…": "Waiting for the main window's answer…",
         "AI meşgul; birazdan yeniden denenecek…": "AI is busy; retrying shortly…",
         "Süzülen metin geri alınamadı: dinleme durmuş": "Filtered text could not be restored: listening has stopped",
-        "Cevap dili Türkçe; çeviriye gerek yok.": "Answer language is Turkish; no translation needed.",
+
         "Kayıt: Alt basılı — bırakınca biter. Türkçe konuş.": "Recording: Alt held — ends when released. Speak Turkish.",
         "Kayıt: Düğmeyle — tekrar basınca biter. Türkçe konuş.": "Recording: by button — ends when pressed again. Speak Turkish.",
         "Taslak hazır. Okunuş yaklaşık; karşı tarafa söyleyince “Söyledim” ile onayla.": "Draft ready. The pronunciation is approximate; after saying it, confirm with “I said it”.",
@@ -237,10 +237,11 @@
         'AI Cevabı:': 'AI answer:', 'SENİN CEVABIN': 'YOUR REPLY', 'Ne söylemek istersin?': 'What would you like to say?',
         'Konuşmadan bir cümle seç. Cevabını Türkçe okunuşuyla seslendir.': 'Select a sentence from the conversation and speak your reply using the Turkish pronunciation guide.',
         'Öneri uzunluğu': 'Reply length', 'Kısa': 'Short', 'Normal': 'Normal', 'Detaylı': 'Detailed',
-        'Kendi cevabını yaz veya söyle': 'Write or say your own reply', 'Türkçeden çevir': 'Translate from Turkish',
-        'Söylemek istediğimi çevir': 'Translate what I want to say', 'Çevir ve okunuşu göster': 'Translate and show pronunciation',
-        'Mikrofonla söyle': 'Speak with microphone', 'Bitir ve çevir': 'Finish and translate',
-        'Türkçe yaz veya Alt tuşunu basılı tutarak konuş.': 'Write in Turkish or hold Alt to speak.',
+'Türkçeden çevir': 'Translate from Turkish',
+
+        'Mikrofonla söyle': 'Speak with microphone', 'Türkçe konuş': 'Speak Turkish', 'Daha basit söyleyiş': 'Simpler wording', 'Asıl seçenekler': 'Original options',
+        'Alt tuşunu basılı tutarak Türkçe konuş. Yazmak için yukarıdaki kutuyu kullan.': 'Hold Alt and speak Turkish. Use the box above to type instead.', 'Bitir ve çevir': 'Finish and translate',
+
         'Hızlı kalıplar': 'Quick phrases', 'Tekrar eder misin? · Daha yavaş lütfen': 'Repeat that · Please speak more slowly',
         'Cevabın burada hazırlanacak': 'Your reply will appear here',
         'Gelen konuşmada Cevap öner düğmesine bas.': 'Press Suggest reply on an incoming sentence.',
@@ -261,14 +262,14 @@
         'Okunuş sorunlu': 'Pronunciation issue', 'Sorunlu': 'Report issue',
         '1–4 ile seçenek değiştir · Esc ile kapat': 'Press 1–4 to change option · Esc to close',
         'Bu cevap dili için hazır kalıp yok. Mevcut: Japonca, İngilizce, İspanyolca, Almanca, Fransızca, İtalyanca, Portekizce, Rusça, Korece, Çince, Arapça.': 'No quick phrases are available for this reply language. Available: Japanese, English, Spanish, German, French, Italian, Portuguese, Russian, Korean, Chinese, and Arabic.',
-        '1–2000 karakter arasında Türkçe bir cümle yaz.': 'Write a Turkish sentence between 1 and 2,000 characters.',
-        'Üst şeritten karşı tarafın dilini seç.': 'Choose the other party’s language from the top bar.',
-        'Çeviri hazırlanıyor…': 'Preparing translation…', 'Çeviri alınamadı. Tekrar dene.': 'Translation failed. Try again.',
-        'Okunuş alınamadı. Tekrar dene.': 'Pronunciation could not be generated. Try again.',
-        'Çeviri hazır. Okunuşu seslendirebilirsin.': 'Translation is ready. You can read the pronunciation aloud.',
-        'Seçim değiştiği için eski çeviri gösterilmedi. Yeniden çevirebilirsin.': 'The previous translation was hidden because the selection changed. You can translate again.',
-        'Çeviri zaman aşımına uğradı. Tekrar dene.': 'Translation timed out. Try again.',
-        'Çeviri alınamadı': 'Translation failed', 'Metnin korundu. Çevir düğmesiyle tekrar deneyebilirsin.': 'Your text was preserved. Use Translate to try again.',
+
+
+'Çeviri alınamadı. Tekrar dene.': 'Translation failed. Try again.',
+
+
+
+
+        'Çeviri alınamadı': 'Translation failed',
         'Türkçe konuş. Bitir ve çevir düğmesine bas.': 'Speak Turkish, then press Finish and translate.',
         'Ses işleniyor; sonuç konuşma akışında da görünür.': 'Processing audio; the result will also appear in the conversation.',
         'Ses işlenemedi. Tekrar dene.': 'Audio could not be processed. Try again.',
@@ -452,7 +453,7 @@
         "Tüm AI'da minimal reasoning — token tasarrufu (kalite hafif düşebilir)": 'Minimal reasoning across all AI — saves tokens (quality may drop slightly)',
         'Listedeki kayıtlar temizlenecek ve geri yüklenmeyecek. Eski metinler diskteki transkript dosyalarından silinmez. Emin misiniz?': 'The listed records will be cleared and not restored. Earlier text is not erased from the transcript files on disk. Are you sure?',
         'Tüm konuşmacı bilgileri sıfırlanacak. Emin misiniz?': 'All speaker information will be reset. Are you sure?',
-        'Türkçe yaz: Biraz gecikeceğim, beni bekler misin?': 'Write in Turkish: I’ll be a bit late, can you wait for me?',
+
         'Veri gelmedi · ses çalıp tekrar test et': 'No data arrived · play audio and test again',
         'Yakalama başlatılamadı': 'Capture could not be started',
         'Yanıt süresi doldu. Tekrar deneyebilirsiniz.': 'Response timed out. You can try again.',
@@ -916,6 +917,8 @@
         'Oyun Çevirisi Göster/Gizle (Ctrl+Shift+O)': 'Show/Hide Game Translation (Ctrl+Shift+O)',
         'Overlay kısayolu alınamadı (Ctrl+Shift+O)': 'Overlay shortcut unavailable (Ctrl+Shift+O)',
         'Overlay oyun kilidi (Ctrl+Shift+L)': 'Overlay game lock (Ctrl+Shift+L)',
+        'Anlamadım / tekrar eder misin': 'I don’t understand / could you repeat',
+        'Ctrl+Shift+F1: tekrar eder misin': 'Ctrl+Shift+F1: could you repeat',
         'Anlamadım / tekrar eder misin ({0})': 'I don’t understand / could you repeat ({0})',
         'Anlamadım / tekrar eder misin (kısayol alınamadı)': 'I don’t understand / could you repeat (shortcut unavailable)',
         'Overlay oyun tuşları (Ctrl+Shift+1–4 büyüt, 5 sonraki grup, 0 cevap iste, 6 Söyledim, 7–9 sık cümle)': 'Overlay game keys (Ctrl+Shift+1–4 enlarge, 5 next group, 0 request reply, 6 I said it, 7–9 frequent sentence)',
